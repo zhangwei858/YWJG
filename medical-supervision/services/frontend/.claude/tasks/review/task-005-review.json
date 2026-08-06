@@ -1,0 +1,15 @@
+{
+  "task_id": "task-005",
+  "verdict": "approved",
+  "issues": [],
+  "summary": "task-005 审核通过（第2次审核）。上次审核发现的4个问题已全部修复：①Dashboard.vue statCards 已绑定 API 真实数据 ✅ ②QualityDashboard.vue loadData/loadDeptSummary 已移除无效分页参数 ✅ ③timeRange 筛选器已正确绑定 loadTrend 并传递 months 参数 ✅ ④LeaderDashboard.vue 图标替换为存在的图标 ✅。验收通过 F-501 至 F-506 全部满足，后端9个API端点含权限校验，SQL参数化查询无注入风险。",
+  "acceptance": {
+    "F-501": "pass",
+    "F-502": "pass",
+    "F-503": "pass",
+    "F-504": "pass",
+    "F-505": "pass",
+    "F-506": "pass"
+  },
+  "timestamp": "2026-08-02T13:00:00Z"
+}
