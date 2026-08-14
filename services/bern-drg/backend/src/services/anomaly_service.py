@@ -5,7 +5,7 @@ import logging
 
 from ..core.exceptions import NotFoundError
 from ..database import db
-from ..sql.anomalies import get_anomaly, handle_anomaly, list_anomalies
+from ..sql.anomalies import get_anomaly, handle_anomaly, list_anomalies as list_anomalies_sql
 from ..schemas.anomaly import AnomalyHandle, AnomalyQuery
 
 logger = logging.getLogger(__name__)
