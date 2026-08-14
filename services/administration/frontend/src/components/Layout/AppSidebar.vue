@@ -109,7 +109,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
 import {
-  User, Setting, Notebook, FirstAidKit, TrendCharts, Warning, Rank, ChatLineSquare,
+  User, Setting, Notebook, FirstAidKit, TrendCharts, Warning, Rank,
 } from '@element-plus/icons-vue'
 
 const route = useRoute()
