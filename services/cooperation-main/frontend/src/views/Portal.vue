@@ -234,14 +234,36 @@ const services: Svc[] = [
   { key:'uaca-pre',      title:'用户中心',       description:'权限与组织架构管理',           icon:Odometer,      grad:'linear-gradient(135deg,#f59e0b,#fbbf24)', url:'http://localhost:3002', actions:['角色权限','组织架构','操作日志','接口配置'] },
 ]
 
+// 已打开的服务窗口引用（用于复用）
+const serviceWindows = ref<Record<string, Window | null>>({})
+
 function openService(s: Svc) {
   const token = localStorage.getItem('access_token')
   if (!token) { ElMessage.warning('请先登录'); router.push('/login'); return }
+  
+  // 复用已有窗口：相同 key 不重复打开
+  if (serviceWindows.value[s.key]) {
+    const win = serviceWindows.value[s.key]
+    if (win && !win.closed) {
+      win.focus()
+      return
+    }
+  }
+  
+  // 构建不带 token 的纯净 URL
   const u = new URL(s.url)
-  u.searchParams.set('token', token)
-  u.searchParams.set('username', auth.user?.username || '')
-  u.searchParams.set('real_name', auth.user?.real_name || '')
-  window.open(u.toString(), '_blank')
+  const win = window.open(u.toString(), s.key)
+  if (!win) { ElMessage.error('请允许弹窗'); return }
+  
+  // 通过 postMessage 安全传递 token（不经过 URL）
+  const timer = setInterval(() => {
+    if (win.closed) { clearInterval(timer); delete serviceWindows.value[s.key]; return }
+    try {
+      win.postMessage({ type: 'SSO_AUTH', token, username: auth.user?.username || '', real_name: auth.user?.real_name || '' }, s.url)
+    } catch {}
+  }, 500)
+  
+  serviceWindows.value[s.key] = win
 }
 
 function handleLogout() { auth.logout(); router.push('/login') }
