@@ -1,0 +1,37 @@
+version: "3.8"
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: quota-backend
+    env_file:
+      - ../../.env
+    environment:
+      JWT_PRIVATE_KEY_PATH: /app/secrets/jwt-private.pem
+      JWT_PUBLIC_KEY_PATH: /app/secrets/jwt-public.pem
+      SERVICE_NAME: quota
+      SERVICE_PORT: 8003
+    volumes:
+      - ./secrets:/app/secrets:ro
+    depends_on:
+      postgresql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - platform-net
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: quota-frontend
+    restart: unless-stopped
+    env_file:
+      - ../../.env
+    networks:
+      - platform-net
+networks:
+  platform-net:
+    external: true

@@ -1,0 +1,1 @@
+<template><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M9 2a1 1 0 0 0-1 1v2.268l-3.205 8.012a3 3 0 0 0 2.814 4.045h8.772a3 3 0 0 0 2.814-4.045L16 5.268V3a1 1 0 0 0-2 0v1.5l-2.5-1.5L9 3V3zM7 17h10v1a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-1z"/></svg></template>

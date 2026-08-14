@@ -1,0 +1,152 @@
+@import './design-tokens.css';
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #app {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei',
+    'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  color: var(--text-primary);
+  background-color: var(--bg-page);
+}
+
+a {
+  color: var(--primary);
+  text-decoration: none;
+}
+a:hover {
+  color: var(--primary-hover);
+}
+
+/* 通用工具类 */
+.flex { display: flex; }
+.flex-1 { flex: 1; }
+.flex-between { display: flex; justify-content: space-between; align-items: center; }
+.flex-center { display: flex; justify-content: center; align-items: center; }
+.mb-md { margin-bottom: var(--spacing-md); }
+.mb-lg { margin-bottom: var(--spacing-lg); }
+.mt-md { margin-top: var(--spacing-md); }
+.p-md { padding: var(--spacing-md); }
+.text-secondary { color: var(--text-secondary); }
+.text-danger { color: var(--danger); }
+.text-success { color: var(--success); }
+.text-warning { color: var(--warning); }
+
+/* 页面卡片 */
+.page-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 表格搜索栏 */
+.search-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+  align-items: center;
+}
+
+/* 操作按钮组 */
+.table-operations {
+  display: flex;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+
+/* Element Plus 主题调整 */
+.el-button--primary {
+  --el-button-bg-color: var(--primary);
+  --el-button-border-color: var(--primary);
+  --el-button-hover-bg-color: var(--primary-hover);
+  --el-button-hover-border-color: var(--primary-hover);
+}
+
+/* ========== 滚动条美化 ========== */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(91, 110, 245, 0.2); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(91, 110, 245, 0.35); }
+
+/* ========== 页面容器与进场动画 ========== */
+.page-container {
+  padding: 0 0 24px;
+  animation: fadeInUp 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ========== 渐变统计卡 stat-card ========== */
+.stat-card {
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  border: none !important;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md) !important;
+}
+.stat-card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.6), transparent);
+  opacity: 0; transition: opacity 0.4s;
+}
+.stat-card::after {
+  content: '';
+  position: absolute; bottom: -40%; right: -20%;
+  width: 120px; height: 120px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,0.3), transparent 70%);
+  pointer-events: none; opacity: 0; transition: opacity 0.4s;
+}
+.stat-card:hover { transform: translateY(-6px); box-shadow: 0 12px 28px rgba(30,41,59,0.10); }
+.stat-card:hover::before, .stat-card:hover::after { opacity: 1; }
+
+/* ========== KPI 数值 ========== */
+.kpi-value { font-size: 28px; font-weight: 700; line-height: 1.2; }
+.kpi-label { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+.kpi-trend-up { color: var(--emerald); }
+.kpi-trend-down { color: var(--red); }
+
+/* ========== 医院等级标签 ========== */
+.level-tag-sanjia { background: linear-gradient(135deg, #fef2f2, #fee2e2) !important; color: #dc2626 !important; border-color: #fca5a5 !important; font-weight: 600; }
+.level-tag-erjia  { background: linear-gradient(135deg, #fffbeb, #fef3c7) !important; color: #d97706 !important; border-color: #fcd34d !important; font-weight: 600; }
+.level-tag-yigongti { background: linear-gradient(135deg, #ecfdf5, #d1fae5) !important; color: #059669 !important; border-color: #6ee7b7 !important; font-weight: 600; }
+
+/* ========== 预警色条 ========== */
+.alert-red { background: linear-gradient(135deg, #fef2f2, #fff); border-left: 4px solid var(--red); border-radius: var(--radius-sm); }
+.alert-orange { background: linear-gradient(135deg, #fffbeb, #fff); border-left: 4px solid var(--amber); border-radius: var(--radius-sm); }
+.alert-yellow { background: linear-gradient(135deg, #fefce8, #fff); border-left: 4px solid #eab308; border-radius: var(--radius-sm); }
+
+/* ========== Element Plus 主题变量覆盖 ========== */
+:root {
+  --el-color-primary: #5b6ef5;
+  --el-color-primary-light-3: #7c8cf7;
+  --el-color-primary-light-5: #a5b0fa;
+  --el-color-primary-light-7: #ced4fc;
+  --el-color-primary-light-8: #e0e4fd;
+  --el-color-primary-light-9: #eef0fe;
+  --el-color-primary-dark-2: #4338ca;
+  --el-border-radius-base: 8px;
+  --el-text-color-primary: #1e293b;
+  --el-text-color-regular: #64748b;
+  --el-bg-color-page: #f1f5f9;
+}
+
+/* ========== 表格美化 ========== */
+.el-table thead th { background: #f8fafc !important; font-weight: 600; color: var(--text-primary); border-bottom: 2px solid #e2e8f0 !important; }
+.el-table tbody tr:hover > td { background: #f0f4ff !important; }
+
+/* ========== ChartCard 组件样式 ========== */
+.chart-card { border: none !important; border-radius: var(--radius-md) !important; box-shadow: var(--shadow-sm) !important; transition: all 0.35s cubic-bezier(0.16,1,0.3,1); overflow: hidden; }
+.chart-card:hover { box-shadow: var(--shadow-md) !important; transform: translateY(-2px); }
+.chart-card .el-card__header { border-bottom: 1px solid #f1f5f9; }
+.chart-card-title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.chart-card-extra { float: right; }

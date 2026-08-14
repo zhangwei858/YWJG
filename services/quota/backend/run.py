@@ -1,0 +1,12 @@
+# -*- coding: utf-8 -*-
+"""quota 服务启动脚本"""
+import uvicorn
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "src.main:app",
+        host="0.0.0.0",
+        port=8003,
+        reload=True,
+        log_level="info"
+    )

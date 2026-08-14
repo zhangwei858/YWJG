@@ -1,0 +1,27 @@
+/**
+ * 角色 API
+ */
+import request from '@/utils/request'
+
+export interface Role {
+  id: number
+  role_code: string
+  role_name: string
+  description?: string
+  is_system: number
+  level: number
+  user_count?: number
+  created_at?: string
+}
+
+export function listRoles(): Promise<Role[]> {
+  return request.get('/roles') as any
+}
+
+export function getRole(id: number): Promise<any> {
+  return request.get(`/roles/${id}`) as any
+}
+
+export function updateRolePermissions(id: number, perm_codes: string[]): Promise<void> {
+  return request.patch(`/roles/${id}/permissions`, perm_codes) as any
+}

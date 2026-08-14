@@ -1,0 +1,148 @@
+@import './design-tokens.css';
+
+/* ========== Reset ========== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #app {
+  height: 100%; margin: 0; padding: 0;
+  font-family: "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 14px; line-height: 1.5;
+  color: var(--text-primary); background: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a { color: var(--primary); text-decoration: none; }
+a:hover { color: var(--primary-hover); }
+button { cursor: pointer; }
+input, textarea, select { font: inherit; }
+
+/* ========== 工具类 ========== */
+.flex       { display: flex; }
+.flex-1     { flex: 1; }
+.flex-between { display: flex; justify-content: space-between; align-items: center; }
+.flex-center    { display: flex; justify-content: center; align-items: center; }
+.mb-sm { margin-bottom: var(--spacing-sm); }
+.mb-md { margin-bottom: var(--spacing-md); }
+.mb-lg { margin-bottom: var(--spacing-lg); }
+.mt-md { margin-top: var(--spacing-md); }
+.p-md  { padding: var(--spacing-md); }
+.text-secondary { color: var(--text-secondary); }
+.text-danger    { color: var(--danger); }
+.text-success   { color: var(--success); }
+.text-warning   { color: var(--warning); }
+
+/* ========== 页面卡片 ========== */
+.page-card {
+  background: var(--bg-card); border-radius: var(--radius-md);
+  padding: var(--spacing-lg); box-shadow: var(--shadow-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.search-bar {
+  display: flex; flex-wrap: wrap; gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md); align-items: center;
+}
+.table-operations {
+  display: flex; gap: var(--spacing-sm); margin-bottom: var(--spacing-md);
+}
+
+/* ========== Element Plus 主题 — 医疗蓝 ===== */
+:root {
+  --el-color-primary: #3b82f6;
+  --el-color-primary-light-3: #60a5fa;
+  --el-color-primary-light-5: #93c5fd;
+  --el-color-primary-light-7: #bfdbfe;
+  --el-color-primary-light-8: #dbeafe;
+  --el-color-primary-light-9: #eff6ff;
+  --el-color-primary-dark-2: #2563eb;
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-text-color-primary: #1e293b;
+  --el-text-color-regular: #64748b;
+  --el-text-color-secondary: #94a3b8;
+  --el-bg-color-page: #f8fafc;
+  --el-bg-color: #ffffff;
+  --el-border-color: #e2e8f0;
+  --el-border-color-light: #f1f5f9;
+}
+
+/* ========== 滚动条 ========== */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(59,130,246,.18); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(59,130,246,.35); }
+
+/* ========== 页面进场动画 ========== */
+.page-container {
+  padding: 0 0 24px;
+  animation: fadeInUp .4s cubic-bezier(.16,1,.3,1);
+}
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ========== 统计卡 ========== */
+.stat-card {
+  transition: all .3s cubic-bezier(.16,1,.3,1);
+  border: none !important; position: relative; overflow: hidden;
+  border-radius: var(--radius-md) !important;
+}
+.stat-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg) !important; }
+.stat-card::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.5), transparent);
+  opacity: 0; transition: opacity .3s;
+}
+.stat-card:hover::before { opacity: 1; }
+
+/* ========== KPI 数值 ========== */
+.kpi-value { font-size: 28px; font-weight: 700; line-height: 1.15; letter-spacing: -.02em; }
+.kpi-label { font-size: 12px; color: var(--text-muted); margin-top: 4px; font-weight: 500; }
+.kpi-trend-up  { color: var(--success); font-size: 12px; }
+.kpi-trend-down{ color: var(--danger);  font-size: 12px; }
+
+/* ========== 医院等级标签 ========== */
+.level-tag-sanjia {
+  background: linear-gradient(135deg,#fef2f2,#fee2e2) !important;
+  color: #dc2626 !important; border-color: #fca5a5 !important; font-weight: 600;
+}
+.level-tag-erjia {
+  background: linear-gradient(135deg,#fffbeb,#fef3c7) !important;
+  color: #d97706 !important; border-color: #fcd34d !important; font-weight: 600;
+}
+.level-tag-yigongti {
+  background: linear-gradient(135deg,#ecfdf5,#d1fae5) !important;
+  color: #059669 !important; border-color: #6ee7b7 !important; font-weight: 600;
+}
+
+/* ========== 预警色条 ========== */
+.alert-red    { background: linear-gradient(135deg,#fef2f2,#fff); border-left: 4px solid var(--danger); border-radius: var(--radius-sm); }
+.alert-orange { background: linear-gradient(135deg,#fffbeb,#fff); border-left: 4px solid var(--warning); border-radius: var(--radius-sm); }
+.alert-yellow { background: linear-gradient(135deg,#fefce8,#fff); border-left: 4px solid #eab308;     border-radius: var(--radius-sm); }
+
+/* ========== 表格美化 ========== */
+.el-table thead th {
+  background: var(--table-head-bg) !important;
+  font-weight: 600; color: var(--text-primary);
+  border-bottom: 1px solid var(--table-border) !important;
+}
+.el-table tbody tr:hover > td { background: var(--primary-faint) !important; }
+.el-table { border-radius: var(--radius-md); overflow: hidden; }
+
+/* ========== 焦点 ========== */
+button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm);
+}
+
+/* ========== ChartCard ========== */
+.chart-card {
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: var(--shadow-card) !important;
+  transition: all .3s cubic-bezier(.16,1,.3,1); overflow: hidden;
+}
+.chart-card:hover { box-shadow: var(--shadow-card-hover) !important; transform: translateY(-2px); }
+.chart-card .el-card__header { border-bottom: 1px solid var(--border-subtle); padding: 14px 18px; }
+.chart-card-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.chart-card-extra { float: right; }

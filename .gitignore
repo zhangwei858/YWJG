@@ -15,3 +15,50 @@ __pycache__/
 .vscode/
 *.swp
 *.swo
+
+# Python / Node
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+.env
+*.log
+*.sqlite
+*.db
+
+# Node.js
+node_modules/
+
+# Secrets
+**/secrets/
+*.pem
+
+# Agent pipeline & Claude config
+.agent-pipeline/
+.claude/
+.trae/
+
+# Env examples (keep, but not real env)
+.env.example
+services/.env.example
+
+# Docs & design
+DESIGN.md
+PRODUCT.md
+docs/
+
+# Scripts & nginx
+scripts/
+nginx/
+
+# Tests
+tests/
+
+# Data exports
+数据导出/
+病案数据/
+质控报表/

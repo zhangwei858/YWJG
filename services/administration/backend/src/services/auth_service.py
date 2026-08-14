@@ -1,0 +1,242 @@
+"""认证服务：登录、登出、刷新、当前用户。"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Optional
+
+from ..config import get_settings
+from ..core.exceptions import AuthError, ValidationError
+from ..core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    verify_password,
+)
+from ..database import db
+from ..redis_client import redis_client
+from ..schemas.login import LoginRequest, UserInfo
+from .user_service import build_user_info
+
+logger = logging.getLogger(__name__)
+
+# Refresh Token Redis key 前缀
+RT_KEY_PREFIX = "rt:"
+
+
+async def login(req: LoginRequest) -> dict:
+    """登录流程：校验账户 → 校验密码 → 检查锁定 → 生成双令牌。"""
+    settings = get_settings()
+
+    # 1. 查询用户
+    row = await db.fetchrow(
+        """
+        SELECT u.id, u.username, u.password_hash, u.real_name, u.status, u.is_deleted,
+               u.login_fail_count, u.locked_until, u.last_login_at, u.password_expired_at,
+               u.dept_id, u.org_id, r.role_code, r.role_name,
+               array_agg(p.perm_code) FILTER (WHERE p.perm_code IS NOT NULL) AS perms
+        FROM sys_user u
+        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
+        LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
+        LEFT JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
+        WHERE u.username = $1
+        GROUP BY u.id, r.id
+        """,
+        req.username,
+    )
+
+    # 2. 用户不存在：统一返回"用户名或密码错误"（避免账户枚举）
+    if row is None or row["is_deleted"]:
+        raise AuthError("用户名或密码错误")
+
+    # 3. 账户状态校验
+    if row["status"] != 1:
+        raise AuthError("账户已被禁用，请联系管理员")
+
+    # 4. 锁定校验
+    fail_count = row["login_fail_count"] or 0
+    locked_until = row["locked_until"]
+    if locked_until is not None and locked_until > datetime.now(timezone.utc):
+        raise AuthError(f"账户已锁定，请于 {locked_until.astimezone().strftime('%H:%M')} 后重试")
+
+    # 5. 密码校验
+    if not verify_password(req.password, row["password_hash"]):
+        # 失败计数 +1，达到阈值则锁定
+        new_fail = fail_count + 1
+        if new_fail >= settings.login_max_fail:
+            await db.execute(
+                """
+                UPDATE sys_user
+                SET login_fail_count = $2, locked_until = NOW() + ($3 || ' minutes')::INTERVAL
+                WHERE id = $1
+                """,
+                row["id"],
+                new_fail,
+                str(settings.login_lock_minutes),
+            )
+            raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
+        else:
+            await db.execute(
+                "UPDATE sys_user SET login_fail_count = $2 WHERE id = $1",
+                row["id"],
+                new_fail,
+            )
+            raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_fail} 次")
+
+    # 6. 登录成功：重置失败计数，记录登录时间
+    await db.execute(
+        """
+        UPDATE sys_user
+        SET login_fail_count = 0, locked_until = NULL, last_login_at = NOW()
+        WHERE id = $1
+        """,
+        row["id"],
+    )
+
+    # 7. 生成双令牌（携带 org_id）
+    access_token, access_jti, access_expire = create_access_token(
+        user_id=row["id"],
+        username=row["username"],
+        role_code=row["role_code"],
+        extra={"org_id": row.get("org_id")},
+    )
+    refresh_token, refresh_jti, refresh_expire = create_refresh_token(
+        user_id=row["id"], username=row["username"]
+    )
+
+    # 8. Refresh Token 存入 Redis（key: rt:{jti}）
+    await redis_client.set(
+        f"{RT_KEY_PREFIX}{refresh_jti}",
+        str(row["id"]),
+        expire=refresh_expire,
+    )
+
+    # 9. 构造用户信息（含 org_id）
+    user_info = await build_user_info(row, row["perms"] or [])
+    # 获取机构名称
+    if row.get("org_id"):
+        org_row = await db.fetchrow(
+            "SELECT org_name, org_level, org_type, bed_count, logo_url FROM institution WHERE id = $1 AND is_deleted = 0",
+            row["org_id"],
+        )
+        if org_row:
+            user_info.org_id = row["org_id"]
+            user_info.org_name = org_row["org_name"]
+            user_info.org_level = org_row["org_level"]
+            user_info.org_type = org_row["org_type"]
+            user_info.org_bed_count = org_row["bed_count"]
+            user_info.org_logo_url = org_row["logo_url"]
+
+    # 密码是否过期需改密
+    if row["password_expired_at"] is not None:
+        user_info.need_change_password = (
+            row["password_expired_at"] < datetime.now(timezone.utc)
+        )
+
+    logger.info("用户登录成功: id=%s username=%s", row["id"], row["username"])
+
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "Bearer",
+        "expires_in": access_expire,
+        "user": user_info.model_dump(),
+    }
+
+
+async def refresh(refresh_token: str) -> dict:
+    """刷新 Access Token。"""
+    try:
+        payload = decode_token(refresh_token)
+    except Exception as e:
+        raise AuthError("刷新令牌无效或已过期")
+
+    if payload.get("type") != "refresh":
+        raise AuthError("令牌类型错误")
+
+    jti = payload.get("jti")
+    user_id_stored = await redis_client.get(f"{RT_KEY_PREFIX}{jti}")
+    if user_id_stored is None:
+        raise AuthError("刷新令牌已失效，请重新登录")
+
+    if str(payload["sub"]) != str(user_id_stored):
+        raise AuthError("刷新令牌主体不匹配")
+
+    # 重新签发 access token
+    row = await db.fetchrow(
+        """
+        SELECT u.id, u.username, u.status, r.role_code
+        FROM sys_user u JOIN sys_role r ON u.role_id = r.id
+        WHERE u.id = $1 AND u.is_deleted = 0
+        """,
+        int(payload["sub"]),
+    )
+    if row is None:
+        raise AuthError("用户不存在")
+    if row["status"] != 1:
+        raise AuthError("账户已被禁用")
+
+    access_token, _, access_expire = create_access_token(
+        user_id=row["id"], username=row["username"], role_code=row["role_code"]
+    )
+    return {
+        "access_token": access_token,
+        "token_type": "Bearer",
+        "expires_in": access_expire,
+    }
+
+
+async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None) -> None:
+    """登出：删除 Refresh Token；可选将 Access Token jti 加入黑名单。"""
+    if refresh_token:
+        try:
+            payload = decode_token(refresh_token)
+            if payload.get("type") == "refresh":
+                jti = payload.get("jti")
+                await redis_client.delete(f"{RT_KEY_PREFIX}{jti}")
+        except Exception:
+            # 即使令牌无效也视为登出成功
+            pass
+
+    # Demo 阶段不强制黑名单 access token（生产环境应加入黑名单直至过期）
+    if access_jti:
+        await redis_client.set(f"blacklist:{access_jti}", "1", expire=1800)
+
+
+async def get_current_user_info(user_id: int) -> dict:
+    """获取当前用户完整信息。"""
+    row = await db.fetchrow(
+        """
+        SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,
+               u.dept_id, u.org_id, u.last_login_at, u.password_expired_at,
+               r.role_code, r.role_name,
+               array_agg(p.perm_code) FILTER (WHERE p.perm_code IS NOT NULL) AS perms,
+               d.dept_name
+        FROM sys_user u
+        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
+        LEFT JOIN department d ON u.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
+        LEFT JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
+        WHERE u.id = $1 AND u.is_deleted = 0
+        GROUP BY u.id, r.id, d.dept_name
+        """,
+        user_id,
+    )
+    if row is None:
+        raise AuthError("用户不存在")
+
+    user_info = await build_user_info(row, list(row["perms"] or []))
+    # 获取机构信息
+    if row.get("org_id"):
+        org_row = await db.fetchrow(
+            "SELECT org_name, org_level, org_type, bed_count, logo_url FROM institution WHERE id = $1 AND is_deleted = 0",
+            row["org_id"],
+        )
+        if org_row:
+            user_info.org_id = row["org_id"]
+            user_info.org_name = org_row["org_name"]
+            user_info.org_level = org_row["org_level"]
+            user_info.org_type = org_row["org_type"]
+            user_info.org_bed_count = org_row["bed_count"]
+            user_info.org_logo_url = org_row["logo_url"]
+    return user_info.model_dump()

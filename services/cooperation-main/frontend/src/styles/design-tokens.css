@@ -1,0 +1,77 @@
+/* 全局 Design Token — 医院医务监管系统
+   风格：YBHGZW 医疗蓝色系
+   深蓝导航 + 亮蓝主色 + 灰色中性阶 */
+:root {
+  /* ===== 品牌色 — 医疗专业蓝色 ===== */
+  --primary:        #3b82f6;      /* 亮蓝 · 主色/按钮/活跃态 */
+  --primary-hover:  #2563eb;      /* 链接蓝 · hover/点击 */
+  --primary-active: #1d4ed8;      /* 按下态 */
+  --primary-light:  #60a5fa;      /* 浅蓝 · 悬停/次要强调 */
+  --primary-faint:  #eff6ff;      /* 极浅蓝 · 背景点缀 */
+  --primary-border: #bfdbfe;      /* 边框蓝 */
+  --primary-dark:   #1a365d;      /* 深蓝 · 导航栏/品牌深色区 */
+
+  /* ===== 辅助色 ===== */
+  --cyan:      #06b6d4;
+  --emerald:   #10b981;
+  --amber:     #f59e0b;
+  --red:       #ef4444;
+  --violet:    #8b5cf6;
+  --teal:      #14b8a6;
+  --pink:      #ec4899;
+
+  /* ===== 语义色 ===== */
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger:  #ef4444;
+  --info:    #3b82f6;
+
+  /* ===== 中性色阶 ===== */
+  --bg-page:      #f8fafc;      /* 页面背景 · 极浅灰 */
+  --bg-card:      #ffffff;      /* 卡片背景 · 纯白 */
+  --bg-elevated:  #ffffff;
+  --bg-hover:     #f1f5f9;      /* 悬停背景 */
+  --bg-active:    #e8ecf1;
+  --text-primary:  #1e293b;      /* 主文字 */
+  --text-secondary:#64748b;     /* 次要文字 */
+  --text-muted:    #94a3b8;     /* 辅助文字 */
+  --text-faint:    #cbd5e1;     /* 极淡文字 */
+  --border-color:  #e2e8f0;     /* 边框/分隔线 */
+  --border-subtle: #f1f5f9;     /* 极淡分隔 */
+  --table-head-bg: #f8fafc;
+  --table-border:  #e2e8f0;
+
+  /* ===== 间距 ===== */
+  --spacing-xs:  4px;
+  --spacing-sm:  8px;
+  --spacing-md:  16px;
+  --spacing-lg:  24px;
+  --spacing-xl:  32px;
+  --spacing-2xl: 48px;
+
+  /* ===== 圆角 ===== */
+  --radius-sm:   4px;
+  --radius-md:   8px;
+  --radius-lg:   12px;
+  --radius-xl:   16px;
+  --radius-full: 9999px;
+
+  /* ===== 阴影 ===== */
+  --shadow-sm:    0 1px 3px rgba(0,0,0,.05);
+  --shadow-md:    0 4px 12px rgba(24,144,255,.10);
+  --shadow-lg:    0 8px 24px rgba(0,0,0,.10);
+  --shadow-xl:    0 12px 32px rgba(0,0,0,.15);
+  --shadow-card:  0 1px 3px rgba(0,0,0,.05);
+  --shadow-card-hover: 0 4px 16px rgba(24,144,255,.12);
+
+  /* ===== 布局 ===== */
+  --header-height:      56px;
+  --sidebar-width:      224px;
+  --sidebar-collapsed:  64px;
+  /* 侧边栏深蓝主题 */
+  --sidebar-bg-start:   #1a365d;
+  --sidebar-bg-end:     #1e3a5f;
+  --sidebar-text-muted: rgba(255,255,255,.70);
+  --sidebar-text-active:#ffffff;
+  --sidebar-accent:     #3b82f6;
+}

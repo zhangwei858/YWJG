@@ -1,0 +1,22 @@
+# uaca-pre 后端依赖（用户权限管理服务）
+# 与主后端共享同一数据库，依赖保持一致
+
+# Web 框架
+fastapi>=0.115.6
+uvicorn[standard]>=0.34.0
+python-multipart>=0.0.20
+
+# 数据库
+asyncpg==0.31.0
+
+# 认证与加密
+bcrypt==4.2.1
+PyJWT==2.10.1
+cryptography==44.0.0
+
+# 数据校验
+pydantic>=2.11.0
+pydantic-settings>=2.7.1
+
+# Redis（可选，REDIS_ENABLED=false 时跳过）
+redis==5.2.1

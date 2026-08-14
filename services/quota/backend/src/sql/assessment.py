@@ -1,0 +1,82 @@
+"""三级公立医院绩效考核原生 SQL。"""
+from __future__ import annotations
+
+# ========== 指标表 ==========
+ASSESSMENT_INDICATOR_LIST = """
+SELECT id, dimension, indicator_code, indicator_name, unit,
+       target_value, direction, is_national_monitor, weight, sort_order
+FROM ph_assessment_indicators
+ORDER BY dimension, sort_order
+"""
+
+ASSESSMENT_INDICATOR_BY_DIMENSION = """
+SELECT id, dimension, indicator_code, indicator_name, unit,
+       target_value, direction, is_national_monitor, weight, sort_order
+FROM ph_assessment_indicators
+WHERE dimension = $1
+ORDER BY sort_order
+"""
+
+ASSESSMENT_INDICATOR_BY_ID = """
+SELECT id, dimension, indicator_code, indicator_name, unit,
+       target_value, direction, is_national_monitor, weight, sort_order
+FROM ph_assessment_indicators
+WHERE id = $1
+"""
+
+# ========== 成绩表（无 hospital_id，单院） ==========
+ASSESSMENT_SCORE_BY_INDICATOR = """
+SELECT current_value, score, max_score, national_avg, province_avg,
+       rank_national, rank_province, trend, status, eval_period,
+       data_source, remark
+FROM ph_assessment_scores
+WHERE indicator_id = $1
+LIMIT 1
+"""
+
+# ========== 总览聚合 ==========
+ASSESSMENT_OVERVIEW = """
+SELECT
+    COUNT(i.id) AS total_indicators,
+    SUM(CASE WHEN i.is_national_monitor = 1 THEN 1 ELSE 0 END) AS monitor_count,
+    ROUND(AVG(s.score), 1) AS avg_score,
+    SUM(CASE WHEN s.status = '优秀' THEN 1 ELSE 0 END) AS excellent,
+    SUM(CASE WHEN s.status = '达标' THEN 1 ELSE 0 END) AS compliant,
+    SUM(CASE WHEN s.status = '待改进' THEN 1 ELSE 0 END) AS need_improve,
+    SUM(CASE WHEN s.status = '不达标' THEN 1 ELSE 0 END) AS noncompliant,
+    ROUND(AVG(CASE WHEN s.rank_national > 0 THEN s.rank_national END), 0) AS avg_rank_national,
+    ROUND(AVG(CASE WHEN s.rank_province > 0 THEN s.rank_province END), 0) AS avg_rank_province,
+    SUM(CASE WHEN s.trend = '上升' THEN 1 ELSE 0 END) AS rising,
+    SUM(CASE WHEN s.trend = '下降' THEN 1 ELSE 0 END) AS declining
+FROM ph_assessment_indicators i
+LEFT JOIN ph_assessment_scores s ON s.indicator_id = i.id
+"""
+
+# 各维度统计
+ASSESSMENT_DIMENSIONS = """
+SELECT
+    i.dimension,
+    COUNT(i.id) AS total,
+    SUM(CASE WHEN i.is_national_monitor = 1 THEN 1 ELSE 0 END) AS monitor_count,
+    ROUND(AVG(s.score), 1) AS avg_score,
+    SUM(CASE WHEN s.status = '优秀' THEN 1 ELSE 0 END) AS excellent,
+    SUM(CASE WHEN s.status = '达标' THEN 1 ELSE 0 END) AS compliant,
+    SUM(CASE WHEN s.status = '待改进' THEN 1 ELSE 0 END) AS need_improve,
+    SUM(CASE WHEN s.status = '不达标' THEN 1 ELSE 0 END) AS noncompliant,
+    ROUND(AVG(CASE WHEN s.rank_national > 0 THEN s.rank_national END), 0) AS avg_rank
+FROM ph_assessment_indicators i
+LEFT JOIN ph_assessment_scores s ON s.indicator_id = i.id
+GROUP BY i.dimension
+ORDER BY i.dimension
+"""
+
+# 考核等级判定
+ASSESSMENT_GRADE = """
+SELECT
+    COUNT(i.id) AS total,
+    ROUND(AVG(s.score), 1) AS avg_score,
+    SUM(CASE WHEN s.status = '优秀' THEN 1 ELSE 0 END) AS excellent,
+    SUM(CASE WHEN s.status = '达标' THEN 1 ELSE 0 END) AS compliant
+FROM ph_assessment_indicators i
+LEFT JOIN ph_assessment_scores s ON s.indicator_id = i.id
+"""
