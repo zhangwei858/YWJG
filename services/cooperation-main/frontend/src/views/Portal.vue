@@ -161,6 +161,7 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
+import { getLeaderDashboard, getAlerts } from '@/api/dashboard'
 import {
   DocumentChecked, Check, TrendCharts, Warning, DataAnalysis, Reading,
   Management, Tickets, Odometer,
