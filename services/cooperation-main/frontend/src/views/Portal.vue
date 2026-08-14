@@ -1,0 +1,486 @@
+<template>
+  <div class="portal">
+    <!-- ===== 顶部导航栏 ===== -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <!-- Logo -->
+        <div class="brand-logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"/>
+            <rect x="14" y="3" width="7" height="7" rx="1"/>
+            <rect x="3" y="14" width="7" height="7" rx="1"/>
+            <rect x="14" y="14" width="7" height="7" rx="1"/>
+          </svg>
+          <span class="brand-text">医院医务监管系统</span>
+        </div>
+        <div class="topbar-sep"></div>
+        <div class="topbar-tab">服务门户</div>
+      </div>
+      <div class="topbar-right">
+        <span class="clock">{{ currentTime }}</span>
+        <div class="user-pill">
+          <div class="avatar">{{ user?.real_name?.[0] || 'U' }}</div>
+          <span class="uname">{{ user?.real_name || '系统管理员' }}</span>
+        </div>
+        <el-button text class="exit-btn" @click="handleLogout">退出</el-button>
+      </div>
+    </header>
+
+    <main class="main" role="main">
+      <!-- ===== 驾驶舱标题栏 ===== -->
+      <div class="page-header">
+        <div class="page-title-wrap">
+          <span class="page-title-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+              <rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/>
+              <rect width="7" height="7" x="3" y="14" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/>
+            </svg>
+          </span>
+          <h1 class="page-title">院领导驾驶舱</h1>
+        </div>
+        <span class="page-subtitle">核心指标实时监控 · 数据每日更新</span>
+      </div>
+
+      <!-- ===== KPI 6卡片行 ===== -->
+      <div class="kpi-row">
+        <div v-for="k in kpis" :key="k.label" class="kpi-card" :class="k.accentClass">
+          <div class="kpi-top">
+            <div class="kpi-icon" :style="{ background: k.iconBg, color: k.iconColor }">
+              <component :is="k.icon" :size="15" />
+            </div>
+            <span v-if="k.trend" class="kpi-trend" :class="k.trendDir">{{ k.trend }}</span>
+          </div>
+          <div class="kpi-value">{{ k.value }}<span class="kpi-unit">{{ k.unit }}</span></div>
+          <div class="kpi-label">{{ k.label }}</div>
+        </div>
+      </div>
+
+      <!-- ===== 图表 + 预警区 ===== -->
+      <div class="content-row">
+        <!-- 左侧：不良事件趋势图 -->
+        <div class="chart-panel">
+          <div class="panel-head">
+            <span class="panel-head-line"></span>
+            <span class="panel-head-title">不良事件趋势（近6月）</span>
+          </div>
+          <div class="chart-wrap" v-loading="!incidentLoaded" element-loading-background="rgba(248,250,252,0.8)">
+            <div ref="incidentChartRef" class="echart" style="height:280px"></div>
+          </div>
+        </div>
+
+        <!-- 右侧：资质预警 + 最新预警 -->
+        <div class="right-col">
+          <!-- 资质到期预警 -->
+          <div class="alert-panel">
+            <div class="panel-head">
+              <span class="panel-head-line"></span>
+              <span class="panel-head-title">资质到期预警</span>
+              <el-badge :value="credentialAlerts.urgent + credentialAlerts.warning + credentialAlerts.notice" :max="99">
+                <span class="total-badge">总计 {{ credentialAlerts.urgent + credentialAlerts.warning + credentialAlerts.notice }}</span>
+              </el-badge>
+            </div>
+            <div class="alert-cards">
+              <div class="alert-mini red">
+                <div class="alert-mini-dot red"></div>
+                <div class="alert-mini-num" style="color:#ef4444">{{ credentialAlerts.urgent }}</div>
+                <div class="alert-mini-label">紧急</div>
+              </div>
+              <div class="alert-mini amber">
+                <div class="alert-mini-dot amber"></div>
+                <div class="alert-mini-num" style="color:#f59e0b">{{ credentialAlerts.warning }}</div>
+                <div class="alert-mini-label">警告</div>
+              </div>
+              <div class="alert-mini blue">
+                <div class="alert-mini-dot blue"></div>
+                <div class="alert-mini-num" style="color:#3b82f6">{{ credentialAlerts.notice }}</div>
+                <div class="alert-mini-label">提醒</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 最新预警 -->
+          <div class="feed-panel">
+            <div class="panel-head">
+              <span class="panel-head-line"></span>
+              <span class="panel-head-title">最新预警</span>
+              <span class="feed-toggle" @click="feedLayout = feedLayout === 'compact' ? 'spacious' : feedLayout === 'spacious' ? 'timeline' : 'compact'" tabindex="0" role="button" aria-label="切换预警布局">{{ feedLabel }}</span>
+            </div>
+            <div class="feed-list" :class="'feed-' + feedLayout">
+              <div v-for="a in alerts" :key="a.id" class="feed-item" tabindex="0" :aria-label="`${a.title}，${a.dept}，${a.time}`">
+                <span class="feed-tri" :style="{ borderLeftColor: a.dot }"></span>
+                <div class="feed-body">
+                  <div class="feed-title">{{ a.title }}</div>
+                  <div class="feed-meta">{{ a.dept }} · {{ a.time }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== 应用服务 ===== -->
+      <section class="svc-section" aria-label="应用服务">
+        <div class="svc-head">
+          <div class="svc-label">
+            <span class="svc-bar"></span>
+            <span class="svc-title">应用服务</span>
+          </div>
+          <span class="svc-hint">快速进入功能模块</span>
+        </div>
+        <div class="svc-grid">
+          <div
+            v-for="s in services" :key="s.key"
+            class="svc-card"
+            @click="openService(s)"
+            tabindex="0"
+            role="link"
+            :aria-label="`${s.title}：${s.description}`"
+            @keydown.enter="openService(s)"
+          >
+            <div class="svc-card-head">
+              <div class="svc-ico" :style="{ background: s.grad }">
+                <component :is="s.icon" :size="16" />
+              </div>
+              <div class="svc-card-info">
+                <div class="svc-name">{{ s.title }}</div>
+                <div class="svc-desc">{{ s.description }}</div>
+              </div>
+            </div>
+            <div class="svc-actions">
+              <button v-for="action in s.actions" :key="action" class="svc-action-btn">{{ action }}</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import * as echarts from 'echarts'
+import {
+  DocumentChecked, Check, TrendCharts, Warning, DataAnalysis,
+  Management, Tickets, Odometer,
+} from '@element-plus/icons-vue'
+import { useAuthStore } from '@/stores/auth'
+
+const router = useRouter()
+const auth = useAuthStore()
+const user = ref(auth.user)
+const currentTime = ref('')
+const feedLayout = ref<'compact' | 'spacious' | 'timeline'>('compact')
+const feedLabel = computed(() => ({ compact: '宽松模式', spacious: '卡片模式', timeline: '时间轴' }[feedLayout.value]))
+const incidentLoaded = ref(false)
+const incidentChartRef = ref<HTMLElement>()
+let incidentChart: echarts.ECharts | null = null
+
+const TICK_OPTS: Intl.DateTimeFormatOptions = {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+}
+function tick() { currentTime.value = new Date().toLocaleString('zh-CN', TICK_OPTS) }
+
+// ===== KPI 数据 =====
+const kpiValue = ref({ credential_compliance_rate: 97.8, supervision_pass_rate: 94.5 })
+const credentialAlerts = ref({ urgent: 3, warning: 8, notice: 12 })
+
+const kpis = computed(() => [
+  { label:'核心制度执行率', value:(kpiValue.value.credential_compliance_rate ?? 97.8).toFixed(1), unit:'%', icon:DocumentChecked,
+    accentClass:'accent-blue', iconBg:'rgba(59,130,246,.08)', iconColor:'#3b82f6', trend:'+0.5%', trendDir:'up' as const },
+  { label:'病历甲级率',     value:'94.5', unit:'%', icon:Check,
+    accentClass:'accent-green', iconBg:'rgba(16,185,129,.08)', iconColor:'#10b981', trend:'+1.2%', trendDir:'up' as const },
+  { label:'手术安全核查率', value:'97.2', unit:'%', icon:Check,
+    accentClass:'accent-amber', iconBg:'rgba(245,158,11,.08)', iconColor:'#f59e0b', trend:'+0.3%', trendDir:'up' as const },
+  { label:'指标达标率',     value:'88.6', unit:'%', icon:TrendCharts,
+    accentClass:'accent-purple', iconBg:'rgba(139,92,246,.08)', iconColor:'#8b5cf6', trend:'-0.8%', trendDir:'down' as const },
+  { label:'待处理预警',     value: String(credentialAlerts.value.urgent + credentialAlerts.value.warning), unit:'条', icon:Warning,
+    accentClass:'accent-red', iconBg:'rgba(239,68,68,.08)', iconColor:'#ef4444' },
+  { label:'不合理用药率',   value:'3.2', unit:'%', icon:DataAnalysis,
+    accentClass:'accent-cyan', iconBg:'rgba(6,182,212,.08)', iconColor:'#06b6d4' },
+])
+
+// ===== 图表 =====
+const incidentOption = computed(() => ({
+  tooltip: { trigger: 'axis' },
+  legend: { data: ['总数','严重'], right: 12, top: 0, textStyle: { fontSize: 11, color: '#94a3b8' } },
+  grid: { left: 12, right: 12, top: 36, bottom: 24, containLabel: true },
+  xAxis: { type:'category', data:['1月','2月','3月','4月','5月','6月'], axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
+  yAxis: { type:'value', splitLine:{ lineStyle:{ color:'#f1f5f9' } }, axisLabel:{ color:'#94a3b8', fontSize:11 } },
+  series: [
+    { name:'总数', type:'bar', data:[65,55,70,48,60,42], itemStyle:{ color:'#3b82f6', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
+    { name:'严重', type:'bar', data:[18,14,20,11,16,9],  itemStyle:{ color:'#f59e0b', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
+  ],
+}))
+
+// ===== 预警流 =====
+const alerts = [
+  { id:1, dot:'#ef4444', title:'医师资质即将到期：3名医师30天内到期', dept:'心内科', time:'10分钟前' },
+  { id:2, dot:'#f59e0b', title:'病历质量预警：昨日出院病历甲级率不达标', dept:'骨科',   time:'1小时前' },
+  { id:3, dot:'#3b82f6', title:'不合理用药提醒：抗菌药物使用强度偏高', dept:'呼吸科', time:'2小时前' },
+  { id:4, dot:'#f59e0b', title:'督导检查：心血管内科整改复核',         dept:'心内科', time:'3小时前' },
+]
+
+// ===== 服务 =====
+interface Svc { key:string; title:string; description:string; icon:any; grad:string; url:string; actions:string[] }
+const services: Svc[] = [
+  { key:'bern-drg',      title:'DRG分组',       description:'诊断分组与数据分析',           icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:'http://localhost:3006', actions:['手术等级','入组查询','违规分析','费用消耗'] },
+  { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:'http://localhost:3004/medical-quality', actions:['三级查房','合理用药','MDT会诊','不良事件','预警记录'] },
+  { key:'medical-admin',   title:'医务综合与人员管理', description:'人员档案、资质考核与日常院务办公', icon:Management, grad:'linear-gradient(135deg,#0ea5e9,#38bdf8)', url:'http://localhost:3004/medical-admin', actions:['医师档案','资质授权','医师考核','培训课程','排班管理'] },
+  { key:'quota',         title:'配额管理',       description:'医保配额核算与结算',           icon:Tickets,       grad:'linear-gradient(135deg,#10b981,#34d399)',  url:'http://localhost:3003', actions:['医保预算','科室核算','结算明细','超支预警'] },
+  { key:'uaca-pre',      title:'用户中心',       description:'权限与组织架构管理',           icon:Odometer,      grad:'linear-gradient(135deg,#f59e0b,#fbbf24)', url:'http://localhost:3002', actions:['角色权限','组织架构','操作日志','接口配置'] },
+]
+
+function openService(s: Svc) {
+  const token = localStorage.getItem('access_token')
+  if (!token) { ElMessage.warning('请先登录'); router.push('/login'); return }
+  const u = new URL(s.url)
+  u.searchParams.set('token', token)
+  u.searchParams.set('username', auth.user?.username || '')
+  u.searchParams.set('real_name', auth.user?.real_name || '')
+  window.open(u.toString(), '_blank')
+}
+
+function handleLogout() { auth.logout(); router.push('/login') }
+
+// 初始化 ECharts
+function initIncidentChart() {
+  if (!incidentChartRef.value) return
+  incidentChart = echarts.init(incidentChartRef.value)
+  incidentChart.setOption(incidentOption.value)
+  incidentLoaded.value = true
+}
+
+const handleResize = () => incidentChart?.resize()
+
+let timer: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  if (!auth.isLoggedIn) router.push('/login')
+  tick()
+  timer = setInterval(tick, 30000)
+  nextTick(() => { initIncidentChart(); window.addEventListener('resize', handleResize) })
+})
+onUnmounted(() => {
+  if (timer !== null) { clearInterval(timer); timer = null }
+  window.removeEventListener('resize', handleResize)
+  incidentChart?.dispose()
+})
+
+// watch feedLayout to re-render if needed
+watch(feedLayout, () => {})
+</script>
+
+<style scoped>
+.portal { min-height: 100vh; background: #f8fafc; }
+
+/* ===== 顶栏 ===== */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 52px; padding: 0 24px;
+  background: #fff; border-bottom: 1px solid #e8ecf1;
+  position: sticky; top: 0; z-index: 100;
+}
+.topbar-left { display: flex; align-items: center; gap: 12px; }
+.brand-logo { display: flex; align-items: center; gap: 8px; }
+.brand-logo svg { color: #3b82f6; }
+.brand-text { font-size: 15px; font-weight: 700; color: #0f172a; letter-spacing: .2px; }
+.topbar-sep { width: 1px; height: 16px; background: #e2e8f0; }
+.topbar-tab {
+  padding: 2px 10px; background: rgba(59,130,246,.08); color: #3b82f6;
+  border-radius: 4px; font-size: 12px; font-weight: 600;
+}
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+.clock { font-size: 12px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+.user-pill { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; cursor: pointer; transition: background .15s; }
+.user-pill:hover { background: #f1f5f9; }
+.avatar {
+  width: 28px; height: 28px; border-radius: 6px;
+  background: linear-gradient(135deg, #3b82f6, #60a5fa);
+  color: #fff; font-size: 12px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+}
+.uname { font-size: 13px; color: #475569; font-weight: 500; }
+.exit-btn { color: #94a3b8 !important; font-size: 13px; padding: 4px 8px; }
+.exit-btn:hover { color: #ef4444 !important; background: rgba(239,68,68,.05); }
+
+/* ===== 主体 ===== */
+.main { max-width: 1360px; margin: 0 auto; padding: 20px 24px 40px; }
+
+/* ===== 页面标题 ===== */
+.page-header {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 20px;
+}
+.page-title-wrap { display: flex; align-items: center; gap: 8px; }
+.page-title-icon { color: #3b82f6; }
+.page-title { font-size: 18px; font-weight: 700; color: #0f172a; margin: 0; }
+.page-subtitle { font-size: 13px; color: #94a3b8; }
+
+/* ===== KPI 6卡片 ===== */
+.kpi-row {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 20px;
+}
+.kpi-card {
+  background: #fff; border-radius: 10px; padding: 16px 16px 14px;
+  border: 1px solid #e8ecf1; transition: all .2s cubic-bezier(.16,1,.3,1);
+  cursor: default;
+}
+.kpi-card:hover { box-shadow: 0 4px 12px rgba(15,23,42,.07); transform: translateY(-1px); border-color: transparent; }
+
+.kpi-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.kpi-icon { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; }
+.kpi-trend { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 10px; }
+.kpi-trend.up  { color: #10b981; background: rgba(16,185,129,.08); }
+.kpi-trend.down{ color: #ef4444; background: rgba(239,68,68,.08); }
+
+.kpi-value { font-size: 26px; font-weight: 700; color: #0f172a; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.kpi-unit  { font-size: 14px; font-weight: 400; color: #94a3b8; margin-left: 1px; }
+.kpi-label { font-size: 12px; color: #94a3b8; margin-top: 4px; font-weight: 500; }
+
+/* 各颜色变体 */
+.accent-blue  .kpi-icon  { background: rgba(59,130,246,.08);  color: #3b82f6; }
+.accent-green .kpi-icon  { background: rgba(16,185,129,.08); color: #10b981; }
+.accent-amber .kpi-icon  { background: rgba(245,158,11,.08); color: #f59e0b; }
+.accent-purple .kpi-icon { background: rgba(139,92,246,.08); color: #8b5cf6; }
+.accent-red   .kpi-icon  { background: rgba(239,68,68,.08);  color: #ef4444; }
+.accent-cyan  .kpi-icon  { background: rgba(6,182,212,.08);  color: #06b6d4; }
+
+/* ===== 内容行 ===== */
+.content-row {
+  display: grid; grid-template-columns: 1fr 340px; gap: 16px; margin-bottom: 24px;
+}
+
+/* 通用面板头 */
+.panel-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 14px 18px 12px; border-bottom: 1px solid #f1f5f9;
+}
+.panel-head-line { width: 3px; height: 14px; background: #3b82f6; border-radius: 2px; flex-shrink: 0; }
+.panel-head-title { font-size: 14px; font-weight: 600; color: #0f172a; }
+.total-badge { font-size: 11px; color: #ef4444; background: rgba(239,68,68,.06); padding: 1px 7px; border-radius: 99px; margin-left: auto; }
+
+/* 左侧图表 */
+.chart-panel {
+  background: #fff; border-radius: 10px; border: 1px solid #e8ecf1; overflow: hidden;
+}
+.chart-wrap { padding: 12px 12px 4px; min-height: 300px; }
+
+/* 右侧列 */
+.right-col { display: flex; flex-direction: column; gap: 16px; }
+
+/* 资质预警面板 */
+.alert-panel {
+  background: #fff; border-radius: 10px; border: 1px solid #e8ecf1; overflow: hidden;
+}
+.alert-cards { display: flex; gap: 8px; padding: 14px 16px; }
+.alert-mini {
+  flex: 1; padding: 12px 8px; border-radius: 8px; text-align: center;
+  border: 1px solid transparent;
+}
+.alert-mini.red   { background: rgba(239,68,68,.04);  border-color: rgba(239,68,68,.12); }
+.alert-mini.amber { background: rgba(245,158,11,.04); border-color: rgba(245,158,11,.12); }
+.alert-mini.blue  { background: rgba(59,130,246,.04); border-color: rgba(59,130,246,.12); }
+.alert-mini-dot { width: 7px; height: 7px; border-radius: 50%; margin: 0 auto 6px; }
+.alert-mini-dot.red   { background: #ef4444; }
+.alert-mini-dot.amber { background: #f59e0b; }
+.alert-mini-dot.blue  { background: #3b82f6; }
+.alert-mini-num { font-size: 24px; font-weight: 700; line-height: 1; }
+.alert-mini-label { font-size: 12px; color: #94a3b8; margin-top: 4px; font-weight: 500; }
+
+/* 最新预警面板 */
+.feed-panel {
+  background: #fff; border-radius: 10px; border: 1px solid #e8ecf1; overflow: hidden; flex: 1;
+}
+.feed-toggle {
+  font-size: 11px; color: #3b82f6; cursor: pointer; padding: 1px 6px; border-radius: 3px;
+  transition: background .15s;
+}
+.feed-toggle:hover { background: rgba(59,130,246,.06); }
+.feed-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+
+.feed-list { padding: 8px 0; max-height: 260px; overflow-y: auto; }
+.feed-item {
+  display: flex; gap: 8px; padding: 10px 16px;
+  cursor: pointer; transition: background .15s;
+}
+.feed-item:hover { background: #f8fafc; }
+.feed-item:focus-visible { outline: 2px solid #3b82f6; outline-offset: -2px; margin: 2px; border-radius: 6px; }
+
+/* compact 模式：三角箭头 */
+.feed-compact .feed-tri {
+  width: 0; height: 0;
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  border-left: 5px solid; flex-shrink: 0; margin-top: 4px;
+}
+.feed-compact .feed-body { flex: 1; min-width: 0; }
+.feed-compact .feed-title { font-size: 13px; color: #334155; font-weight: 500; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed-compact .feed-meta  { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+
+/* spacious 模式：卡片 */
+.feed-spacious .feed-list { max-height: none; overflow: visible; }
+.feed-spacious .feed-item { padding: 12px 16px; border-radius: 8px; border: 1px solid #f1f5f9; margin: 0 8px 6px; }
+.feed-spacious .feed-item:hover { border-color: #3b82f6; background: rgba(59,130,246,.02); }
+.feed-spacious .feed-tri { display: none; }
+.feed-spacious .feed-title { font-size: 13px; color: #1e293b; line-height: 1.5; }
+.feed-spacious .feed-meta  { font-size: 11px; color: #94a3b8; margin-top: 4px; }
+
+/* timeline 模式 */
+.feed-timeline .feed-item { align-items: flex-start; padding: 10px 16px; }
+.feed-timeline .feed-tri { margin-top: 5px; }
+.feed-timeline .feed-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed-timeline .feed-meta { display: none; }
+
+/* ===== 应用服务 ===== */
+.svc-section { }
+.svc-head {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 14px;
+}
+.svc-label { display: flex; align-items: center; gap: 7px; }
+.svc-bar { width: 3px; height: 13px; background: #3b82f6; border-radius: 2px; }
+.svc-title { font-size: 14px; font-weight: 700; color: #0f172a; }
+.svc-hint { font-size: 12px; color: #94a3b8; }
+
+.svc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+
+.svc-card {
+  background: #fff; border-radius: 10px; padding: 18px 20px;
+  border: 1px solid #e8ecf1; cursor: pointer;
+  transition: all .2s cubic-bezier(.16,1,.3,1);
+}
+.svc-card:hover { box-shadow: 0 4px 14px rgba(15,23,42,.08); transform: translateY(-2px); border-color: transparent; }
+.svc-card:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+
+.svc-card-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.svc-ico {
+  width: 36px; height: 36px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center; color: #fff; flex-shrink: 0;
+}
+.svc-card-info { flex: 1; min-width: 0; }
+.svc-name { font-size: 14px; font-weight: 600; color: #0f172a; margin: 0 0 3px; }
+.svc-desc { font-size: 11px; color: #94a3b8; line-height: 1.4; }
+
+.svc-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.svc-action-btn {
+  padding: 6px 0; border: 1px solid #e8ecf1; border-radius: 6px;
+  background: #f8fafc; color: #64748b; font-size: 12px; font-weight: 500;
+  cursor: pointer; transition: all .15s; text-align: center;
+}
+.svc-action-btn:hover { background: rgba(59,130,246,.05); border-color: rgba(59,130,246,.2); color: #3b82f6; }
+
+/* 响应式 */
+@media (max-width: 1200px) {
+  .kpi-row { grid-template-columns: repeat(3, 1fr); }
+  .content-row { grid-template-columns: 1fr; }
+  .svc-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 768px) {
+  .main { padding: 12px 16px 24px; }
+  .kpi-row { grid-template-columns: repeat(2, 1fr); }
+  .svc-grid { grid-template-columns: 1fr; }
+  .topbar { padding: 0 12px; }
+  .topbar-tab { display: none; }
+}
+</style>
