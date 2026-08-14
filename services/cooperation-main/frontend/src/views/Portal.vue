@@ -174,6 +174,9 @@ const currentTime = ref('')
 const feedLayout = ref<'compact' | 'spacious' | 'timeline'>('compact')
 const feedLabel = computed(() => ({ compact: '宽松模式', spacious: '卡片模式', timeline: '时间轴' }[feedLayout.value]))
 const incidentLoaded = ref(false)
+const incidentMonths = ref<string[]>([])
+const incidentCounts = ref<number[]>([])
+const incidentSevere = ref<number[]>([])
 const incidentChartRef = ref<HTMLElement>()
 let incidentChart: echarts.ECharts | null = null
 
@@ -184,8 +187,8 @@ const TICK_OPTS: Intl.DateTimeFormatOptions = {
 function tick() { currentTime.value = new Date().toLocaleString('zh-CN', TICK_OPTS) }
 
 // ===== KPI 数据 =====
-const kpiValue = ref({ credential_compliance_rate: 97.8, supervision_pass_rate: 94.5 })
-const credentialAlerts = ref({ urgent: 3, warning: 8, notice: 12 })
+const kpiValue = ref({ credential_compliance_rate: 0, supervision_pass_rate: 0 })
+const credentialAlerts = ref({ urgent: 0, warning: 0, notice: 0 })
 
 const kpis = computed(() => [
   { label:'核心制度执行率', value:(kpiValue.value.credential_compliance_rate ?? 97.8).toFixed(1), unit:'%', icon:DocumentChecked,
@@ -207,11 +210,11 @@ const incidentOption = computed(() => ({
   tooltip: { trigger: 'axis' },
   legend: { data: ['总数','严重'], right: 12, top: 0, textStyle: { fontSize: 11, color: '#94a3b8' } },
   grid: { left: 12, right: 12, top: 36, bottom: 24, containLabel: true },
-  xAxis: { type:'category', data:['1月','2月','3月','4月','5月','6月'], axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
+  xAxis: { type:'category', data: incidentMonths.value, axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
   yAxis: { type:'value', splitLine:{ lineStyle:{ color:'#f1f5f9' } }, axisLabel:{ color:'#94a3b8', fontSize:11 } },
   series: [
-    { name:'总数', type:'bar', data:[65,55,70,48,60,42], itemStyle:{ color:'#3b82f6', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
-    { name:'严重', type:'bar', data:[18,14,20,11,16,9],  itemStyle:{ color:'#f59e0b', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
+    { name:'总数', type:'bar', data: incidentCounts.value, itemStyle:{ color:'#3b82f6', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
+    { name:'严重', type:'bar', data: incidentSevere.value,  itemStyle:{ color:'#f59e0b', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
   ],
 }))
 
@@ -279,11 +282,44 @@ function initIncidentChart() {
 const handleResize = () => incidentChart?.resize()
 
 let timer: ReturnType<typeof setInterval> | null = null
+// 加载驾驶舱真实数据
+async function loadDashboard() {
+  try {
+    const [dashRes, alertRes] = await Promise.all([
+      getLeaderDashboard(),
+      getAlerts({ limit: 20 }),
+    ])
+    const d = dashRes?.data || {}
+    kpiValue.value = d.kpi || { credential_compliance_rate: 0, supervision_pass_rate: 0 }
+    credentialAlerts.value = d.credential_alerts || { urgent: 0, warning: 0, notice: 0 }
+    
+    // 不良事件趋势图
+    const trend = d.incident_trend || []
+    incidentMonths.value = trend.map((t: any) => t.month)
+    incidentCounts.value = trend.map((t: any) => t.count)
+    incidentSevere.value = trend.map((t: any) => t.severe_count)
+    incidentLoaded.value = true
+    nextTick(() => { initIncidentChart() })
+    
+    // 预警列表
+    alerts.value = (alertRes?.data || []).slice(0, 8).map((a: any) => ({
+      id: a.alert_id,
+      title: a.title,
+      dept: a.dept_name || '未知科室',
+      time: a.created_at || '刚刚',
+      dot: a.severity === 'urgent' ? '#ef4444' : a.severity === 'warning' ? '#f59e0b' : '#3b82f6',
+    }))
+  } catch {
+    incidentLoaded.value = true
+  }
+}
+
 onMounted(() => {
   if (!auth.isLoggedIn) router.push('/login')
   tick()
   timer = setInterval(tick, 30000)
-  nextTick(() => { initIncidentChart(); window.addEventListener('resize', handleResize) })
+  loadDashboard()
+  nextTick(() => { window.addEventListener('resize', handleResize) })
 })
 onUnmounted(() => {
   if (timer !== null) { clearInterval(timer); timer = null }
