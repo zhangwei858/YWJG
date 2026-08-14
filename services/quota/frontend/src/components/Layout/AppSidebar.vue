@@ -17,54 +17,54 @@
       @close="handleClose"
       class="sidebar-menu"
     >
-      <!-- 运营决策中心 -->
+      <!-- 1. 运营决策与分析 -->
       <el-sub-menu index="analytics">
         <template #title>
-          <el-icon><TrendCharts /></el-icon>
-          <span>运营决策中心</span>
+          <el-icon><DataAnalysis /></el-icon>
+          <span>运营决策与分析</span>
         </template>
         <el-menu-item index="/analytics/overview" v-if="auth.hasPerm('analytics')">监测总览</el-menu-item>
-        <el-menu-item index="/analytics/disease" v-if="auth.hasPerm('analytics')">DRG病组分析</el-menu-item>
+        <el-menu-item index="/metrics/trend" v-if="auth.hasPerm('metrics:read')">趋势分析</el-menu-item>
         <el-menu-item index="/analytics/dept" v-if="auth.hasPerm('analytics')">科室分析</el-menu-item>
-        <el-menu-item index="/analytics/guokao" v-if="auth.hasPerm('analytics')">国考指标</el-menu-item>
-        <el-menu-item index="/analytics/quality" v-if="auth.hasPerm('analytics')">医疗质量</el-menu-item>
-        <el-menu-item index="/analytics/single-disease" v-if="auth.hasPerm('analytics')">单病种质量</el-menu-item>
-        <el-menu-item index="/analytics/records" v-if="auth.hasPerm('analytics')">病案明细查询</el-menu-item>
+        <el-menu-item index="/analytics/disease" v-if="auth.hasPerm('analytics')">DRG病组分析</el-menu-item>
       </el-sub-menu>
 
-      <!-- 病历质控 -->
+      <!-- 2. 医疗与病案质控 -->
       <el-sub-menu index="qc">
         <template #title>
           <el-icon><Reading /></el-icon>
-          <span>病历质控</span>
+          <span>医疗与病案质控</span>
         </template>
-        <el-menu-item index="/record-qc" v-if="auth.hasPerm('record_qc:read')">病历内涵质控</el-menu-item>
-        <el-menu-item index="/record-qc/dimensions" v-if="auth.hasPerm('record_qc:read')">维度分析</el-menu-item>
+        <el-menu-item index="/analytics/quality" v-if="auth.hasPerm('analytics')">医疗质量</el-menu-item>
+        <el-menu-item index="/analytics/single-disease" v-if="auth.hasPerm('analytics')">单病种质量</el-menu-item>
         <el-menu-item index="/homepage-qc" v-if="auth.hasPerm('homepage_qc:read')">病案首页质控</el-menu-item>
+        <el-menu-item index="/record-qc" v-if="auth.hasPerm('record_qc:read')">病历内涵质控</el-menu-item>
         <el-menu-item index="/homepage-qc/defects" v-if="auth.hasPerm('homepage_qc:read')">缺陷分析</el-menu-item>
+        <el-menu-item index="/record-qc/dimensions" v-if="auth.hasPerm('record_qc:read')">维度分析</el-menu-item>
+        <el-menu-item index="/analytics/records" v-if="auth.hasPerm('analytics')">病案明细查询</el-menu-item>
       </el-sub-menu>
 
-      <!-- 等级评审 -->
-      <el-sub-menu index="accreditation">
+      <!-- 3. 绩效考核与评审 -->
+      <el-sub-menu index="assessment">
         <template #title>
           <el-icon><Trophy /></el-icon>
-          <span>等级评审</span>
+          <span>绩效考核与评审</span>
         </template>
+        <el-menu-item index="/accreditation/assessment-overview" v-if="auth.hasPerm('accreditation:read')">考核概览</el-menu-item>
+        <el-menu-item index="/analytics/guokao" v-if="auth.hasPerm('analytics')">国考指标</el-menu-item>
         <el-menu-item index="/accreditation" v-if="auth.hasPerm('accreditation:read')">评审概览</el-menu-item>
         <el-menu-item index="/accreditation/indicators" v-if="auth.hasPerm('accreditation:read')">评审指标</el-menu-item>
-        <el-menu-item index="/accreditation/assessment-overview" v-if="auth.hasPerm('accreditation:read')">考核概览</el-menu-item>
-        <el-menu-item index="/accreditation/assessment-indicators" v-if="auth.hasPerm('accreditation:read')">指标详情</el-menu-item>
       </el-sub-menu>
 
-      <!-- 指标监控 -->
+      <!-- 4. 指标体系管理 -->
       <el-sub-menu index="metrics">
         <template #title>
-          <el-icon><DataBoard /></el-icon>
-          <span>指标监控</span>
+          <el-icon><Setting /></el-icon>
+          <span>指标体系管理</span>
         </template>
-        <el-menu-item index="/metrics/config" v-if="auth.hasPerm('metrics:read')">指标配置</el-menu-item>
         <el-menu-item index="/metrics/dashboard" v-if="auth.hasPerm('metrics:read')">指标看板</el-menu-item>
-        <el-menu-item index="/metrics/trend" v-if="auth.hasPerm('metrics:read')">趋势分析</el-menu-item>
+        <el-menu-item index="/accreditation/assessment-indicators" v-if="auth.hasPerm('accreditation:read')">指标详情</el-menu-item>
+        <el-menu-item index="/metrics/config" v-if="auth.hasPerm('metrics:read')">指标配置</el-menu-item>
       </el-sub-menu>
     </el-menu>
   </div>
@@ -75,7 +75,7 @@ import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
-import { TrendCharts, Reading, Trophy, DataBoard } from '@element-plus/icons-vue'
+import { TrendCharts, Reading, Trophy, DataBoard, DataAnalysis, Setting } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -87,10 +87,10 @@ const openKeys = ref<string[]>([])
 function updateOpenKeys() {
   const path = route.path
   openKeys.value = []
-  if (path.startsWith('/analytics')) openKeys.value.push('analytics')
-  if (path.startsWith('/record-qc') || path.startsWith('/homepage-qc')) openKeys.value.push('qc')
-  if (path.startsWith('/accreditation')) openKeys.value.push('accreditation')
-  if (path.startsWith('/metrics')) openKeys.value.push('metrics')
+  if (path.startsWith('/analytics') || path.startsWith('/metrics/trend')) openKeys.value.push('analytics')
+  if (path.startsWith('/analytics/quality') || path.startsWith('/analytics/single-disease') || path.startsWith('/record-qc') || path.startsWith('/homepage-qc') || path.startsWith('/analytics/records')) openKeys.value.push('qc')
+  if (path.startsWith('/accreditation/assessment') || path.startsWith('/analytics/guokao')) openKeys.value.push('assessment')
+  if (path.startsWith('/metrics') || path.startsWith('/accreditation/assessment-indicators')) openKeys.value.push('metrics')
 }
 
 function handleSelect(index: string) { router.push(index) }
