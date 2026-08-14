@@ -512,7 +512,7 @@ def _eval_status(
         return "unknown", "未达标"
 
 
-def _get_dept_name(dept_id: Optional[int]) -> Optional[str]:
+async def _get_dept_name(dept_id: Optional[int]) -> Optional[str]:
     """获取科室名称。"""
     if not dept_id:
         return None
