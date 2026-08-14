@@ -214,9 +214,9 @@ function qTypeTag(t: number) {
 async function loadExams() {
   loading.value = true
   try {
-    // 模拟列表数据（实际项目需对接API）
-    exams.value = []
-    total.value = 0
+    const res: any = await getExamList({ page: page.value, page_size: pageSize.value })
+    exams.value = res?.items || []
+    total.value = res?.total || 0
   } finally {
     loading.value = false
   }
@@ -247,8 +247,9 @@ async function handleSubmit() {
     if (!valid) return
     submitting.value = true
     try {
-      ElMessage.success('考试创建成功（模拟）')
+      await createExam(createForm)
       createVisible.value = false
+      ElMessage.success('考试创建成功')
     } finally {
       submitting.value = false
     }
@@ -256,7 +257,8 @@ async function handleSubmit() {
 }
 
 function viewDetails(id: number) {
-  examDetail.value = { exam_no: 'EXM001', title: '模拟题', course_name: '模拟课程', time_limit: 60, passing_score: 60, status: 0, status_name: '未开始', started_count: 0, completed_count: 0, start_time: null, end_time: null }
+  const res: any = await getExamDetail(id)
+  examDetail.value = res
   detailVisible.value = true
 }
 
@@ -266,16 +268,9 @@ function viewResults(id: number) {
 }
 
 async function startExam(row: any) {
-  // 模拟开始考试
-  examContent.value = {
-    enrollment_id: 1, course_id: row.course_id,
-    questions: [
-      { id: 1, question_type: 1, question_type_name: '单选题', question_text: '医院感染管理的重点部门是？', option_a: '手术室', option_b: 'ICU', option_c: '新生儿室', option_d: '以上都是', difficulty: 2 },
-      { id: 2, question_type: 2, question_type_name: '多选题', question_text: '以下哪些属于医院感染？', option_a: '住院患者感染', option_b: '医务人员感染', option_c: '陪护人员感染', option_d: '社区获得性感染', difficulty: 3 },
-      { id: 3, question_type: 3, question_type_name: '判断题', question_text: '手卫生是预防医院感染最简单有效的措施。', option_a: '对', option_b: '错', difficulty: 1 },
-    ],
-    total_questions: 3,
-  }
+  // 从 API 获取考试题目
+  const res: any = await startExamApi(row.id)
+  examContent.value = res
   userAnswers.value = {}
   userMultiAnswers.value = {}
   currentEnrollmentId.value = 1
@@ -302,8 +297,9 @@ function startTimer(minutes: number) {
 
 async function submitExam() {
   if (timer.value) clearInterval(timer.value)
-  // 模拟提交
-  examResult.value = { score: 80, passed: true, total_questions: 3, correct_count: 2, submit_time: new Date().toLocaleString() }
+  // 提交答卷到 API
+  const res: any = await submitExamApi(currentEnrollmentId.value, userAnswers.value, userMultiAnswers.value)
+  examResult.value = res
   examDialogVisible.value = false
   resultVisible.value = true
   ElMessage.success('考试提交成功')
