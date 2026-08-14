@@ -2,6 +2,18 @@
 
 > 日期：2026-08-14
 > 范围：YWJG 医院医务监管系统 — 在现有 5 服务架构上补全功能缺口 + 输出三份文档
+> 参考源：hospital-quality-platform（http://localhost:5173/，代码 /Users/aden/PycharmProjects/aden-zw/hospital-quality-platform）
+
+---
+
+## 零、参考源使用规范
+
+本次功能补全涉及 UI 样式和数据交互设计时，以 hospital-quality-platform 为参考：
+
+- **前端参考**：http://localhost:5173/ 实际运行界面（Ant Design + ECharts 图表风格）
+- **API 参考**：http://localhost:3001/api 接口数据结构与返回格式
+- **代码路径**：`/Users/aden/PycharmProjects/aden-zw/hospital-quality-platform/`
+- **注意**：YWJG 保持 Vue 3 + Element Plus + FastAPI 技术栈不变，仅参考竞品的设计风格和数据模型，不照搬代码
 
 ---
 
@@ -258,7 +270,26 @@ GET    /api/v1/cases                # 病例明细（分页）
 
 ---
 
-## 八、任务拆分建议
+## 八、参考项目对标说明
+
+### 8.1 前端样式参考
+- 竞品使用 Ant Design + ECharts，YWJG 使用 Element Plus + ECharts
+- 数据表格、统计卡片、趋势图表的布局与交互方式可参考竞品
+- 颜色主题保持 YWJG 现有 Design System（#5b6ef5 主色）
+
+### 8.2 数据模型参考
+- 竞品的 `indicators` 表设计可作为 quota 指标监控中心的参考
+- 竞品的 `core_systems` + `core_system_executions` 设计可作为 administration 核心制度执行的参考
+- 竞品的 `alerts` 表设计可作为 risk_alert_record 的参考
+
+### 8.3 API 返回格式参考
+- 列表接口：`{ data: [...], total: N, page: 1, page_size: 20 }`
+- 详情接口：单对象或嵌套结构
+- 统计接口：直接返回聚合数据对象
+
+---
+
+## 九、任务拆分建议
 
 按以下顺序拆分为子任务（每个任务独立可交付）：
 
