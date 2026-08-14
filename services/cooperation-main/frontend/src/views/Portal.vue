@@ -162,7 +162,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import {
-  DocumentChecked, Check, TrendCharts, Warning, DataAnalysis,
+  DocumentChecked, Check, TrendCharts, Warning, DataAnalysis, Reading,
   Management, Tickets, Odometer,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
@@ -229,7 +229,8 @@ const services: Svc[] = [
   { key:'bern-drg',      title:'DRG分组',       description:'诊断分组与数据分析',           icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:'http://localhost:3006', actions:['手术等级','入组查询','违规分析','费用消耗'] },
   { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:'http://localhost:3004/medical-quality', actions:['三级查房','合理用药','MDT会诊','不良事件','预警记录'] },
   { key:'medical-admin',   title:'医务综合与人员管理', description:'人员档案、资质考核与日常院务办公', icon:Management, grad:'linear-gradient(135deg,#0ea5e9,#38bdf8)', url:'http://localhost:3004/medical-admin', actions:['医师档案','资质授权','医师考核','培训课程','排班管理'] },
-  { key:'quota',         title:'配额管理',       description:'医保配额核算与结算',           icon:Tickets,       grad:'linear-gradient(135deg,#10b981,#34d399)',  url:'http://localhost:3003', actions:['医保预算','科室核算','结算明细','超支预警'] },
+  { key:'quota-analytics', title:'宏观决策与绩效评审', description:'数据大屏、趋势分析与等级评审考核', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:'http://localhost:3003/analytics', actions:['监测总览','DRG病组分析','国考指标','评审概览'] },
+  { key:'quota- qc',       title:'医疗质控与指标运维', description:'病案审查、缺陷分析与指标体系配置', icon:Reading,    grad:'linear-gradient(135deg,#10b981,#34d399)', url:'http://localhost:3003/qc', actions:['病案首页质控','病历内涵质控','指标配置','指标看板'] },
   { key:'uaca-pre',      title:'用户中心',       description:'权限与组织架构管理',           icon:Odometer,      grad:'linear-gradient(135deg,#f59e0b,#fbbf24)', url:'http://localhost:3002', actions:['角色权限','组织架构','操作日志','接口配置'] },
 ]
 
