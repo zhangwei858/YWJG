@@ -226,7 +226,7 @@ const alerts = [
 // ===== 服务 =====
 interface Svc { key:string; title:string; description:string; icon:any; grad:string; url:string; actions:string[] }
 const services: Svc[] = [
-  { key:'bern-drg',      title:'DRG分组',       description:'诊断分组与数据分析',           icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:'http://localhost:3006', actions:['手术等级','入组查询','违规分析','费用消耗'] },
+  { key:'bern-drg',      title:'DRG综合运行分析', description:'分组查询与病案数据分析',           icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:'http://localhost:3006', actions:['质量看板','入组统计','病组分析','入组异常'] },
   { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:'http://localhost:3004/medical-quality', actions:['三级查房','合理用药','MDT会诊','不良事件','预警记录'] },
   { key:'medical-admin',   title:'医务综合与人员管理', description:'人员档案、资质考核与日常院务办公', icon:Management, grad:'linear-gradient(135deg,#0ea5e9,#38bdf8)', url:'http://localhost:3004/medical-admin', actions:['医师档案','资质授权','医师考核','培训课程','排班管理'] },
   { key:'quota-analytics', title:'宏观决策与绩效评审', description:'数据大屏、趋势分析与等级评审考核', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:'http://localhost:3003/analytics', actions:['监测总览','DRG病组分析','国考指标','评审概览'] },

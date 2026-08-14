@@ -61,7 +61,7 @@ async def get_trends(req: QualityTrendQuery) -> list[dict]:
            WHERE qi.indicator_code = $1
              AND qd.period_start >= CURRENT_DATE - INTERVAL '%s months'
            ORDER BY qd.period_start DESC""" % months,
-        req.indicator_code, (req.dept_id or -1),
+        req.indicator_code,
     )
     return rows
 

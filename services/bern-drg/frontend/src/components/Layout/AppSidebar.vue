@@ -14,25 +14,25 @@
       @select="handleSelect"
       class="sidebar-menu"
     >
-      <el-menu-item index="/drg-query" v-if="auth.hasPerm('drg:read')">
-        <el-icon><DataAnalysis /></el-icon>
-        <template #title>DRG查询</template>
-      </el-menu-item>
-      <el-menu-item index="/surgery-level-query" v-if="auth.hasPerm('surgery:read')">
-        <el-icon><Files /></el-icon>
-        <template #title>手术级别查询</template>
-      </el-menu-item>
       <el-menu-item index="/quality-dashboard">
         <el-icon><TrendCharts /></el-icon>
         <template #title>质量分析看板</template>
+      </el-menu-item>
+      <el-menu-item index="/drg-query" v-if="auth.hasPerm('drg:read')">
+        <el-icon><DataAnalysis /></el-icon>
+        <template #title>DRG入组统计</template>
+      </el-menu-item>
+      <el-menu-item index="/groups/analysis" v-if="auth.hasPerm('drg:read')">
+        <el-icon><PieChart /></el-icon>
+        <template #title>病组分析</template>
       </el-menu-item>
       <el-menu-item index="/anomalies" v-if="auth.hasPerm('drg:read')">
         <el-icon><CircleClose /></el-icon>
         <template #title>入组异常</template>
       </el-menu-item>
-      <el-menu-item index="/groups/analysis" v-if="auth.hasPerm('drg:read')">
-        <el-icon><DataAnalysis /></el-icon>
-        <template #title>病组分析</template>
+      <el-menu-item index="/surgery-level-query" v-if="auth.hasPerm('surgery:read')">
+        <el-icon><Files /></el-icon>
+        <template #title>手术级别查询</template>
       </el-menu-item>
     </el-menu>
   </div>
@@ -43,7 +43,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
-import { DataAnalysis, Files, TrendCharts, CircleClose } from '@element-plus/icons-vue'
+import { DataAnalysis, Files, TrendCharts, CircleClose, PieChart } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -51,9 +51,7 @@ const auth = useAuthStore()
 const userStore = useUserStore()
 const collapsed = computed(() => userStore.sidebarCollapsed)
 
-function handleSelect(index: string) {
-  router.push(index)
-}
+function handleSelect(index: string) { router.push(index) }
 </script>
 
 <style scoped>
@@ -92,35 +90,21 @@ function handleSelect(index: string) {
   border: none;
   padding: 8px 0;
 }
-:deep(.el-menu) {
-  background-color: transparent !important;
-  border: none !important;
-}
+:deep(.el-menu) { background-color: transparent !important; border: none !important; }
 :deep(.el-menu-item) {
-  height: 44px !important;
-  line-height: 44px !important;
-  margin: 2px 8px !important;
-  border-radius: 0 8px 8px 0 !important;
-  font-size: 14px !important;
-  font-weight: 500 !important;
+  height: 44px !important; line-height: 44px !important;
+  margin: 2px 8px !important; border-radius: 0 8px 8px 0 !important;
+  font-size: 14px !important; font-weight: 500 !important;
   color: rgba(199,210,254,0.75) !important;
 }
 :deep(.el-menu-item .el-icon) {
-  color: rgba(199,210,254,0.75) !important;
-  font-size: 16px !important;
+  color: rgba(199,210,254,0.75) !important; font-size: 16px !important;
 }
-:deep(.el-menu-item:hover) {
-  background: rgba(99,102,241,0.08) !important;
-  color: #c7d2fe !important;
-}
+:deep(.el-menu-item:hover) { background: rgba(99,102,241,0.08) !important; color: #c7d2fe !important; }
 :deep(.el-menu-item.is-active) {
   background: linear-gradient(90deg, rgba(99,102,241,0.30), rgba(99,102,241,0.05)) !important;
-  border-left: 3px solid #818cf8 !important;
-  color: #fff !important;
-  box-shadow: 0 0 12px rgba(99,102,241,0.15) !important;
-  font-weight: 600 !important;
+  border-left: 3px solid #818cf8 !important; color: #fff !important;
+  box-shadow: 0 0 12px rgba(99,102,241,0.15) !important; font-weight: 600 !important;
 }
-:deep(.el-menu-item.is-active .el-icon) {
-  color: #818cf8 !important;
-}
+:deep(.el-menu-item.is-active .el-icon) { color: #818cf8 !important; }
 </style>
