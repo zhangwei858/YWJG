@@ -78,7 +78,7 @@
         <el-menu-item index="/surveys" v-if="auth.hasPerm('survey:read')">满意度调查</el-menu-item>
       </el-sub-menu>
 
-      <!-- 6. 医务管理（保留原有入口） -->
+      <!-- 6. 医务管理 -->
       <el-sub-menu index="med-admin">
         <template #title>
           <el-icon><Setting /></el-icon>
@@ -89,15 +89,6 @@
         <el-menu-item index="/consultations" v-if="auth.hasPerm('consultation:read')">会诊管理</el-menu-item>
         <el-menu-item index="/surgery-reports" v-if="auth.hasPerm('surgery:read')">重大手术</el-menu-item>
         <el-menu-item index="/core-systems" v-if="auth.hasPerm('core_system:read')">核心制度</el-menu-item>
-      </el-sub-menu>
-
-      <!-- 7. 系统管理 -->
-      <el-sub-menu index="system">
-        <template #title>
-          <el-icon><Setting /></el-icon>
-          <span>系统管理</span>
-        </template>
-        <el-menu-item index="/system/users" v-if="auth.hasPerm('system_users')">用户管理</el-menu-item>
       </el-sub-menu>
     </el-menu>
   </div>
@@ -128,7 +119,6 @@ function updateOpenKeys() {
   if (path.startsWith('/assessments') || path.startsWith('/virtues') || path.startsWith('/training')) openKeys.value.push('assessment-training')
   if (path.startsWith('/schedules') || path.startsWith('/notices') || path.startsWith('/policies') || path.startsWith('/surveys')) openKeys.value.push('daily-office')
   if (path.startsWith('/med-admin') || path.startsWith('/supervisions') || path.startsWith('/consultations') || path.startsWith('/surgery-reports') || path.startsWith('/core-systems')) openKeys.value.push('med-admin')
-  if (path.startsWith('/system')) openKeys.value.push('system')
 }
 
 function handleSelect(index: string) { router.push(index) }
