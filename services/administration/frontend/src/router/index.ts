@@ -50,6 +50,11 @@ const routes: RouteRecordRaw[] = [
       { path: 'risks/rules', name: 'RiskRules', component: () => import('@/views/RiskRules.vue'), meta: { title: '预警规则', icon: 'Setting', perm: 'risk:read' } },
       { path: 'risks/alerts', name: 'RiskAlerts', component: () => import('@/views/RiskAlerts.vue'), meta: { title: '风险预警', icon: 'Warning', perm: 'risk:read' } },
       { path: 'assessments', name: 'PhysicianAssessment', component: () => import('@/views/PhysicianAssessment.vue'), meta: { title: '医师考核', icon: 'Rank', perm: 'assessment:read' } },
+      { path: 'new-tech', name: 'NewTechList', component: () => import('@/views/NewTechList.vue'), meta: { title: '新技术准入', icon: 'Lightning', perm: 'new_tech:read' } },
+      { path: 'new-tech/apply', name: 'NewTechApply', component: () => import('@/views/NewTechApply.vue'), meta: { title: '申请新技术', hidden: true, perm: 'new_tech:create' } },
+      { path: 'committees', name: 'CommitteeList', component: () => import('@/views/CommitteeList.vue'), meta: { title: '委员会管理', icon: 'Connection', perm: 'committee:read' } },
+      { path: 'committees/:id/meetings', name: 'CommitteeMeetings', component: () => import('@/views/CommitteeMeetings.vue'), meta: { title: '会议记录', hidden: true, perm: 'committee:read' } },
+      { path: 'surveys', name: 'SatisfactionSurvey', component: () => import('@/views/SatisfactionSurvey.vue'), meta: { title: '满意度调查', icon: 'ChatLineSquare', perm: 'survey:read' } },
     ],
   },
   {

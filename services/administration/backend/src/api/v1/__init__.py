@@ -5,6 +5,7 @@ from . import (
     schedules, supervisions, virtues, notices, policies, consultations,
     ward_rounds, drug_usage, qc_alerts, incidents, surgeries, med_admin,
     users, mdt, complaints, core_systems, training, risk_alerts, assessments,
+    surveys, new_tech, committees,
 )
 
 router = APIRouter(prefix="/api/v1/admin")
@@ -33,3 +34,6 @@ router.include_router(core_systems.router)
 router.include_router(training.router)
 router.include_router(risk_alerts.router)
 router.include_router(assessments.router)
+router.include_router(surveys.router)
+router.include_router(new_tech.router)
+router.include_router(committees.router)
