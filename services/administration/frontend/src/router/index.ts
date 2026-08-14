@@ -44,6 +44,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'complaints', name: 'ComplaintList', component: () => import('@/views/ComplaintList.vue'), meta: { title: '医疗纠纷', icon: 'BellFilled', perm: 'complaint:read' } },
       { path: 'complaints/:id', name: 'ComplaintDetail', component: () => import('@/views/ComplaintDetail.vue'), meta: { title: '投诉详情', hidden: true, perm: 'complaint:read' } },
       { path: 'core-systems', name: 'CoreSystems', component: () => import('@/views/CoreSystems.vue'), meta: { title: '核心制度', icon: 'DocumentChecked', perm: 'core_system:read' } },
+      { path: 'training/courses', name: 'TrainingCourses', component: () => import('@/views/TrainingCourses.vue'), meta: { title: '培训课程', icon: 'VideoPlay', perm: 'training:read' } },
+      { path: 'training/exams', name: 'TrainingExams', component: () => import('@/views/TrainingExams.vue'), meta: { title: '考试管理', icon: 'Document', perm: 'training:read' } },
+      { path: 'training/scores', name: 'TrainingScores', component: () => import('@/views/TrainingScores.vue'), meta: { title: '成绩统计', icon: 'DataBoard', perm: 'training:read' } },
     ],
   },
   {
