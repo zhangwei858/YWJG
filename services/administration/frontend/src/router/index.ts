@@ -47,6 +47,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'training/courses', name: 'TrainingCourses', component: () => import('@/views/TrainingCourses.vue'), meta: { title: '培训课程', icon: 'VideoPlay', perm: 'training:read' } },
       { path: 'training/exams', name: 'TrainingExams', component: () => import('@/views/TrainingExams.vue'), meta: { title: '考试管理', icon: 'Document', perm: 'training:read' } },
       { path: 'training/scores', name: 'TrainingScores', component: () => import('@/views/TrainingScores.vue'), meta: { title: '成绩统计', icon: 'DataBoard', perm: 'training:read' } },
+      { path: 'risks/rules', name: 'RiskRules', component: () => import('@/views/RiskRules.vue'), meta: { title: '预警规则', icon: 'Setting', perm: 'risk:read' } },
+      { path: 'risks/alerts', name: 'RiskAlerts', component: () => import('@/views/RiskAlerts.vue'), meta: { title: '风险预警', icon: 'Warning', perm: 'risk:read' } },
+      { path: 'assessments', name: 'PhysicianAssessment', component: () => import('@/views/PhysicianAssessment.vue'), meta: { title: '医师考核', icon: 'Rank', perm: 'assessment:read' } },
     ],
   },
   {
