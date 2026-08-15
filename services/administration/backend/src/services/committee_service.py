@@ -62,8 +62,8 @@ async def list_committees(req: CommitteeQuery) -> dict:
         parts.append("AND (c.committee_name ILIKE $%d OR c.committee_code ILIKE $%d)" % (len(args) + 1, len(args) + 2))
         args.extend([f"%{req.keyword}%", f"%{req.keyword}%"])
 
-    where = (" WHERE " + " ".join(parts)) if parts else ""
-    safe_where = where.replace("AND", "\nAND") if parts else ""
+    # 基础 SQL 已含 WHERE，过滤条件以 AND 追加
+    safe_where = ("\n" + " ".join(parts)) if parts else ""
 
     total = await db.fetchval(sql.COMMITTEE_COUNT % {"where": safe_where}, *args)
     offset = (req.page - 1) * req.page_size
@@ -98,8 +98,8 @@ async def list_meetings(committee_id: int, req: CommitteeMeetingQuery) -> dict:
         parts.append("AND (m.title ILIKE $%d OR m.meeting_no ILIKE $%d)" % (len(args) + 1, len(args) + 2))
         args.extend([f"%{req.keyword}%", f"%{req.keyword}%"])
 
-    where = (" WHERE " + " ".join(parts)) if parts else ""
-    safe_where = where.replace("AND", "\nAND") if parts else ""
+    # 基础 SQL 已含 WHERE，过滤条件以 AND 追加
+    safe_where = ("\n" + " ".join(parts)) if parts else ""
 
     total = await db.fetchval(sql.MEETING_COUNT % {"where": safe_where}, *args)
     offset = (req.page - 1) * req.page_size

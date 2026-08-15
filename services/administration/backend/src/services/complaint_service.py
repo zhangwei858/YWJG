@@ -28,6 +28,69 @@ SEVERITY_MAP: dict[int, str] = {
     3: "严重",
 }
 
+# 状态机：合法状态转移（待登记→处理中/已结案；处理中→已结案；已结案→已归档）
+STATUS_TRANSITIONS: dict[int, set[int]] = {
+    0: {1, 2},
+    1: {2},
+    2: {3},
+}
+
+# =====================================================
+# SQL 常量（COMP-02：模块级常量集中定义）
+# =====================================================
+COMPLAINT_COUNT = """
+SELECT COUNT(*)
+FROM complaint c
+WHERE c.is_deleted = 0%(where)s
+"""
+
+COMPLAINT_LIST = """
+SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
+       c.severity_level, c.status, c.dept_id, d.dept_name,
+       c.involved_physician_id, p.name AS physician_name,
+       c.handler_id, u.real_name AS handler_name, c.created_at
+FROM complaint c
+LEFT JOIN department d ON d.id = c.dept_id
+LEFT JOIN physician p ON p.id = c.involved_physician_id
+LEFT JOIN sys_user u ON u.id = c.handler_id
+WHERE c.is_deleted = 0%(where)s
+ORDER BY c.created_at DESC, c.id DESC
+LIMIT %(page_size)s OFFSET %(offset)s
+"""
+
+COMPLAINT_GET = """
+SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
+       c.severity_level, c.status, c.dept_id, d.dept_name,
+       c.involved_physician_id, p.name AS physician_name,
+       c.handler_id, u.real_name AS handler_name,
+       c.description, c.result_summary, c.assigned_at, c.resolved_at,
+       cb.real_name AS created_by_name, ub.real_name AS updated_by_name,
+       c.created_at, c.updated_at
+FROM complaint c
+LEFT JOIN department d ON d.id = c.dept_id
+LEFT JOIN physician p ON p.id = c.involved_physician_id
+LEFT JOIN sys_user u ON u.id = c.handler_id
+LEFT JOIN sys_user cb ON cb.id = c.created_by
+LEFT JOIN sys_user ub ON ub.id = c.updated_by
+WHERE c.id = $1 AND c.is_deleted = 0
+"""
+
+COMPLAINT_TRANSFERS = """
+SELECT t.id, t.complaint_id,
+       t.from_dept_id, fd.dept_name AS from_dept_name,
+       t.to_dept_id, td.dept_name AS to_dept_name,
+       t.to_handler_id, th.real_name AS to_handler_name,
+       t.reason, t.transferred_by, tb.real_name AS transferred_by_name,
+       t.transferred_at
+FROM complaint_transfer t
+LEFT JOIN department fd ON fd.id = t.from_dept_id
+LEFT JOIN department td ON td.id = t.to_dept_id
+LEFT JOIN sys_user th ON th.id = t.to_handler_id
+LEFT JOIN sys_user tb ON tb.id = t.transferred_by
+WHERE t.complaint_id = $1 AND t.is_deleted = 0
+ORDER BY t.transferred_at DESC, t.id DESC
+"""
+
 
 async def create_complaint(req: ComplaintCreate, user_id: int) -> dict:
     """创建投诉记录，返回编号与 id。"""
@@ -128,9 +191,18 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
     if not existing:
         raise NotFoundError("投诉不存在")
 
-    set_clauses: list[str] = ["updated_by = $2", "updated_at = NOW()"]
-    params: list[Any] = [complaint_id, user_id]
-    param_idx = 3
+    # 状态机校验：非法跳转直接拒绝（422），不落库
+    if req.status is not None and req.status != existing["status"]:
+        allowed = STATUS_TRANSITIONS.get(existing["status"], set())
+        if req.status not in allowed:
+            raise ValidationError(
+                f"非法状态跳转: {STATUS_MAP.get(existing['status'])} → "
+                f"{STATUS_MAP.get(req.status, req.status)}"
+            )
+
+    set_clauses: list[str] = ["updated_by = $1", "updated_at = NOW()"]
+    params: list[Any] = [user_id]
+    param_idx = 2
 
     if req.title is not None:
         set_clauses.append(f"title = ${param_idx}")
@@ -146,8 +218,7 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
         param_idx += 1
         # 结案/归档时自动记录时间
         if req.status in (2, 3):
-            col_name = "resolved_at" if req.status == 2 else "resolved_at"
-            set_clauses.append(f"{col_name} = NOW()")
+            set_clauses.append("resolved_at = NOW()")
     if req.severity_level is not None:
         set_clauses.append(f"severity_level = ${param_idx}::smallint")
         params.append(req.severity_level)
@@ -163,7 +234,7 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
     params.append(complaint_id)
     await db.execute(
         f"UPDATE complaint SET {', '.join(set_clauses)} WHERE id = ${param_idx} AND is_deleted = 0",
-        *params[:-1],
+        *params,
     )
     logger.info("更新投诉: id=%s operator=%s", complaint_id, user_id)
     new_status = req.status if req.status is not None else existing["status"]

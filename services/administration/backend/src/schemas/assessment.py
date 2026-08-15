@@ -27,7 +27,7 @@ class AssessmentCreate(BaseModel):
 class AssessmentQuery(BaseModel):
     """考核列表查询。"""
     page: int = Field(1, ge=1)
-    page_size: int = Field(10, ge=1, le=100)
+    page_size: int = Field(10, ge=1, le=500)
     physician_id: Optional[int] = None
     assessment_type: Optional[str] = None
 

@@ -1,14 +1,18 @@
-"""用户服务。"""
+"""用户服务（只读）。
+
+用户写操作（创建/更新/改密/禁用/删除）统一由 uaca-pre 用户管理服务承担，
+本服务及同构的业务服务不再直接写 sys_user（跨服务写隔离，维度15）。
+"""
 from __future__ import annotations
 
 import logging
 from typing import Any, Optional
 
-from ..core.exceptions import ConflictError, NotFoundError, ValidationError
-from ..core.security import get_aes, hash_password, verify_password
+from ..core.exceptions import NotFoundError
+from ..core.security import get_aes
 from ..database import db
 from ..schemas.login import UserInfo
-from ..schemas.user import UserCreate, UserOut, UserUpdate
+from ..schemas.user import UserOut
 
 logger = logging.getLogger(__name__)
 
@@ -125,165 +129,3 @@ async def get_user(user_id: int) -> UserOut:
     if row is None:
         raise NotFoundError("用户不存在")
     return _row_to_user_out(row, decrypt=True)
-
-
-async def create_user(req: UserCreate, operator_id: int) -> UserOut:
-    # 唯一性校验
-    exists = await db.fetchval(
-        "SELECT id FROM sys_user WHERE username = $1 AND is_deleted = 0",
-        req.username,
-    )
-    if exists:
-        raise ConflictError(f"用户名已存在: {req.username}")
-
-    # 角色/科室存在性
-    role_exists = await db.fetchval(
-        "SELECT id FROM sys_role WHERE id = $1 AND is_deleted = 0", req.role_id
-    )
-    if not role_exists:
-        raise ValidationError("角色不存在")
-    if req.dept_id:
-        dept_exists = await db.fetchval(
-            "SELECT id FROM department WHERE id = $1 AND is_deleted = 0", req.dept_id
-        )
-        if not dept_exists:
-            raise ValidationError("科室不存在")
-
-    aes = get_aes()
-    phone_enc = aes.encrypt(req.phone) if req.phone else None
-    id_card_enc = aes.encrypt(req.id_card) if req.id_card else None
-    password_hash = hash_password(req.password)
-
-    row = await db.fetchrow(
-        """
-        INSERT INTO sys_user (
-            username, password_hash, real_name, phone_encrypted, email,
-            id_card_encrypted, role_id, physician_id, dept_id, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
-        RETURNING id
-        """,
-        req.username, password_hash, req.real_name, phone_enc, req.email,
-        id_card_enc, req.role_id, req.physician_id, req.dept_id,
-    )
-    logger.info("用户创建成功: id=%s username=%s operator=%s", row["id"], req.username, operator_id)
-    return await get_user(row["id"])
-
-
-async def update_user(user_id: int, req: UserUpdate, operator_id: int) -> UserOut:
-    fields = []
-    args: list[Any] = []
-    idx = 1
-
-    if req.real_name is not None:
-        fields.append(f"real_name = ${idx}")
-        args.append(req.real_name)
-        idx += 1
-    if req.role_id is not None:
-        fields.append(f"role_id = ${idx}")
-        args.append(req.role_id)
-        idx += 1
-    if req.dept_id is not None:
-        fields.append(f"dept_id = ${idx}")
-        args.append(req.dept_id)
-        idx += 1
-    if req.email is not None:
-        fields.append(f"email = ${idx}")
-        args.append(req.email)
-        idx += 1
-    if req.physician_id is not None:
-        fields.append(f"physician_id = ${idx}")
-        args.append(req.physician_id)
-        idx += 1
-    if req.phone is not None:
-        aes = get_aes()
-        fields.append(f"phone_encrypted = ${idx}")
-        args.append(aes.encrypt(req.phone))
-        idx += 1
-
-    if not fields:
-        return await get_user(user_id)
-
-    args.append(operator_id)
-    args.append(user_id)
-    sql = (
-        f"UPDATE sys_user SET {', '.join(fields)}, updated_at = NOW(), updated_by = ${idx} "
-        f"WHERE id = ${idx + 1} AND is_deleted = 0"
-    )
-    result = await db.execute(sql, *args)
-    if result == "UPDATE 0":
-        raise NotFoundError("用户不存在")
-
-
-# =====================================================
-# 密码管理
-# =====================================================
-
-async def change_password(user_id: int, old_password: str, new_password: str, operator_id: int) -> None:
-    """用户修改自己的密码。"""
-    user = await get_user(user_id)
-    row = await db.fetchrow(
-        "SELECT password_hash FROM sys_user WHERE id = $1 AND is_deleted = 0",
-        user_id,
-    )
-    if not row:
-        raise NotFoundError("用户不存在")
-    if not verify_password(old_password, row["password_hash"]):
-        raise ValidationError("原密码不正确")
-    if len(new_password) < 6:
-        raise ValidationError("新密码长度不能少于6位")
-    new_hash = hash_password(new_password)
-    await db.execute(
-        """
-        UPDATE sys_user SET password_hash = $1, updated_at = NOW(), updated_by = $2
-        WHERE id = $3 AND is_deleted = 0
-        """,
-        new_hash, operator_id, user_id,
-    )
-    logger.info("用户修改密码: user_id=%s", user_id)
-
-
-async def reset_password(user_id: int, new_password: str, operator_id: int) -> UserOut:
-    """管理员重置用户密码。"""
-    if len(new_password) < 6:
-        raise ValidationError("新密码长度不能少于6位")
-    new_hash = hash_password(new_password)
-    async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "sys_user")
-        result = await conn.execute(
-            """
-            UPDATE sys_user SET password_hash = $1, updated_at = NOW(), updated_by = $2
-            WHERE id = $3 AND is_deleted = 0
-            """,
-            new_hash, operator_id, user_id,
-        )
-    if result == "UPDATE 0":
-        raise NotFoundError("用户不存在")
-    logger.info("管理员重置密码: target=%s operator=%s", user_id, operator_id)
-    return await get_user(user_id)
-
-
-async def change_user_status(user_id: int, status: int, operator_id: int) -> None:
-    result = await db.execute(
-        """
-        UPDATE sys_user SET status = $2, updated_at = NOW(), updated_by = $3
-        WHERE id = $1 AND is_deleted = 0
-        """,
-        user_id, status, operator_id,
-    )
-    if result == "UPDATE 0":
-        raise NotFoundError("用户不存在")
-
-
-async def delete_user(user_id: int, operator_id: int) -> None:
-    # 禁止删除自己
-    if user_id == operator_id:
-        raise ValidationError("不能删除自己")
-    result = await db.execute(
-        """
-        UPDATE sys_user SET is_deleted = 1, updated_at = NOW(), updated_by = $2
-        WHERE id = $1 AND is_deleted = 0
-        """,
-        user_id, operator_id,
-    )
-    if result == "UPDATE 0":
-        raise NotFoundError("用户不存在")

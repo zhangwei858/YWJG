@@ -119,4 +119,4 @@ class PhysicianListQuery(BaseModel):
     title_code: Optional[str] = None
     status: Optional[int] = Field(None, ge=1, le=4)
     page: int = Field(1, ge=1)
-    page_size: int = Field(20, ge=1, le=100)
+    page_size: int = Field(20, ge=1, le=500)

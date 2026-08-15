@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+import json
 import logging
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from ..core.exceptions import NotFoundError, ValidationError
@@ -43,6 +45,7 @@ async def list_surveys(page: int = 1, page_size: int = 20,
         SELECT s.id, s.survey_code, s.survey_name, s.survey_type,
                s.target_dept_id, s.target_physician_id,
                s.start_date, s.end_date, s.anonymity, s.status, s.response_count,
+               s.created_at,
                u.real_name AS creator_name,
                d.dept_name AS target_dept_name,
                p.name AS target_physician_name
@@ -69,6 +72,15 @@ async def list_surveys(page: int = 1, page_size: int = 20,
 async def create_survey(req: Any, user_id: int) -> dict:
     """创建问卷。"""
     code = await db.fetchval("SELECT fn_generate_survey_code()")
+    questions_json = json.dumps(
+        [q.model_dump() if hasattr(q, "model_dump") else q for q in req.questions],
+        ensure_ascii=False,
+    )
+    # start/end_date 表层 NOT NULL：缺省当天起 30 天；datetime 统一截断为 date
+    start = req.start_date or datetime.now()
+    end = req.end_date or (datetime.now() + timedelta(days=30))
+    start_date = start.date() if isinstance(start, datetime) else start
+    end_date = end.date() if isinstance(end, datetime) else end
     async with db.transaction() as conn:
         row = await conn.fetchrow(
             """
@@ -80,7 +92,7 @@ async def create_survey(req: Any, user_id: int) -> dict:
             RETURNING id, survey_code
             """,
             code, req.title, req.survey_type, req.description,
-            req.questions, req.start_date, req.end_date,
+            questions_json, start_date, end_date,
             req.anonymity, user_id,
         )
     logger.info("创建问卷: id=%s code=%s creator=%s", row["id"], code, user_id)
@@ -95,6 +107,7 @@ async def get_survey(survey_id: int) -> dict:
                s.description, s.target_dept_id, s.target_physician_id,
                s.question_json, s.start_date, s.end_date,
                s.anonymity, s.status, s.response_count,
+               s.created_at, s.updated_at,
                u.real_name AS creator_name,
                d.dept_name AS target_dept_name,
                p.name AS target_physician_name

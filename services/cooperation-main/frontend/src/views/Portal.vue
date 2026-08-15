@@ -220,22 +220,32 @@ const incidentOption = computed(() => ({
 }))
 
 // ===== 预警流 =====
-const alerts = [
+const alerts = ref([
   { id:1, dot:'#ef4444', title:'医师资质即将到期：3名医师30天内到期', dept:'心内科', time:'10分钟前' },
   { id:2, dot:'#f59e0b', title:'病历质量预警：昨日出院病历甲级率不达标', dept:'骨科',   time:'1小时前' },
   { id:3, dot:'#3b82f6', title:'不合理用药提醒：抗菌药物使用强度偏高', dept:'呼吸科', time:'2小时前' },
   { id:4, dot:'#f59e0b', title:'督导检查：心血管内科整改复核',         dept:'心内科', time:'3小时前' },
-]
+])
+
+// 子系统入口地址：开发默认 localhost，部署时通过 Vite 环境变量覆盖（.env.production）
+const APP_URLS: Record<string, string> = {
+  'bern-drg':        import.meta.env.VITE_APP_URL_BERN_DRG || 'http://localhost:3006',
+  'medical-quality': import.meta.env.VITE_APP_URL_MEDICAL_QUALITY || 'http://localhost:3004/medical-quality',
+  'medical-admin':   import.meta.env.VITE_APP_URL_MEDICAL_ADMIN || 'http://localhost:3004/medical-admin',
+  'quota-analytics': import.meta.env.VITE_APP_URL_QUOTA_ANALYTICS || 'http://localhost:3003/analytics',
+  'quota-qc':        import.meta.env.VITE_APP_URL_QUOTA_QC || 'http://localhost:3003/qc',
+  'uaca-pre':        import.meta.env.VITE_APP_URL_UACA || 'http://localhost:3002',
+}
 
 // ===== 服务 =====
 interface Svc { key:string; title:string; description:string; icon:any; grad:string; url:string; actions:string[] }
 const services: Svc[] = [
-  { key:'bern-drg',      title:'DRG综合运行分析', description:'分组查询与病案数据分析',           icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:'http://localhost:3006', actions:['质量看板','入组统计','病组分析','入组异常'] },
-  { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:'http://localhost:3004/medical-quality', actions:['三级查房','合理用药','MDT会诊','不良事件','预警记录'] },
-  { key:'medical-admin',   title:'医务综合与人员管理', description:'人员档案、资质考核与日常院务办公', icon:Management, grad:'linear-gradient(135deg,#0ea5e9,#38bdf8)', url:'http://localhost:3004/medical-admin', actions:['医师档案','资质授权','医师考核','培训课程','排班管理'] },
-  { key:'quota-analytics', title:'宏观决策与绩效评审', description:'数据大屏、趋势分析与等级评审考核', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:'http://localhost:3003/analytics', actions:['监测总览','DRG病组分析','国考指标','评审概览'] },
-  { key:'quota- qc',       title:'医疗质控与指标运维', description:'病案审查、缺陷分析与指标体系配置', icon:Reading,    grad:'linear-gradient(135deg,#10b981,#34d399)', url:'http://localhost:3003/qc', actions:['病案首页质控','病历内涵质控','指标配置','指标看板'] },
-  { key:'uaca-pre',      title:'用户中心',       description:'权限与组织架构管理',           icon:Odometer,      grad:'linear-gradient(135deg,#f59e0b,#fbbf24)', url:'http://localhost:3002', actions:['角色权限','组织架构','操作日志','接口配置'] },
+  { key:'bern-drg',      title:'DRG综合运行分析', description:'分组查询与病案数据分析',           icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:APP_URLS['bern-drg'], actions:['质量看板','入组统计','病组分析','入组异常'] },
+  { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:APP_URLS['medical-quality'], actions:['三级查房','合理用药','MDT会诊','不良事件','预警记录'] },
+  { key:'medical-admin',   title:'医务综合与人员管理', description:'人员档案、资质考核与日常院务办公', icon:Management, grad:'linear-gradient(135deg,#0ea5e9,#38bdf8)', url:APP_URLS['medical-admin'], actions:['医师档案','资质授权','医师考核','培训课程','排班管理'] },
+  { key:'quota-analytics', title:'宏观决策与绩效评审', description:'数据大屏、趋势分析与等级评审考核', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:APP_URLS['quota-analytics'], actions:['监测总览','DRG病组分析','国考指标','评审概览'] },
+  { key:'quota-qc',       title:'医疗质控与指标运维', description:'病案审查、缺陷分析与指标体系配置', icon:Reading,    grad:'linear-gradient(135deg,#10b981,#34d399)', url:APP_URLS['quota-qc'], actions:['病案首页质控','病历内涵质控','指标配置','指标看板'] },
+  { key:'uaca-pre',      title:'用户中心',       description:'权限与组织架构管理',           icon:Odometer,      grad:'linear-gradient(135deg,#f59e0b,#fbbf24)', url:APP_URLS['uaca-pre'], actions:['角色权限','组织架构','操作日志','接口配置'] },
 ]
 
 // 已打开的服务窗口引用（用于复用）
@@ -244,29 +254,39 @@ const serviceWindows = ref<Record<string, Window | null>>({})
 function openService(s: Svc) {
   const token = localStorage.getItem('access_token')
   if (!token) { ElMessage.warning('请先登录'); router.push('/login'); return }
-  
-  // 复用已有窗口：相同 key 不重复打开
+
+  const u = new URL(s.url)
+  // 通过 postMessage 安全传递 token（不经过 URL）：
+  // 立即首发一条，此后每 500ms 重发，直到子应用确认接收（其路由守卫等待窗口内到达即可）
+  const refreshToken = localStorage.getItem('refresh_token') || ''
+  const sendAuth = (win: Window) => {
+    try {
+      win.postMessage(
+        { type: 'SSO_AUTH', token, refresh_token: refreshToken, username: auth.user?.username || '', real_name: auth.user?.real_name || '' },
+        u.origin,
+      )
+    } catch {}
+  }
+
+  // 复用已有窗口：相同 key 不重复打开（同时补发登录态，子窗口可能停在登录页）
   if (serviceWindows.value[s.key]) {
-    const win = serviceWindows.value[s.key]
-    if (win && !win.closed) {
-      win.focus()
+    const reused = serviceWindows.value[s.key]
+    if (reused && !reused.closed) {
+      reused.focus()
+      sendAuth(reused)
       return
     }
   }
-  
-  // 构建不带 token 的纯净 URL
-  const u = new URL(s.url)
+
   const win = window.open(u.toString(), s.key)
   if (!win) { ElMessage.error('请允许弹窗'); return }
-  
-  // 通过 postMessage 安全传递 token（不经过 URL）
+
+  sendAuth(win)
   const timer = setInterval(() => {
     if (win.closed) { clearInterval(timer); delete serviceWindows.value[s.key]; return }
-    try {
-      win.postMessage({ type: 'SSO_AUTH', token, username: auth.user?.username || '', real_name: auth.user?.real_name || '' }, s.url)
-    } catch {}
+    sendAuth(win)
   }, 500)
-  
+
   serviceWindows.value[s.key] = win
 }
 

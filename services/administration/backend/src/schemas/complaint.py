@@ -14,7 +14,7 @@ class ComplaintCreate(BaseModel):
 
     title: str = Field(..., max_length=255)
     complainant_name: Optional[str] = Field(None, max_length=128)
-    complaint_type: Optional[str] = Field(None, max_length=64)
+    complaint_type: str = Field("其他", max_length=64)
     dept_id: Optional[int] = None
     involved_physician_id: Optional[int] = None
     severity_level: int = Field(2, ge=1, le=3)

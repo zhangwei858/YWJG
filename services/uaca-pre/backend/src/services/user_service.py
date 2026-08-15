@@ -154,17 +154,19 @@ async def create_user(req: UserCreate, operator_id: int) -> UserOut:
     id_card_enc = aes.encrypt(req.id_card) if req.id_card else None
     password_hash = hash_password(req.password)
 
-    row = await db.fetchrow(
-        """
-        INSERT INTO sys_user (
-            username, password_hash, real_name, phone_encrypted, email,
-            id_card_encrypted, role_id, physician_id, dept_id, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
-        RETURNING id
-        """,
-        req.username, password_hash, req.real_name, phone_enc, req.email,
-        id_card_enc, req.role_id, req.physician_id, req.dept_id,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, operator_id, None, "sys_user")
+        row = await conn.fetchrow(
+            """
+            INSERT INTO sys_user (
+                username, password_hash, real_name, phone_encrypted, email,
+                id_card_encrypted, role_id, physician_id, dept_id, status
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+            RETURNING id
+            """,
+            req.username, password_hash, req.real_name, phone_enc, req.email,
+            id_card_enc, req.role_id, req.physician_id, req.dept_id,
+        )
     logger.info("用户创建成功: id=%s username=%s operator=%s", row["id"], req.username, operator_id)
     return await get_user(row["id"])
 

@@ -10,6 +10,7 @@ from typing import Any
 from ..core.exceptions import NotFoundError
 from ..database import db
 from ..schemas.assessment import AssessmentCreate, AssessmentQuery
+from ..sql import assessments as sql_assessments
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +31,8 @@ async def list_assessments(req: AssessmentQuery) -> dict:
     where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else "WHERE 1=1"
     offset = (req.page - 1) * req.page_size
 
-    total = await db.fetchval(ASSESSMENT_COUNT % {"where": where_sql}, *args)
-    rows = await db.fetch(ASSESSMENT_LIST % {"where": where_sql, "page_size": req.page_size, "offset": offset}, *args)
+    total = await db.fetchval(sql_assessments.ASSESSMENT_COUNT % {"where": where_sql}, *args)
+    rows = await db.fetch(sql_assessments.ASSESSMENT_LIST % {"where": where_sql, "page_size": req.page_size, "offset": offset}, *args)
 
     items = [_format(r) for r in rows]
     return {
@@ -102,13 +103,13 @@ async def get_assessment(assessment_id: int) -> dict:
 
 async def get_by_physician(physician_id: int) -> list[dict]:
     """获取某医师所有考核记录。"""
-    rows = await db.fetch(ASSESSMENT_BY_PHYSICIAN, physician_id)
+    rows = await db.fetch(sql_assessments.ASSESSMENT_BY_PHYSICIAN, physician_id)
     return [_format(r) for r in rows]
 
 
 async def get_summary(physician_id: int, assessment_type: str) -> dict | None:
     """获取某医师某类考核汇总。"""
-    row = await db.fetchrow(ASSESSMENT_SUMMARY, physician_id, assessment_type)
+    row = await db.fetchrow(sql_assessments.ASSESSMENT_SUMMARY, physician_id, assessment_type)
     if not row:
         return None
     return {

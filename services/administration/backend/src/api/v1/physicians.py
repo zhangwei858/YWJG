@@ -28,7 +28,7 @@ async def list_physicians(
     title_code: str | None = None,
     status: int | None = Query(None, ge=1, le=4),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    page_size: int = Query(20, ge=1, le=500),
 ):
     q = PhysicianListQuery(
         keyword=keyword, dept_id=dept_id, title_code=title_code,

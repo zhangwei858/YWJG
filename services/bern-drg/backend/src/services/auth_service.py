@@ -5,8 +5,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-from ..config import get_settings
-from ..core.exceptions import AuthError, ValidationError
+from ..core.exceptions import AuthError
 from ..core.security import (
     create_access_token,
     create_refresh_token,
@@ -26,7 +25,6 @@ RT_KEY_PREFIX = "rt:"
 
 async def login(req: LoginRequest) -> dict:
     """登录流程：校验账户 → 校验密码 → 检查锁定 → 生成双令牌。"""
-    settings = get_settings()
 
     # 1. 查询用户
     row = await db.fetchrow(
@@ -54,46 +52,15 @@ async def login(req: LoginRequest) -> dict:
         raise AuthError("账户已被禁用，请联系管理员")
 
     # 4. 锁定校验
-    fail_count = row["login_fail_count"] or 0
     locked_until = row["locked_until"]
     if locked_until is not None and locked_until > datetime.now(timezone.utc):
         raise AuthError(f"账户已锁定，请于 {locked_until.astimezone().strftime('%H:%M')} 后重试")
 
-    # 5. 密码校验
+    # 5. 密码校验（失败计数/锁定写入由 uaca-pre 统一承担，本服务只读校验）
     if not verify_password(req.password, row["password_hash"]):
-        # 失败计数 +1，达到阈值则锁定
-        new_fail = fail_count + 1
-        if new_fail >= settings.login_max_fail:
-            await db.execute(
-                """
-                UPDATE sys_user
-                SET login_fail_count = $2, locked_until = NOW() + ($3 || ' minutes')::INTERVAL
-                WHERE id = $1
-                """,
-                row["id"],
-                new_fail,
-                str(settings.login_lock_minutes),
-            )
-            raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
-        else:
-            await db.execute(
-                "UPDATE sys_user SET login_fail_count = $2 WHERE id = $1",
-                row["id"],
-                new_fail,
-            )
-            raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_fail} 次")
+        raise AuthError("用户名或密码错误")
 
-    # 6. 登录成功：重置失败计数，记录登录时间
-    await db.execute(
-        """
-        UPDATE sys_user
-        SET login_fail_count = 0, locked_until = NULL, last_login_at = NOW()
-        WHERE id = $1
-        """,
-        row["id"],
-    )
-
-    # 7. 生成双令牌（携带 org_id）
+    # 6. 生成双令牌（携带 org_id）
     access_token, access_jti, access_expire = create_access_token(
         user_id=row["id"],
         username=row["username"],

@@ -146,7 +146,7 @@ async def get_anomaly(anomaly_id: int) -> dict:
     case_row = await _db.fetchrow(
         """
         SELECT
-            id AS record_id,
+            m.id AS record_id,
             \"病案号\",
             \"姓名\" AS patient_name,
             \"性别\",
@@ -172,8 +172,8 @@ async def get_anomaly(anomaly_id: int) -> dict:
     # 处理记录（同一 record_id 的多条异常处理日志）
     handle_rows = await _db.fetch(
         """
-        SELECT id, drg_code, anomaly_type, status, review_comment,
-               reviewer_id, u.real_name AS reviewer_name, reviewed_at, created_at
+        SELECT r.id, r.drg_code, r.anomaly_type, r.status, r.review_comment,
+               r.reviewer_id, u.real_name AS reviewer_name, r.reviewed_at, r.created_at
         FROM drg_anomaly_record r
         LEFT JOIN sys_user u ON u.id = r.reviewer_id AND u.is_deleted = 0
         WHERE r.record_id = $1 AND r.is_deleted = 0

@@ -21,7 +21,7 @@
               <el-option label="四级手术" value="4" />
             </el-select>
             <el-select v-model="filterDept" placeholder="科室" clearable size="small" style="width: 130px" @change="loadData">
-              <el-option v-for="d in deptList" :key="d.id" :label="d.dept_name" :value="d.id" />
+              <el-option v-for="d in deptList" :key="d.id" :label="d.dept_name" :value="d.dept_code" />
             </el-select>
             <el-button type="primary" size="small" @click="loadData">查询</el-button>
             <el-button size="small" @click="resetQuery">重置</el-button>
@@ -74,20 +74,24 @@
         </div>
       </template>
       <el-table :data="tableData" stripe v-loading="loading" size="small" style="width: 100%">
-        <el-table-column prop="case_no" label="病案号" width="130" />
+        <el-table-column prop="patient_no" label="病案号" width="130" />
         <el-table-column prop="surgery_name" label="手术名称" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="level_name" label="手术级别" width="90" align="center">
+        <el-table-column prop="surgery_level" label="手术级别" width="90" align="center">
           <template #default="{ row }">
-            <el-tag :type="row.level === 4 ? 'danger' : row.level === 3 ? 'warning' : row.level === 2 ? 'info' : 'success'" size="small">
-              第{{ row.level }}级
+            <el-tag :type="row.surgery_level === '4' ? 'danger' : row.surgery_level === '3' ? 'warning' : row.surgery_level === '2' ? 'info' : 'success'" size="small">
+              第{{ row.surgery_level }}级
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="surgeon" label="主刀医师" width="100" />
+        <el-table-column prop="dx_name" label="诊断名称" min-width="150" show-overflow-tooltip />
         <el-table-column prop="dept_name" label="科室" width="120" />
-        <el-table-column prop="anesthesia" label="麻醉方式" width="100" />
-        <el-table-column prop="surgery_date" label="手术日期" width="110" />
-        <el-table-column prop="length_of_stay" label="住院天数" width="90" align="center" />
+        <el-table-column prop="discharge_date" label="出院日期" width="110" />
+        <el-table-column prop="los_days" label="住院天数" width="90" align="center" />
+        <el-table-column prop="total_cost" label="总费用" width="100" align="right">
+          <template #default="{ row }">
+            {{ row.total_cost != null ? '¥' + row.total_cost.toFixed(0) : '-' }}
+          </template>
+        </el-table-column>
       </el-table>
       <el-pagination
         class="mt-3"
@@ -103,9 +107,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Search, Download } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
+import { getSurgeryLevelRecords, type SurgeryRecord } from '@/api/surgery'
+import { listDepartmentsTree } from '@/api/department'
 
 const searchQuery = ref('')
 const filterLevel = ref<string | null>(null)
@@ -115,21 +121,23 @@ const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 
-const deptList = ref([
-  { id: 1, dept_name: '骨科' },
-  { id: 2, dept_name: '普外科' },
-  { id: 3, dept_name: '心外科' },
-  { id: 4, dept_name: '神经外科' },
-  { id: 5, dept_name: '眼科' },
-  { id: 6, dept_name: '泌尿外科' },
-])
+const deptList = ref<{ id: number; dept_code: string; dept_name: string }[]>([])
 
-const tableData = ref<any[]>([])
+const tableData = ref<SurgeryRecord[]>([])
 let pieChart: echarts.ECharts | null = null
 let barChart: echarts.ECharts | null = null
 
 const pieChartRef = ref<HTMLElement>()
 const barChartRef = ref<HTMLElement>()
+
+const levelStats = computed(() => {
+  const items = tableData.value
+  return [1, 2, 3, 4].map((level) => ({
+    level,
+    label: `${level}级手术`,
+    value: items.filter((r: SurgeryRecord) => r.surgery_level === String(level)).length,
+  }))
+})
 
 function resetQuery() {
   searchQuery.value = ''
@@ -139,40 +147,22 @@ function resetQuery() {
   loadData()
 }
 
-function loadData() {
+async function loadData() {
   loading.value = true
-  setTimeout(() => {
-    tableData.value = generateMockData()
-    total.value = 1286
+  try {
+    const params: any = { page: page.value, page_size: pageSize.value }
+    if (searchQuery.value) params.keyword = searchQuery.value
+    if (filterLevel.value) params.surgery_level = parseInt(filterLevel.value)
+    if (filterDept.value) params.dept_code = filterDept.value
+    const res: any = await getSurgeryLevelRecords(params)
+    tableData.value = res.items || []
+    total.value = res.total || 0
+  } catch {
+    tableData.value = []
+    total.value = 0
+  } finally {
     loading.value = false
-  }, 500)
-}
-
-function generateMockData() {
-  const surgeries = [
-    '腹腔镜胆囊切除术', '阑尾切除术', '膝关节置换术', '髋关节置换术',
-    '冠状动脉搭桥术', '脑肿瘤切除术', '白内障超声乳化术', '前列腺切除术',
-    '胃癌根治术', '肝癌切除术', '甲状腺切除术', '肺叶切除术',
-  ]
-  const surgeons = ['张伟', '李娜', '王芳', '刘洋', '陈静', '杨敏']
-  const anesthesias = ['全麻', '局麻', '椎管内麻醉', '全麻+神经阻滞']
-  const depts = ['普外科', '骨科', '心外科', '神经外科', '眼科', '泌尿外科']
-  const data = []
-  for (let i = 0; i < pageSize.value; i++) {
-    const level = Math.floor(Math.random() * 4) + 1
-    data.push({
-      case_no: `2026${String(Math.floor(Math.random() * 99999)).padStart(5, '0')}`,
-      surgery_name: surgeries[Math.floor(Math.random() * surgeries.length)],
-      level,
-      level_name: `${level}级`,
-      surgeon: surgeons[Math.floor(Math.random() * surgeons.length)],
-      dept_name: depts[Math.floor(Math.random() * depts.length)],
-      anesthesia: anesthesias[Math.floor(Math.random() * anesthesias.length)],
-      surgery_date: `2026-0${Math.floor(Math.random() * 8) + 1}/${String(Math.floor(Math.random() * 28) + 1).padStart(2, '0')}`,
-      length_of_stay: Math.floor(Math.random() * 14) + 3,
-    })
   }
-  return data
 }
 
 function renderPieChart() {
@@ -180,6 +170,11 @@ function renderPieChart() {
   if (!pieChart) {
     pieChart = echarts.init(pieChartRef.value)
   }
+  const levelCounts = [1, 2, 3, 4].map((level) => ({
+    value: levelStats.value.find(s => s.level === level)?.value || 0,
+    name: `${level}级手术`,
+    itemStyle: { color: ['#00A870', '#1A73E8', '#FAAD14', '#FF4D4F'][level - 1] },
+  }))
   pieChart.setOption({
     tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
     legend: { orient: 'vertical', right: 10, top: 'center' },
@@ -191,12 +186,7 @@ function renderPieChart() {
       itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 },
       label: { show: false },
       emphasis: { label: { show: true, fontSize: 14, fontWeight: 'bold' } },
-      data: [
-        { value: 342, name: '一级手术', itemStyle: { color: '#00A870' } },
-        { value: 521, name: '二级手术', itemStyle: { color: '#1A73E8' } },
-        { value: 286, name: '三级手术', itemStyle: { color: '#FAAD14' } },
-        { value: 137, name: '四级手术', itemStyle: { color: '#FF4D4F' } },
-      ],
+      data: levelCounts,
     }],
   }, true)
 }
@@ -206,8 +196,16 @@ function renderBarChart() {
   if (!barChart) {
     barChart = echarts.init(barChartRef.value)
   }
-  const deptNames = ['骨科', '普外科', '心外科', '神经外科', '眼科', '泌尿外科']
-  const deptData = deptNames.map(() => Math.floor(Math.random() * 200) + 50)
+  const deptMap: Record<string, number> = {}
+  tableData.value.forEach((r) => {
+    if (r.dept_name) deptMap[r.dept_name] = (deptMap[r.dept_name] || 0) + 1
+  })
+  const deptNames = Object.keys(deptMap)
+  const deptData = deptNames.map((name) => ({
+    value: deptMap[name],
+    name,
+    itemStyle: { color: '#1A73E8' },
+  }))
   barChart.setOption({
     tooltip: { trigger: 'axis' },
     grid: { left: 60, right: 20, top: 10, bottom: 30 },
@@ -215,12 +213,7 @@ function renderBarChart() {
     yAxis: { type: 'value', name: '手术量' },
     series: [{
       type: 'bar',
-      data: deptData.map((v, i) => ({
-        value: v,
-        itemStyle: {
-          color: ['#1A73E8', '#00A870', '#FAAD14', '#FF4D4F', '#722ED1', '#13C2C2'][i % 6],
-        },
-      })),
+      data: deptData,
       barWidth: '50%',
     }],
   }, true)
@@ -231,7 +224,17 @@ function handleResize() {
   barChart?.resize()
 }
 
-onMounted(() => {
+onMounted(async () => {
+  try {
+    const tree: any = await listDepartmentsTree()
+    function flatten(nodes: any[]) {
+      nodes.forEach(n => {
+        deptList.value.push({ id: n.id, dept_code: n.dept_code || String(n.id), dept_name: n.dept_name })
+        if (n.children) flatten(n.children)
+      })
+    }
+    flatten(tree)
+  } catch {}
   loadData()
   renderPieChart()
   renderBarChart()

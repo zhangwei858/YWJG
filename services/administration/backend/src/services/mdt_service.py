@@ -49,7 +49,8 @@ async def list_mdts(page: int = 1, page_size: int = 10,
                     status: int | None = None, apply_dept_id: int | None = None,
                     keyword: str | None = None) -> dict:
     """分页查询 MDT 列表。"""
-    where = "WHERE c.is_deleted = 0"
+    # MDT_LIST_SELECT 已含 WHERE c.is_deleted = 0，此处只追加过滤条件
+    where = ""
     args: list[Any] = []
     idx = 1
 
@@ -59,13 +60,16 @@ async def list_mdts(page: int = 1, page_size: int = 10,
         where += f" AND c.apply_dept_id = ${idx}"; args.append(apply_dept_id); idx += 1
     if keyword:
         where += f" AND (c.title ILIKE ${idx} OR c.disease_diag ILIKE ${idx})"
-        args.append(f"%{keyword}%"); args.append(f"%{keyword}%"); idx += 1
+        args.append(f"%{keyword}%"); idx += 1
 
-    total = await db.fetchval(f"SELECT COUNT(*) FROM mdt_consultation c {where}", *args)
+    total = await db.fetchval(
+        f"SELECT COUNT(*) FROM mdt_consultation c WHERE c.is_deleted = 0{where}", *args
+    )
 
     offset = (page - 1) * page_size
+    limit_clause = sql.MDT_LIMIT % (idx, idx + 1)
     rows = await db.fetch(
-        f"{sql.MDT_LIST_SELECT} {where} {sql.MDT_ORDER} {sql.MDT_LIMIT}",
+        f"{sql.MDT_LIST_SELECT} {where} {sql.MDT_ORDER} {limit_clause}",
         *args, page_size, offset,
     )
     items = [_format_brief(r) for r in rows]

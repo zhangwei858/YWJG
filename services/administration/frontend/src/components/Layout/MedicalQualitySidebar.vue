@@ -23,12 +23,12 @@
           <el-icon><TrendCharts /></el-icon>
           <span>医疗质量与安全</span>
         </template>
-        <el-menu-item index="/ward-rounds" v-if="auth.hasPerm('ward_round:read')">三级查房</el-menu-item>
-        <el-menu-item index="/drug-usage" v-if="auth.hasPerm('drug_usage:read')">合理用药</el-menu-item>
-        <el-menu-item index="/mdt" v-if="auth.hasPerm('mdt:read')">MDT会诊</el-menu-item>
-        <el-menu-item index="/new-tech" v-if="auth.hasPerm('new_tech:read')">新技术准入</el-menu-item>
-        <el-menu-item index="/incidents" v-if="auth.hasPerm('incident:read')">不良事件</el-menu-item>
-        <el-menu-item index="/complaints" v-if="auth.hasPerm('complaint:read')">医疗纠纷</el-menu-item>
+        <el-menu-item index="/medical-quality/ward-rounds" v-if="auth.hasPerm('ward_round:read')">三级查房</el-menu-item>
+        <el-menu-item index="/medical-quality/drug-usage" v-if="auth.hasPerm('drug_usage:read')">合理用药</el-menu-item>
+        <el-menu-item index="/medical-quality/mdt" v-if="auth.hasPerm('mdt:read')">MDT会诊</el-menu-item>
+        <el-menu-item index="/medical-quality/new-tech" v-if="auth.hasPerm('new_tech:read')">新技术准入</el-menu-item>
+        <el-menu-item index="/medical-quality/incidents" v-if="auth.hasPerm('incident:read')">不良事件</el-menu-item>
+        <el-menu-item index="/medical-quality/complaints" v-if="auth.hasPerm('complaint:read')">医疗纠纷</el-menu-item>
       </el-sub-menu>
 
       <!-- 风险风控预警 -->
@@ -37,15 +37,15 @@
           <el-icon><Warning /></el-icon>
           <span>风险风控预警</span>
         </template>
-        <el-menu-item index="/risks/rules" v-if="auth.hasPerm('risk:read')">预警规则</el-menu-item>
-        <el-menu-item index="/risks/alerts" v-if="auth.hasPerm('risk:read')">预警记录</el-menu-item>
+        <el-menu-item index="/medical-quality/risks/rules" v-if="auth.hasPerm('risk:read')">预警规则</el-menu-item>
+        <el-menu-item index="/medical-quality/risks/alerts" v-if="auth.hasPerm('risk:read')">预警记录</el-menu-item>
       </el-sub-menu>
     </el-menu>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
@@ -56,20 +56,12 @@ const router = useRouter()
 const auth = useAuthStore()
 const userStore = useUserStore()
 const collapsed = computed(() => userStore.sidebarCollapsed)
-const openKeys = ref<string[]>([])
-
-function updateOpenKeys() {
-  const path = route.path
-  openKeys.value = []
-  if (path.startsWith('/ward-rounds') || path.startsWith('/drug-usage') || path.startsWith('/mdt') || path.startsWith('/new-tech') || path.startsWith('/incidents') || path.startsWith('/complaints')) openKeys.value.push('quality-safety')
-  if (path.startsWith('/risks')) openKeys.value.push('risk-warning')
-}
+// 菜单分组默认全部展开
+const openKeys = ref<string[]>(['quality-safety', 'risk-warning'])
 
 function handleSelect(index: string) { router.push(index) }
-function handleOpen() { updateOpenKeys() }
-function handleClose() { updateOpenKeys() }
-
-watch(() => route.path, updateOpenKeys, { immediate: true })
+function handleOpen() {}
+function handleClose() {}
 </script>
 
 <style scoped>

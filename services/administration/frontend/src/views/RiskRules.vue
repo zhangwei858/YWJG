@@ -195,7 +195,16 @@ const form = reactive<{
   alert_level: number
   notify_roles: string[]
   is_active: number
-}>({ ...emptyForm(), trigger_condition: {}, triggerConditionStr: '' })
+}>({
+  rule_code: '',
+  rule_name: '',
+  rule_category: 'quality',
+  trigger_condition: {},
+  triggerConditionStr: '',
+  alert_level: 1,
+  notify_roles: ['admin'],
+  is_active: 1,
+})
 
 const rules: FormRules = {
   rule_code: [{ required: true, message: '请输入规则编码', trigger: 'blur' }],

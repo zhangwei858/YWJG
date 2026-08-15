@@ -9,7 +9,6 @@ SELECT
     a.assessment_result, a.comment, a.assessor_id, a.created_by,
     a.created_at
 FROM physician_assessment a
-WHERE a.is_deleted = 0
 %(where)s
 ORDER BY a.created_at DESC
 LIMIT %(page_size)s OFFSET %(offset)s
@@ -17,7 +16,6 @@ LIMIT %(page_size)s OFFSET %(offset)s
 
 ASSESSMENT_COUNT = """
 SELECT COUNT(*) FROM physician_assessment a
-WHERE a.is_deleted = 0
 %(where)s
 """
 

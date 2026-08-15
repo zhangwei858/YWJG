@@ -3,6 +3,7 @@
  */
 import type { Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { waitForSsoToken } from '@/utils/sso-init'
 
 export function setupGuards(router: Router): void {
   router.beforeEach(async (to, from, next) => {
@@ -24,10 +25,15 @@ export function setupGuards(router: Router): void {
       return
     }
 
-    // 未登录 → 跳转登录页
+    // 未登录 → 先等待门户 SSO 注入 token（从门户打开时免二次登录）
     if (!auth.isLoggedIn) {
-      next({ path: '/login', query: { redirect: to.fullPath } })
-      return
+      const ssoArrived = await waitForSsoToken()
+      if (!ssoArrived) {
+        next({ path: '/login', query: { redirect: to.fullPath } })
+        return
+      }
+      auth.token = localStorage.getItem('access_token') || ''
+      auth.refreshToken = localStorage.getItem('refresh_token') || ''
     }
 
     // 已登录但用户信息未加载

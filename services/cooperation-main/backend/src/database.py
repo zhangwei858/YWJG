@@ -1,5 +1,7 @@
 from __future__ import annotations
 import logging
+from contextlib import asynccontextmanager
+
 import asyncpg
 from typing import Optional
 from .config import get_settings
@@ -50,6 +52,26 @@ class Database:
     async def execute(self, query, *args):
         async with self._pool.acquire() as conn:
             return await conn.execute(query, *args)
+
+    @asynccontextmanager
+    async def transaction(self):
+        """事务上下文：自动获取连接并开启事务，异常时回滚。"""
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                yield conn
+
+    async def set_user_context(self, conn, user_id: Optional[int],
+                               user_name: Optional[str] = None,
+                               module: Optional[str] = None) -> None:
+        """在事务连接上设置审计上下文（触发器 fn_audit_trigger 读取 app.* 配置）。"""
+        await conn.execute(
+            "SELECT set_config('app.user_id', $1, TRUE), "
+            "set_config('app.user_name', $2, TRUE), "
+            "set_config('app.module', $3, TRUE)",
+            str(user_id) if user_id is not None else "",
+            user_name or "",
+            module or "",
+        )
 
 
 db = Database()

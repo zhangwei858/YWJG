@@ -68,12 +68,12 @@ export interface CoreSystemExecCreate {
 
 /** 核心制度列表 */
 export function getCoreSystems(): Promise<CoreSystem[]> {
-  return request.get('/core-systems') as Promise<{ data: CoreSystem[] }>
+  return request.get<CoreSystem[]>('/core-systems')
 }
 
 /** 按类别统计 */
 export function getCoreSystemsStats(): Promise<CoreSystemStats[]> {
-  return request.get('/core-systems/stats') as Promise<{ data: CoreSystemStats[] }>
+  return request.get<CoreSystemStats[]>('/core-systems/stats')
 }
 
 /** 执行记录列表 */

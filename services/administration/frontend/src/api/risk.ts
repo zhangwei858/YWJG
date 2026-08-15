@@ -89,7 +89,7 @@ export interface RiskRule {
 
 /** 获取规则列表 */
 export function getRiskRules(params: { page?: number; page_size?: number; rule_category?: string; is_active?: number }) {
-  return request.get<any, RiskRuleList>('/risks/rules', { params })
+  return request.get<RiskRuleList>('/risks/rules', { params })
 }
 
 /** 创建规则 */
@@ -109,7 +109,7 @@ export function deleteRiskRule(id: number) {
 
 /** 获取预警列表 */
 export function getRiskAlerts(params: RiskAlertQuery) {
-  return request.get<any, RiskAlertList>('/risks/alerts', { params })
+  return request.get<RiskAlertList>('/risks/alerts', { params })
 }
 
 /** 处理预警 */

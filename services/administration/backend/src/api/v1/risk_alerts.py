@@ -23,7 +23,7 @@ router = APIRouter(prefix="/risks")
 @router.get("/rules")
 async def list_rules(
     page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
+    page_size: int = Query(10, ge=1, le=500),
     rule_category: str | None = None,
     is_active: int | None = Query(None, ge=0, le=1),
     user: CurrentUser = Depends(require_permission("risk:read")),
@@ -71,7 +71,7 @@ async def delete_rule(
 @router.get("/alerts")
 async def list_alerts(
     page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
+    page_size: int = Query(10, ge=1, le=500),
     rule_id: int | None = None,
     status: int | None = Query(None, ge=0, le=2),
     alert_level: int | None = Query(None, ge=1, le=3),

@@ -7,6 +7,7 @@ import {
   login as loginApi,
   logout as logoutApi,
   getCurrentUser,
+  refreshToken as refreshAccessToken,
   type LoginParams,
   type UserInfo,
 } from '@/api/auth'
@@ -15,6 +16,7 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref<string>(localStorage.getItem('access_token') || '')
   const refreshToken = ref<string>(localStorage.getItem('refresh_token') || '')
   const user = ref<UserInfo | null>(null)
+  const refreshing = ref(false)
 
   const isLoggedIn = computed(() => !!token.value)
   const permissions = computed(() => new Set(user.value?.permissions || []))
@@ -38,13 +40,43 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('refresh_token', result.refresh_token)
   }
 
+  /** 用 refresh_token 刷新 access_token */
+  async function tryRefresh(): Promise<boolean> {
+    if (!refreshToken.value || refreshing.value) return false
+    refreshing.value = true
+    try {
+      const result = await refreshAccessToken(refreshToken.value)
+      token.value = result.access_token
+      if (result.refresh_token) {
+        refreshToken.value = result.refresh_token
+        localStorage.setItem('refresh_token', result.refresh_token)
+      }
+      localStorage.setItem('access_token', result.access_token)
+      return true
+    } catch {
+      return false
+    } finally {
+      refreshing.value = false
+    }
+  }
+
   async function fetchCurrentUser(): Promise<void> {
     if (!token.value) return
     try {
       user.value = await getCurrentUser()
-    } catch (e) {
-      // token 失效
-      reset()
+    } catch (e: any) {
+      // token 失效：尝试刷新
+      const refreshed = await tryRefresh()
+      if (!refreshed) {
+        reset()
+        return
+      }
+      // 刷新成功后重试获取用户信息
+      try {
+        user.value = await getCurrentUser()
+      } catch {
+        reset()
+      }
     }
   }
 

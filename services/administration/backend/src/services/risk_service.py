@@ -10,6 +10,7 @@ from typing import Any
 from ..core.exceptions import NotFoundError
 from ..database import db
 from ..schemas.risk import RiskRuleCreate, RiskRuleUpdate, RiskRuleQuery, RiskAlertQuery, RiskAlertHandle
+from ..sql import risk_alerts as sql_risk
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +32,8 @@ async def list_rules(req: RiskRuleQuery) -> dict:
     where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else "WHERE 1=1"
     offset = (req.page - 1) * req.page_size
 
-    total = await db.fetchval(RULE_COUNT % {"where": where_sql}, *args)
-    rows = await db.fetch(RULE_LIST % {"where": where_sql, "page_size": req.page_size, "offset": offset}, *args)
+    total = await db.fetchval(sql_risk.RULE_COUNT % {"where": where_sql}, *args)
+    rows = await db.fetch(sql_risk.RULE_LIST % {"where": where_sql, "page_size": req.page_size, "offset": offset}, *args)
 
     items = [_format_rule(r) for r in rows]
     return {
@@ -105,7 +106,7 @@ async def delete_rule(rule_id: int, user_id: int) -> None:
 
 async def get_rule(rule_id: int) -> dict:
     """获取单条规则详情。"""
-    row = await db.fetchrow(RULE_GET, rule_id)
+    row = await db.fetchrow(sql_risk.RULE_GET, rule_id)
     if not row:
         raise NotFoundError("规则不存在")
     return _format_rule(row)
@@ -128,8 +129,8 @@ async def list_alerts(req: RiskAlertQuery) -> dict:
     where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else "WHERE 1=1"
     offset = (req.page - 1) * req.page_size
 
-    total = await db.fetchval(ALERT_COUNT % {"where": where_sql}, *args)
-    rows = await db.fetch(ALERT_LIST % {"where": where_sql, "page_size": req.page_size, "offset": offset}, *args)
+    total = await db.fetchval(sql_risk.ALERT_COUNT % {"where": where_sql}, *args)
+    rows = await db.fetch(sql_risk.ALERT_LIST % {"where": where_sql, "page_size": req.page_size, "offset": offset}, *args)
 
     items = [_format_alert(r) for r in rows]
     return {

@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 import os
 from typing import List
 from pydantic import Field
@@ -14,7 +15,7 @@ class Settings(BaseSettings):
     db_port: int = Field(default=5432, alias="DB_PORT")
     db_name: str = Field(default="medical_supervision", alias="DB_NAME")
     db_user: str = Field(default="med_admin", alias="DB_USER")
-    db_password: str = Field(default="MedAdmin@2026!", alias="DB_PASSWORD")
+    db_password: str = Field(default="", alias="DB_PASSWORD")
 
     redis_host: str = Field(default="redis", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
@@ -44,10 +45,28 @@ class Settings(BaseSettings):
     def aes_key_bytes(self) -> bytes:
         key = self.encryption_key
         if len(key) < 32:
+            if self.app_env == "production":
+                raise RuntimeError(
+                    "ENCRYPTION_KEY must be configured (>=32 chars) in production"
+                )
+            logging.getLogger(__name__).critical(
+                "ENCRYPTION_KEY missing/too short: using insecure padded key "
+                "(dev-only fallback). Set ENCRYPTION_KEY (32+ chars) for AES-256."
+            )
             key = key.ljust(32, "0")
         return key[:32].encode("utf-8")
 
-    cors_origin_list: List[str] = ["*"]
+    cors_origin_list: List[str] = Field(
+        default=[
+            "http://localhost:3001",
+            "http://localhost:3002",
+            "http://localhost:3003",
+            "http://localhost:3004",
+            "http://localhost:3005",
+            "http://localhost:3006",
+        ],
+        alias="CORS_ORIGINS",
+    )
     login_max_fail: int = Field(default=5, alias="LOGIN_MAX_FAIL")
     login_lock_minutes: int = Field(default=15, alias="LOGIN_LOCK_MINUTES")
     log_level: str = Field(default="info", alias="LOG_LEVEL")

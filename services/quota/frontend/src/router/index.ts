@@ -8,6 +8,10 @@ import { setupGuards } from './guards'
 
 const routes: RouteRecordRaw[] = [
   {
+    path: '/',
+    redirect: '/analytics/overview',
+  },
+  {
     path: '/login',
     name: 'Login',
     component: () => import('@/views/Login.vue'),

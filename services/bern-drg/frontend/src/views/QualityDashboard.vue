@@ -244,6 +244,10 @@ const dataRules = {
 
 let trendChart: echarts.ECharts | null = null
 
+function clearTrendChart() {
+  trendChart?.clear()
+}
+
 const trendChartRef = ref<HTMLElement>()
 
 function categoryColor(category: string) {

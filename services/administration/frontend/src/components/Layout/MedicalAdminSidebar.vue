@@ -17,16 +17,29 @@
       @close="handleClose"
       class="sidebar-menu"
     >
+      <!-- 医务管理 -->
+      <el-sub-menu index="med-admin">
+        <template #title>
+          <el-icon><Setting /></el-icon>
+          <span>医务管理</span>
+        </template>
+        <el-menu-item index="/medical-admin/med-admin" v-if="auth.hasPerm('med_admin:read')">医务管理</el-menu-item>
+        <el-menu-item index="/medical-admin/supervisions" v-if="auth.hasPerm('supervision:read')">督导检查</el-menu-item>
+        <el-menu-item index="/medical-admin/consultations" v-if="auth.hasPerm('consultation:read')">会诊管理</el-menu-item>
+        <el-menu-item index="/medical-admin/surgery-reports" v-if="auth.hasPerm('surgery:read')">重大手术</el-menu-item>
+        <el-menu-item index="/medical-admin/core-systems" v-if="auth.hasPerm('core_system:read')">核心制度</el-menu-item>
+      </el-sub-menu>
+
       <!-- 医务人员与机构 -->
       <el-sub-menu index="personnel">
         <template #title>
           <el-icon><User /></el-icon>
           <span>医务人员与机构</span>
         </template>
-        <el-menu-item index="/physicians" v-if="auth.hasPerm('physician:read')">医师档案</el-menu-item>
-        <el-menu-item index="/departments" v-if="auth.hasPerm('department:read')">科室管理</el-menu-item>
-        <el-menu-item index="/credentials" v-if="auth.hasPerm('credential:read')">资质授权</el-menu-item>
-        <el-menu-item index="/committees" v-if="auth.hasPerm('committee:read')">委员会管理</el-menu-item>
+        <el-menu-item index="/medical-admin/physicians" v-if="auth.hasPerm('physician:read')">医师档案</el-menu-item>
+        <el-menu-item index="/medical-admin/departments" v-if="auth.hasPerm('department:read')">科室管理</el-menu-item>
+        <el-menu-item index="/medical-admin/credentials" v-if="auth.hasPerm('credential:read')">资质授权</el-menu-item>
+        <el-menu-item index="/medical-admin/committees" v-if="auth.hasPerm('committee:read')">委员会管理</el-menu-item>
       </el-sub-menu>
 
       <!-- 考核与教培管理 -->
@@ -35,11 +48,11 @@
           <el-icon><Rank /></el-icon>
           <span>考核与教培管理</span>
         </template>
-        <el-menu-item index="/assessments" v-if="auth.hasPerm('assessment:read')">医师考核</el-menu-item>
-        <el-menu-item index="/virtues" v-if="auth.hasPerm('virtue:read')">医德医风</el-menu-item>
-        <el-menu-item index="/training/courses" v-if="auth.hasPerm('training:read')">培训课程</el-menu-item>
-        <el-menu-item index="/training/exams" v-if="auth.hasPerm('training:read')">考试管理</el-menu-item>
-        <el-menu-item index="/training/scores" v-if="auth.hasPerm('training:read')">成绩统计</el-menu-item>
+        <el-menu-item index="/medical-admin/assessments" v-if="auth.hasPerm('assessment:read')">医师考核</el-menu-item>
+        <el-menu-item index="/medical-admin/virtues" v-if="auth.hasPerm('virtue:read')">医德医风</el-menu-item>
+        <el-menu-item index="/medical-admin/training/courses" v-if="auth.hasPerm('training:read')">培训课程</el-menu-item>
+        <el-menu-item index="/medical-admin/training/exams" v-if="auth.hasPerm('training:read')">考试管理</el-menu-item>
+        <el-menu-item index="/medical-admin/training/scores" v-if="auth.hasPerm('training:read')">成绩统计</el-menu-item>
       </el-sub-menu>
 
       <!-- 院务与日常办公 -->
@@ -48,30 +61,17 @@
           <el-icon><Notebook /></el-icon>
           <span>院务与日常办公</span>
         </template>
-        <el-menu-item index="/schedules" v-if="auth.hasPerm('schedule:read')">排班管理</el-menu-item>
-        <el-menu-item index="/notices" v-if="auth.hasPerm('notice:read')">通知公告</el-menu-item>
-        <el-menu-item index="/policies" v-if="auth.hasPerm('policy:read')">制度体系</el-menu-item>
-        <el-menu-item index="/surveys" v-if="auth.hasPerm('survey:read')">满意度调查</el-menu-item>
-      </el-sub-menu>
-
-      <!-- 医务管理 -->
-      <el-sub-menu index="med-admin">
-        <template #title>
-          <el-icon><Setting /></el-icon>
-          <span>医务管理</span>
-        </template>
-        <el-menu-item index="/med-admin" v-if="auth.hasPerm('med_admin:read')">医务管理</el-menu-item>
-        <el-menu-item index="/supervisions" v-if="auth.hasPerm('supervision:read')">督导检查</el-menu-item>
-        <el-menu-item index="/consultations" v-if="auth.hasPerm('consultation:read')">会诊管理</el-menu-item>
-        <el-menu-item index="/surgery-reports" v-if="auth.hasPerm('surgery:read')">重大手术</el-menu-item>
-        <el-menu-item index="/core-systems" v-if="auth.hasPerm('core_system:read')">核心制度</el-menu-item>
+        <el-menu-item index="/medical-admin/schedules" v-if="auth.hasPerm('schedule:read')">排班管理</el-menu-item>
+        <el-menu-item index="/medical-admin/notices" v-if="auth.hasPerm('notice:read')">通知公告</el-menu-item>
+        <el-menu-item index="/medical-admin/policies" v-if="auth.hasPerm('policy:read')">制度体系</el-menu-item>
+        <el-menu-item index="/medical-admin/surveys" v-if="auth.hasPerm('survey:read')">满意度调查</el-menu-item>
       </el-sub-menu>
     </el-menu>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
@@ -82,22 +82,12 @@ const router = useRouter()
 const auth = useAuthStore()
 const userStore = useUserStore()
 const collapsed = computed(() => userStore.sidebarCollapsed)
-const openKeys = ref<string[]>([])
-
-function updateOpenKeys() {
-  const path = route.path
-  openKeys.value = []
-  if (path.startsWith('/physicians') || path.startsWith('/departments') || path.startsWith('/credentials') || path.startsWith('/committees')) openKeys.value.push('personnel')
-  if (path.startsWith('/assessments') || path.startsWith('/virtues') || path.startsWith('/training')) openKeys.value.push('assessment-training')
-  if (path.startsWith('/schedules') || path.startsWith('/notices') || path.startsWith('/policies') || path.startsWith('/surveys')) openKeys.value.push('daily-office')
-  if (path.startsWith('/med-admin') || path.startsWith('/supervisions') || path.startsWith('/consultations') || path.startsWith('/surgery-reports') || path.startsWith('/core-systems')) openKeys.value.push('med-admin')
-}
+// 菜单分组默认全部展开
+const openKeys = ref<string[]>(['med-admin', 'personnel', 'assessment-training', 'daily-office'])
 
 function handleSelect(index: string) { router.push(index) }
-function handleOpen() { updateOpenKeys() }
-function handleClose() { updateOpenKeys() }
-
-watch(() => route.path, updateOpenKeys, { immediate: true })
+function handleOpen() {}
+function handleClose() {}
 </script>
 
 <style scoped>

@@ -32,7 +32,7 @@ class RiskRuleUpdate(BaseModel):
 class RiskRuleQuery(BaseModel):
     """规则列表查询。"""
     page: int = Field(1, ge=1)
-    page_size: int = Field(10, ge=1, le=100)
+    page_size: int = Field(10, ge=1, le=500)
     rule_category: Optional[str] = None
     is_active: Optional[int] = None
 
@@ -43,7 +43,7 @@ class RiskRuleQuery(BaseModel):
 class RiskAlertQuery(BaseModel):
     """预警记录查询。"""
     page: int = Field(1, ge=1)
-    page_size: int = Field(10, ge=1, le=100)
+    page_size: int = Field(10, ge=1, le=500)
     rule_id: Optional[int] = None
     status: Optional[int] = None
     alert_level: Optional[int] = None

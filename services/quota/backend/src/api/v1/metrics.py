@@ -7,6 +7,7 @@ from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
 from ...schemas.metrics import (
     MetricCreate,
+    MetricUpdate,
     MetricDataCreate,
     MetricDataQuery,
     MetricTargetCreate,

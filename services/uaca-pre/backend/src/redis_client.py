@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import time
 import redis.asyncio as redis
 from typing import Optional
 from .config import get_settings
@@ -10,11 +11,15 @@ logger = logging.getLogger(__name__)
 class RedisClient:
     def __init__(self):
         self._client = None
+        # AUTH-01/02 降级：Redis 未启用时的进程内存存储 key -> (value, expire_at)
+        # expire_at=0 表示永不过期；get/set/delete 语义与 Redis 一致，
+        # 保证 refresh 白名单与 logout 吊销在单进程内可用（多 worker 需启用 Redis）
+        self._memory: dict[str, tuple[str, float]] = {}
 
     async def connect(self):
         settings = get_settings()
         if not settings.redis_enabled:
-            logger.warning("Redis 未启用（REDIS_ENABLED=false），跳过连接")
+            logger.warning("Redis 未启用（REDIS_ENABLED=false），降级为进程内存存储")
             return
         self._client = redis.Redis(host=settings.redis_host, port=settings.redis_port, password=settings.redis_password, decode_responses=True)
         await self._client.ping()
@@ -32,13 +37,24 @@ class RedisClient:
             raise RuntimeError("Redis 未连接")
         return self._client
 
+    def _mem_get(self, key: str) -> Optional[str]:
+        item = self._memory.get(key)
+        if item is None:
+            return None
+        value, expire_at = item
+        if expire_at and time.time() >= expire_at:
+            self._memory.pop(key, None)
+            return None
+        return value
+
     async def get(self, key):
         if self._client is None:
-            return None
+            return self._mem_get(key)
         return await self._client.get(key)
 
     async def set(self, key, value, expire=None):
         if self._client is None:
+            self._memory[key] = (value, time.time() + expire if expire else 0.0)
             return
         if expire:
             await self._client.setex(key, expire, value)
@@ -47,6 +63,7 @@ class RedisClient:
 
     async def delete(self, key):
         if self._client is None:
+            self._memory.pop(key, None)
             return
         await self._client.delete(key)
 

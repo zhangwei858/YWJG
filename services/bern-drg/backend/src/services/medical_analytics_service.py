@@ -1238,7 +1238,7 @@ async def get_records(
         idx += 1
     if has_surgery is not None:
         where += f" AND has_surgery = ${idx}"
-        args.append(str(has_surgery))
+        args.append(bool(has_surgery))
         idx += 1
     if discharge_way:
         where += f" AND discharge_way = ${idx}"
@@ -1347,7 +1347,7 @@ async def get_records_export(
         idx += 1
     if has_surgery is not None:
         where += f" AND has_surgery = ${idx}"
-        args.append(str(has_surgery))
+        args.append(bool(has_surgery))
         idx += 1
     if discharge_way:
         where += f" AND discharge_way = ${idx}"
@@ -1974,3 +1974,107 @@ async def export_medical_records(
         page_size=5000,
     )
     return records["items"]
+
+
+async def get_drg_statistics(
+    year: Optional[int] = None,
+    dept_code: Optional[str] = None,
+) -> dict:
+    """DRG 运行统计（DRG-03）：基于 v_medical_record_fact 全量聚合。
+
+    year 为出院年份；dept_code 为科室编码；均可选，缺省统计全院全量。
+    """
+    row = await db.fetchrow(
+        """
+        SELECT COUNT(*) AS case_count,
+               ROUND(AVG(los_days)::numeric, 2) AS avg_los,
+               ROUND(SUM(total_cost)::numeric, 2) AS total_cost,
+               ROUND(AVG(total_cost)::numeric, 2) AS avg_cost,
+               COUNT(*) FILTER (WHERE is_death) AS death_count,
+               COUNT(*) FILTER (WHERE has_surgery) AS surgery_count,
+               COUNT(*) FILTER (WHERE day_surgery::text = '1') AS day_surgery_count
+        FROM v_medical_record_fact
+        WHERE ($1::int IS NULL OR EXTRACT(YEAR FROM discharge_date)::int = $1)
+          AND ($2::text IS NULL OR dept_code = $2)
+        """,
+        year,
+        dept_code,
+    )
+    case_count = row["case_count"] or 0
+    return {
+        "case_count": case_count,
+        "avg_los": float(row["avg_los"] or 0),
+        "total_cost": float(row["total_cost"] or 0),
+        "avg_cost": float(row["avg_cost"] or 0),
+        "death_count": row["death_count"] or 0,
+        "mortality_rate": _pct(row["death_count"], case_count),
+        "surgery_count": row["surgery_count"] or 0,
+        "surgery_rate": _pct(row["surgery_count"], case_count),
+        "day_surgery_count": row["day_surgery_count"] or 0,
+    }
+
+
+async def query_drg_records(
+    patient_id: Optional[str] = None,
+    drg_code: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    """DRG 病案查询（DRG-04）：按病案号模糊 / 病组（诊断）编码前缀检索，分页返回。"""
+    where = """
+        WHERE ($1::text IS NULL OR m."病案号" ILIKE '%' || $1 || '%')
+          AND ($2::text IS NULL OR f.dx_code ILIKE $2 || '%')
+    """
+    total_row = await db.fetchrow(
+        f"""
+        SELECT COUNT(*) AS total
+        FROM v_medical_record_fact f
+        JOIN medical_record m ON m.id = f.id AND m.is_deleted = 0
+        {where}
+        """,
+        patient_id,
+        drg_code,
+    )
+    rows = await db.fetch(
+        f"""
+        SELECT f.id AS record_id,
+               m."病案号" AS patient_no,
+               m."姓名" AS patient_name,
+               f.dept_code,
+               f.dept_name,
+               f.discharge_date,
+               f.los_days,
+               f.total_cost,
+               f.dx_code,
+               f.dx_name,
+               f.surgery_name,
+               f.is_death
+        FROM v_medical_record_fact f
+        JOIN medical_record m ON m.id = f.id AND m.is_deleted = 0
+        {where}
+        ORDER BY f.discharge_date DESC NULLS LAST, f.id DESC
+        LIMIT $3 OFFSET $4
+        """,
+        patient_id,
+        drg_code,
+        page_size,
+        (page - 1) * page_size,
+    )
+    records = [
+        {
+            "record_id": r["record_id"],
+            "patient_no": r["patient_no"],
+            "patient_name": r["patient_name"],
+            "dept_code": r["dept_code"],
+            "dept_name": r["dept_name"],
+            "discharge_date": r["discharge_date"].isoformat() if r["discharge_date"] else None,
+            "los_days": r["los_days"],
+            "total_cost": float(r["total_cost"]) if r["total_cost"] is not None else None,
+            "dx_code": r["dx_code"],
+            "dx_name": r["dx_name"],
+            "surgery_name": r["surgery_name"],
+            "is_death": bool(r["is_death"]) if r["is_death"] is not None else False,
+        }
+        for r in rows
+    ]
+    return {"records": records, "total": total_row["total"]}

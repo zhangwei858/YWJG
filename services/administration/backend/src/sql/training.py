@@ -43,7 +43,7 @@ WHERE id=$1 AND is_deleted=0
 COURSE_LIST = """
 SELECT c.id, c.course_code, c.course_name, c.course_type, c.description, c.cover_image_url,
        c.duration_minutes, c.difficulty_level, c.max_enrollment, c.start_date, c.end_date,
-       c.pass_score, c.status, COUNT(q.id) AS question_count,
+       c.pass_score, c.status, c.created_at, COUNT(q.id) AS question_count,
        COUNT(DISTINCT e.id) AS enrollment_count
 FROM training_course c
 LEFT JOIN training_question q ON q.course_id = c.id AND q.is_deleted = 0

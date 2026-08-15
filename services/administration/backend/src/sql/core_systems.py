@@ -13,17 +13,17 @@ SELECT
     c.system_code,
     c.system_name,
     c.category,
-    COALESCE(c.check_frequency, '定期') AS check_frequency,
-    COALESCE(c.requirement, '') AS requirement,
+    COALESCE(c.check_items->>'frequency', '定期') AS check_frequency,
+    COALESCE(c.check_items->>'requirement', '') AS requirement,
     c.sort_order,
     c.is_active,
     c.description,
     COUNT(e.id) FILTER (WHERE e.is_deleted = 0) AS exec_count,
-    ROUND(AVG(e.completion_rate) FILTER (WHERE e.is_deleted = 0), 1) AS avg_completion
+    ROUND(AVG(CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END)
+          FILTER (WHERE e.is_deleted = 0), 1) AS avg_completion
 FROM core_system_config c
 LEFT JOIN core_system_execution e ON e.system_config_id = c.id AND e.is_deleted = 0
 WHERE c.is_deleted = 0
-  AND (c.org_id = $1 OR c.org_id IS NULL)
 GROUP BY c.id
 ORDER BY c.sort_order, c.id
 """
@@ -35,11 +35,11 @@ CORE_SYSTEM_STATS_BY_CATEGORY = """
 SELECT
     c.category,
     COUNT(c.id) AS system_count,
-    ROUND(AVG(e.completion_rate) FILTER (WHERE e.is_deleted = 0 AND e.completion_rate IS NOT NULL), 1) AS avg_completion
+    ROUND(AVG(CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END)
+          FILTER (WHERE e.is_deleted = 0), 1) AS avg_completion
 FROM core_system_config c
 LEFT JOIN core_system_execution e ON e.system_config_id = c.id AND e.is_deleted = 0
 WHERE c.is_deleted = 0
-  AND (c.org_id = $1 OR c.org_id IS NULL)
 GROUP BY c.category
 ORDER BY c.category
 """
@@ -50,28 +50,12 @@ ORDER BY c.category
 CORE_SYSTEM_CONFIG_DETAIL = """
 SELECT
     id, system_code, system_name, category, description,
-    check_frequency, requirement, sort_order, is_active,
+    COALESCE(check_items->>'frequency', '定期') AS check_frequency,
+    COALESCE(check_items->>'requirement', '') AS requirement,
+    sort_order, is_active,
     created_at, updated_at
 FROM core_system_config
 WHERE id = $1 AND is_deleted = 0
-"""
-
-# =====================================================
-# 配置更新
-# =====================================================
-CORE_SYSTEM_CONFIG_UPDATE = """
-UPDATE core_system_config
-SET system_name      = COALESCE($2, system_name),
-    category         = COALESCE($3, category),
-    check_frequency  = COALESCE($4, check_frequency),
-    requirement      = COALESCE($5, requirement),
-    sort_order       = COALESCE($6, sort_order),
-    is_active        = COALESCE($7, is_active),
-    updated_by       = $8,
-    updated_at       = NOW()
-WHERE id = $1 AND is_deleted = 0
-RETURNING id, system_code, system_name, category, description,
-          sort_order, is_active, created_at, updated_at
 """
 
 # =====================================================
@@ -90,7 +74,7 @@ SELECT
     e.exec_date,
     e.exec_content,
     e.related_case_no,
-    e.completion_rate,
+    CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END AS completion_rate,
     e.check_result,
     e.check_comment,
     e.check_date,
@@ -122,11 +106,10 @@ INSERT INTO core_system_execution (
     exec_date,
     exec_content,
     related_case_no,
-    completion_rate,
     check_result,
     created_by
-) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8)
-RETURNING id, system_config_id, exec_date, completion_rate, created_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, system_config_id, exec_date, check_result, created_at
 """
 
 # =====================================================

@@ -8,7 +8,6 @@ SELECT
     r.is_active, r.created_by, r.updated_by,
     r.created_at, r.updated_at
 FROM risk_alert_rule r
-WHERE r.is_deleted = 0
 %(where)s
 ORDER BY r.id DESC
 LIMIT %(page_size)s OFFSET %(offset)s
@@ -16,7 +15,6 @@ LIMIT %(page_size)s OFFSET %(offset)s
 
 RULE_COUNT = """
 SELECT COUNT(*) FROM risk_alert_rule r
-WHERE r.is_deleted = 0
 %(where)s
 """
 
@@ -44,7 +42,6 @@ FROM risk_alert_record a
 LEFT JOIN risk_alert_rule r ON a.rule_id = r.id AND r.is_deleted = 0
 LEFT JOIN sys_user u_real ON a.triggered_by = u_real.id AND u_real.is_deleted = 0
 LEFT JOIN sys_user u_handle ON a.handled_by = u_handle.id AND u_handle.is_deleted = 0
-WHERE a.is_deleted = 0
 %(where)s
 ORDER BY a.created_at DESC
 LIMIT %(page_size)s OFFSET %(offset)s
@@ -52,6 +49,5 @@ LIMIT %(page_size)s OFFSET %(offset)s
 
 ALERT_COUNT = """
 SELECT COUNT(*) FROM risk_alert_record a
-WHERE a.is_deleted = 0
 %(where)s
 """

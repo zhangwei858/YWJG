@@ -29,7 +29,7 @@ async def list_core_systems(
     user: CurrentUser = Depends(require_permission("core_system:read")),
 ):
     """核心制度列表（含执行统计）。"""
-    result = await core_system_service.list_core_systems(user.org_id)
+    result = await core_system_service.list_core_systems()
     return success(result)
 
 
@@ -54,7 +54,7 @@ async def get_core_system_stats(
     user: CurrentUser = Depends(require_permission("core_system:read")),
 ):
     """按类别汇总执行统计。"""
-    result = await core_system_service.get_core_system_stats(user.org_id)
+    result = await core_system_service.get_core_system_stats()
     return success(result)
 
 
@@ -80,7 +80,7 @@ async def list_executions(
         config_id=config_id, dept_id=dept_id,
         start_date=sd, end_date=ed,
     )
-    result = await core_system_service.list_executions(req, user.org_id)
+    result = await core_system_service.list_executions(req)
     return success(result)
 
 

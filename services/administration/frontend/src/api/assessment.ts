@@ -60,7 +60,7 @@ export interface AssessmentList {
 
 /** 获取考核列表 */
 export function getAssessments(params: AssessmentQuery) {
-  return request.get<any, AssessmentList>('/assessments', { params })
+  return request.get<AssessmentList>('/assessments', { params })
 }
 
 /** 创建考核记录 */
@@ -75,5 +75,5 @@ export function getAssessment(id: number) {
 
 /** 获取某医师所有考核记录 */
 export function getAssessmentsByPhysician(physician_id: number) {
-  return request.get<any, Assessment[]>(`/assessments/physician/${physician_id}`)
+  return request.get<Assessment[]>(`/assessments/physician/${physician_id}`)
 }

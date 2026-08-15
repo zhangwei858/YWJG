@@ -36,7 +36,7 @@ async def list_metrics(category: Optional[str] = None) -> list[dict]:
                warning_low, warning_high, weight, refresh_cycle, is_active, sort_order
         FROM quality_metric_config
         WHERE is_deleted = 0
-          AND ($1 IS NULL OR metric_group = $1)
+          AND ($1::text IS NULL OR metric_group = $1)
         ORDER BY sort_order, id
         """,
         category,
@@ -166,9 +166,9 @@ async def list_metric_data(req: MetricDataQuery) -> dict:
         JOIN quality_metric_config qmc ON qmd.metric_id = qmc.id AND qmc.is_deleted = 0
         LEFT JOIN department d ON qmd.report_dept_id = d.id AND d.is_deleted = 0
         WHERE qmd.is_deleted = 0
-          AND ($1 IS NULL OR qmc.metric_code = $1)
-          AND ($2 IS NULL OR qmd.report_dept_id = $2)
-          AND ($3 IS NULL OR qmc.metric_group = $3)
+          AND ($1::text IS NULL OR qmc.metric_code = $1)
+          AND ($2::int IS NULL OR qmd.report_dept_id = $2)
+          AND ($3::text IS NULL OR qmc.metric_group = $3)
         ORDER BY qmd.report_period DESC, qmc.metric_code
         OFFSET $4 LIMIT $5
         """,
@@ -179,9 +179,9 @@ async def list_metric_data(req: MetricDataQuery) -> dict:
         SELECT COUNT(*) AS total FROM quality_metric_data qmd
         JOIN quality_metric_config qmc ON qmd.metric_id = qmc.id AND qmc.is_deleted = 0
         WHERE qmd.is_deleted = 0
-          AND ($1 IS NULL OR qmc.metric_code = $1)
-          AND ($2 IS NULL OR qmd.report_dept_id = $2)
-          AND ($3 IS NULL OR qmc.metric_group = $3)
+          AND ($1::text IS NULL OR qmc.metric_code = $1)
+          AND ($2::int IS NULL OR qmd.report_dept_id = $2)
+          AND ($3::text IS NULL OR qmc.metric_group = $3)
         """,
         req.metric_code, req.dept_id, req.category,
     )
@@ -272,8 +272,8 @@ async def list_targets(metric_code: Optional[str] = None, dept_id: Optional[int]
         JOIN quality_metric_config qmc ON qmt.metric_id = qmc.id AND qmc.is_deleted = 0
         LEFT JOIN department d ON qmt.report_dept_id = d.id AND d.is_deleted = 0
         WHERE qmt.is_deleted = 0
-          AND ($1 IS NULL OR qmc.metric_code = $1)
-          AND ($2 IS NULL OR qmt.report_dept_id = $2)
+          AND ($1::text IS NULL OR qmc.metric_code = $1)
+          AND ($2::int IS NULL OR qmt.report_dept_id = $2)
         ORDER BY qmc.metric_code, qmt.target_year DESC
         """,
         metric_code, dept_id,
@@ -374,7 +374,7 @@ async def get_dashboard(query: DashboardQuery) -> dict:
                qmc.metric_group AS category, qmc.unit,
                qmc.target_value, qmc.warning_low, qmc.warning_high,
                qmd.actual_value, qmd.report_period,
-               qmt.target_value AS target_year_value,
+               qmt.target_year_value,
                qmt.passing_threshold, qmt.excellent_threshold,
                qmt.target_year
         FROM quality_metric_config qmc
@@ -382,8 +382,8 @@ async def get_dashboard(query: DashboardQuery) -> dict:
             SELECT actual_value, report_period
             FROM quality_metric_data
             WHERE metric_id = qmc.id
-              AND ($1 IS NULL OR report_dept_id = $1)
-              AND is_deleted = 0
+              AND ($1::int IS NULL OR report_dept_id = $1)
+            AND is_deleted = 0
             ORDER BY report_period DESC
             LIMIT 1
         ) qmd ON true
@@ -391,7 +391,7 @@ async def get_dashboard(query: DashboardQuery) -> dict:
             SELECT target_value AS target_year_value, passing_threshold, excellent_threshold, target_year
             FROM quality_metric_target
             WHERE metric_id = qmc.id
-              AND ($1 IS NULL OR report_dept_id = $1)
+              AND ($1::int IS NULL OR report_dept_id = $1)
               AND target_year = EXTRACT(YEAR FROM CURRENT_DATE)::int
               AND is_deleted = 0
             ORDER BY target_year DESC
@@ -443,7 +443,7 @@ async def get_dashboard(query: DashboardQuery) -> dict:
 
     return {
         "dept_id": query.dept_id,
-        "dept_name": await _get_dept_name_async(query.dept_id),
+        "dept_name": await _get_dept_name(query.dept_id),
         "total_metrics": len(items),
         "compliant_count": compliant_count,
         "warning_count": warning_count,

@@ -176,7 +176,7 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
             LEFT JOIN credential_type ct ON c.credential_type = ct.type_code
             WHERE c.status = 0 AND c.is_deleted = 0{owhere}
             ORDER BY c.apply_date ASC
-            LIMIT $1
+            LIMIT ${len(oargs) + 1}
             """,
             *oargs, limit,
         )
@@ -204,7 +204,7 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
             LEFT JOIN physician p ON sr.physician_id = p.id
             WHERE sr.status = 2 AND sr.is_deleted = 0{swhere}
             ORDER BY sr.rectification_deadline ASC NULLS LAST
-            LIMIT $1
+            LIMIT ${len(sargs) + 1}
             """,
             *sargs, limit,
         )
@@ -227,7 +227,7 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
             FROM incident_report ir
             WHERE ir.status IN (0, 1) AND ir.is_deleted = 0{iwhere}
             ORDER BY ir.incident_level DESC, ir.created_at ASC
-            LIMIT $1
+            LIMIT ${len(iargs) + 1}
             """,
             *iargs, limit,
         )
@@ -297,7 +297,7 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
               AND c.expiry_date IS NOT NULL
               AND c.expiry_date <= CURRENT_DATE + INTERVAL '90 days'{owhere}
             ORDER BY c.expiry_date ASC
-            LIMIT $1
+            LIMIT ${len(oargs) + 1}
             """,
             *oargs, limit,
         )
@@ -329,7 +329,7 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
               AND sr.rectification_deadline IS NOT NULL
               AND sr.rectification_deadline < CURRENT_DATE{swhere}
             ORDER BY sr.rectification_deadline ASC
-            LIMIT $1
+            LIMIT ${len(sargs) + 1}
             """,
             *sargs, limit,
         )
@@ -353,7 +353,7 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
             FROM incident_report ir
             WHERE ir.status IN (0, 1) AND ir.is_deleted = 0 AND ir.incident_level >= 2{iwhere}
             ORDER BY ir.incident_level DESC, ir.created_at DESC
-            LIMIT $1
+            LIMIT ${len(iargs) + 1}
             """,
             *iargs, limit,
         )
@@ -461,10 +461,10 @@ async def global_search(req: GlobalSearchQuery) -> dict:
     if not req.category or req.category in ("policy", "all"):
         rows = await db.fetch(
             """
-            SELECT id, title, doc_no, category, version, status
+            SELECT id, title, doc_code, category, version
             FROM policy_doc
             WHERE is_deleted = 0 AND is_active = 1
-              AND (title ILIKE $1 OR doc_no ILIKE $1 OR content ILIKE $1)
+              AND (title ILIKE $1 OR doc_code ILIKE $1 OR content ILIKE $1)
             ORDER BY updated_at DESC
             LIMIT $2
             """,
@@ -474,7 +474,7 @@ async def global_search(req: GlobalSearchQuery) -> dict:
             {
                 "id": r["id"],
                 "title": r["title"],
-                "doc_no": r["doc_no"] or "",
+                "doc_no": r["doc_code"] or "",
                 "category": r["category"],
                 "version": r["version"],
                 "link": "/policies",

@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -16,7 +17,7 @@ from ..sql import core_systems as sql
 logger = logging.getLogger(__name__)
 
 
-async def list_core_systems(org_id: int | None = None) -> list[dict]:
+async def list_core_systems() -> list[dict]:
     """获取核心制度列表（含执行统计汇总）。
 
     返回字段：
@@ -24,7 +25,7 @@ async def list_core_systems(org_id: int | None = None) -> list[dict]:
         requirement, sort_order, is_active, description,
         exec_count, avg_completion
     """
-    rows = await db.fetch(sql.CORE_SYSTEM_LIST, org_id)
+    rows = await db.fetch(sql.CORE_SYSTEM_LIST)
     return [
         {
             "id": r["id"],
@@ -43,13 +44,13 @@ async def list_core_systems(org_id: int | None = None) -> list[dict]:
     ]
 
 
-async def get_core_system_stats(org_id: int | None = None) -> list[dict]:
+async def get_core_system_stats() -> list[dict]:
     """按类别汇总核心制度执行统计。
 
     返回字段：
         category, system_count, avg_completion
     """
-    rows = await db.fetch(sql.CORE_SYSTEM_STATS_BY_CATEGORY, org_id)
+    rows = await db.fetch(sql.CORE_SYSTEM_STATS_BY_CATEGORY)
     return [
         {
             "category": r["category"],
@@ -60,16 +61,11 @@ async def get_core_system_stats(org_id: int | None = None) -> list[dict]:
     ]
 
 
-async def list_executions(req: CoreSystemExecQuery, org_id: int | None = None) -> dict:
+async def list_executions(req: CoreSystemExecQuery) -> dict:
     """分页查询执行记录列表。"""
     where_parts: list[str] = []
     args: list[Any] = []
     idx = 1
-
-    if org_id is not None:
-        where_parts.append(f"(e.org_id = ${idx} OR e.org_id IS NULL)")
-        args.append(org_id)
-        idx += 1
 
     if req.config_id is not None:
         where_parts.append(sql.CORE_SYSTEM_EXEC_FILTER_CONFIG % idx)
@@ -91,7 +87,8 @@ async def list_executions(req: CoreSystemExecQuery, org_id: int | None = None) -
         args.append(req.end_date)
         idx += 1
 
-    where_clause = " WHERE " + " AND ".join(where_parts) if where_parts else ""
+    # 基础 SQL 已含 WHERE e.is_deleted = 0，追加条件用 AND 拼接
+    where_clause = (" AND " + " AND ".join(where_parts)) if where_parts else ""
 
     total = await db.fetchval(
         sql.CORE_SYSTEM_EXEC_COUNT + where_clause, *args
@@ -102,7 +99,7 @@ async def list_executions(req: CoreSystemExecQuery, org_id: int | None = None) -
         sql.CORE_SYSTEM_EXEC_LIST
         + where_clause
         + sql.CORE_SYSTEM_EXEC_ORDER
-        + sql.CORE_SYSTEM_EXEC_LIMIT
+        + sql.CORE_SYSTEM_EXEC_LIMIT % (idx, idx + 1)
     )
     rows = await db.fetch(query, *args, req.page_size, offset)
 
@@ -170,7 +167,7 @@ async def create_execution(req: CoreSystemExecCreate, user_id: int) -> dict:
             req.exec_date,
             req.issues or "",
             None,  # related_case_no
-            req.completion_rate,
+            1 if req.completion_rate >= 60 else 2,  # check_result：1=通过 2=不通过
             user_id,
         )
 
@@ -182,22 +179,25 @@ async def create_execution(req: CoreSystemExecCreate, user_id: int) -> dict:
         "exec_id": row["id"],
         "config_id": row["system_config_id"],
         "exec_date": row["exec_date"].isoformat() if row["exec_date"] else None,
-        "completion_rate": float(row["completion_rate"] or 0),
+        "check_result": row["check_result"],
+        "completion_rate": 100.0 if row["check_result"] == 1 else 0.0,
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
     }
 
 
 async def update_config(config_id: int, req: dict, user_id: int) -> dict:
-    """更新核心制度配置（名称、分类、检查频次等）。"""
+    """更新核心制度配置（名称、分类、检查频次等）。
+
+    check_frequency / requirement 无独立列，合并写入 check_items JSONB
+    （对齐设计稿表结构：core_system_config.check_items）。
+    """
     set_clauses: list[str] = []
-    args: list[Any] = [config_id, user_id]
+    args: list[Any] = [config_id]
     idx = 2
 
     field_map = {
         "system_name": "system_name",
         "category": "category",
-        "check_frequency": "check_frequency",
-        "requirement": "requirement",
         "sort_order": "sort_order",
         "is_active": "is_active",
     }
@@ -207,6 +207,17 @@ async def update_config(config_id: int, req: dict, user_id: int) -> dict:
             set_clauses.append(f"{col} = ${idx}")
             args.append(req[key])
             idx += 1
+
+    # 检查频次/要求：合并进 check_items（列默认 '[]'，先归一为对象再合并）
+    json_merge = {k: req[k] for k in ("check_frequency", "requirement")
+                  if req.get(k) is not None}
+    if json_merge:
+        set_clauses.append(
+            f"check_items = CASE WHEN jsonb_typeof(check_items) = 'object' "
+            f"THEN check_items ELSE '{{}}'::jsonb END || ${idx}::jsonb"
+        )
+        args.append(json.dumps(json_merge, ensure_ascii=False))
+        idx += 1
 
     if not set_clauses:
         raise ValidationError("无有效更新字段")

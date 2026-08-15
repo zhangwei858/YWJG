@@ -37,8 +37,10 @@ RETURNING id, org_code, org_name, org_level, org_type,
 
 INSTITUTION_UPDATE = """
 UPDATE institution
-SET org_name=$2, org_level=$3, org_type=$4, bed_count=$5,
-    contact_phone=$6, address=$7, logo_url=$8, status=$9,
+SET org_name=COALESCE($2, org_name), org_level=COALESCE($3, org_level),
+    org_type=COALESCE($4, org_type), bed_count=COALESCE($5, bed_count),
+    contact_phone=COALESCE($6, contact_phone), address=COALESCE($7, address),
+    logo_url=COALESCE($8, logo_url), status=COALESCE($9, status),
     updated_by=$10, updated_at=NOW()
 WHERE id=$1 AND is_deleted=0
 RETURNING id, org_code, org_name, org_level, org_type,

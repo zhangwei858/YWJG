@@ -89,7 +89,6 @@ export interface PHIndicatorDetail extends PHIndicator {
   data_source?: string
   remark?: string
   history?: Array<{ period: string; value: number; rank: number }>
-  is_national_monitor: boolean
 }
 
 export function getPHAssessmentOverview() {

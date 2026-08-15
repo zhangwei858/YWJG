@@ -148,17 +148,17 @@ const kpis = computed(() => [
 const dimBarOption = computed(() => {
   const dims = overview.value?.dimensions || []
   return {
-    tooltip: { trigger:'axis' },
+    tooltip: { trigger:'axis' as const },
     grid: { left:'3%', right:'4%', bottom:'8%', top:'8%', containLabel:true },
-    xAxis: { type:'category', data: dims.map((d:any)=>d.dimension), axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
-    yAxis: { type:'value', max:100, axisLabel:{ formatter:'{value}分', color:'#94a3b8' }, splitLine:{ lineStyle:{ color:'#f1f5f9' } } },
+    xAxis: { type:'category' as const, data: dims.map((d:any)=>d.dimension), axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
+    yAxis: { type:'value' as const, max:100, axisLabel:{ formatter:'{value}分', color:'#94a3b8' }, splitLine:{ lineStyle:{ color:'#f1f5f9' } } },
     series:[{
-      type:'bar', barWidth:'50%',
+      type:'bar' as const, barWidth:'50%',
       data: dims.map((d:any)=>({
         value: d.avg_score || 0,
         itemStyle: { color: (d.avg_score||0) >= 85 ? '#10b981' : (d.avg_score||0) >= 70 ? '#f59e0b' : '#ef4444', borderRadius:[4,4,0,0] },
       })),
-      label: { show:true, position:'top', formatter:'{c}分', fontSize:11, color:'#64748b' },
+      label: { show:true, position:'top' as const, formatter:'{c}分', fontSize:11, color:'#64748b' },
     }],
   }
 })
@@ -171,12 +171,12 @@ const trendOption = computed(() => {
     avgScore.value,
   ]
   return {
-    tooltip: { trigger:'axis' },
+    tooltip: { trigger:'axis' as const },
     grid: { left:'3%', right:'4%', bottom:'8%', top:'10%', containLabel:true },
-    xAxis: { type:'category', data:['2024下半年','2025上半年','2025下半年','2026上半年'], axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
-    yAxis: { type:'value', min:50, max:100, axisLabel:{ formatter:'{value}分', color:'#94a3b8' }, splitLine:{ lineStyle:{ color:'#f1f5f9' } } },
+    xAxis: { type:'category' as const, data:['2024下半年','2025上半年','2025下半年','2026上半年'], axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
+    yAxis: { type:'value' as const, min:50, max:100, axisLabel:{ formatter:'{value}分', color:'#94a3b8' }, splitLine:{ lineStyle:{ color:'#f1f5f9' } } },
     series:[{
-      type:'line', smooth:true, data:scores,
+      type:'line' as const, smooth:true, data:scores,
       itemStyle:{ color:'#3b82f6' }, lineStyle:{ width:2 },
       areaStyle: { color: 'rgba(59,130,246,.08)' },
       symbol: 'circle', symbolSize: 8,

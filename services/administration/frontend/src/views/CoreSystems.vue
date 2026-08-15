@@ -354,7 +354,9 @@ async function submitExec() {
     if (!valid) return
     execSubmitting.value = true
     try {
-      await createCoreSystemExecution(execForm.value)
+      const f = execForm.value
+      if (f.config_id == null) return
+      await createCoreSystemExecution({ ...f, config_id: f.config_id })
       ElMessage.success('执行记录已创建')
       execDialogVisible.value = false
       loadSystems()
