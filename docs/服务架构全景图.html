@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>医院医务监管系统 — 服务架构全景图</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --surface: #1e293b;
+    --surface2: #334155;
+    --border: #475569;
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --accent-blue: #3b82f6;
+    --accent-cyan: #06b6d4;
+    --accent-green: #10b981;
+    --accent-amber: #f59e0b;
+    --accent-purple: #8b5cf6;
+    --accent-rose: #f43f5e;
+    --glow-blue: rgba(59,130,246,0.3);
+    --glow-cyan: rgba(6,182,212,0.3);
+    --glow-green: rgba(16,185,129,0.3);
+    --glow-amber: rgba(245,158,11,0.3);
+    --glow-purple: rgba(139,92,246,0.3);
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
+    min-height: 100vh;
+    line-height: 1.6;
+  }
+  .container { max-width: 1400px; margin: 0 auto; padding: 40px 24px; }
+
+  /* Header */
+  .header {
+    text-align: center;
+    margin-bottom: 48px;
+    padding: 32px;
+    background: linear-gradient(135deg, var(--surface) 0%, var(--surface2) 100%);
+    border-radius: 16px;
+    border: 1px solid var(--border);
+  }
+  .header h1 {
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    background: linear-gradient(135deg, var(--accent-cyan), var(--accent-blue));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .header p { color: var(--text-muted); font-size: 14px; }
+  .header .badge {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 4px 12px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* Architecture Diagram */
+  .arch-diagram {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 40px;
+    margin-bottom: 40px;
+    position: relative;
+    overflow: hidden;
+  }
+  .arch-diagram::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent-cyan), var(--accent-blue), transparent);
+  }
+
+  .arch-layer {
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    gap: 24px;
+    margin-bottom: 20px;
+    position: relative;
+  }
+  .arch-layer:last-child { margin-bottom: 0; }
+
+  .arch-node {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 24px;
+    text-align: center;
+    min-width: 200px;
+    transition: all 0.3s ease;
+    cursor: default;
+    position: relative;
+  }
+  .arch-node:hover {
+    transform: translateY(-2px);
+    border-color: var(--accent-cyan);
+    box-shadow: 0 8px 32px var(--glow-cyan);
+  }
+  .arch-node .node-icon {
+    font-size: 28px;
+    margin-bottom: 8px;
+  }
+  .arch-node .node-title {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .arch-node .node-subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .arch-node .node-ports {
+    font-size: 11px;
+    color: var(--accent-cyan);
+    margin-top: 8px;
+    font-family: monospace;
+  }
+
+  /* Color variants */
+  .arch-node.blue   { border-color: rgba(59,130,246,0.4); }
+  .arch-node.blue:hover   { box-shadow: 0 8px 32px var(--glow-blue); border-color: var(--accent-blue); }
+  .arch-node.cyan   { border-color: rgba(6,182,212,0.4); }
+  .arch-node.cyan:hover   { box-shadow: 0 8px 32px var(--glow-cyan); border-color: var(--accent-cyan); }
+  .arch-node.green  { border-color: rgba(16,185,129,0.4); }
+  .arch-node.green:hover  { box-shadow: 0 8px 32px var(--glow-green); border-color: var(--accent-green); }
+  .arch-node.amber  { border-color: rgba(245,158,11,0.4); }
+  .arch-node.amber:hover  { box-shadow: 0 8px 32px var(--glow-amber); border-color: var(--accent-amber); }
+  .arch-node.purple { border-color: rgba(139,92,246,0.4); }
+  .arch-node.purple:hover { box-shadow: 0 8px 32px var(--glow-purple); border-color: var(--accent-purple); }
+
+  /* Connector lines */
+  .connector {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 32px;
+    position: relative;
+  }
+  .connector::before {
+    content: '';
+    position: absolute;
+    width: 2px;
+    height: 100%;
+    background: linear-gradient(to bottom, var(--border), var(--accent-cyan));
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .connector-arrow {
+    width: 0; height: 0;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-top: 8px solid var(--accent-cyan);
+    position: relative;
+    z-index: 1;
+    background: var(--surface);
+    padding: 4px;
+  }
+
+  /* Horizontal connectors */
+  .h-connector {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    margin: 0 auto;
+    width: 60%;
+    position: relative;
+    height: 32px;
+  }
+  .h-connector::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 0; right: 0;
+    height: 2px;
+    background: var(--border);
+  }
+
+  /* Section */
+  .section {
+    margin-bottom: 40px;
+  }
+  .section-title {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 20px;
+    padding-left: 16px;
+    border-left: 4px solid var(--accent-cyan);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .section-title .count {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-muted);
+    background: var(--surface2);
+    padding: 2px 10px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+  }
+
+  /* Service cards */
+  .service-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    gap: 20px;
+  }
+  .service-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: all 0.3s ease;
+  }
+  .service-card:hover {
+    border-color: var(--accent-cyan);
+    box-shadow: 0 4px 24px rgba(6,182,212,0.15);
+  }
+  .service-card-header {
+    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .service-card-header .icon { font-size: 24px; }
+  .service-card-header .info { flex: 1; }
+  .service-card-header .name {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .service-card-header .desc {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .service-card-header .ports {
+    font-family: monospace;
+    font-size: 11px;
+    color: var(--accent-cyan);
+    background: var(--surface2);
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .service-card-body { padding: 16px 20px; }
+  .service-card-body .meta {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .service-card-body .meta-item {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .service-card-body .meta-item span {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  /* API table */
+  .api-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .api-table th {
+    text-align: left;
+    padding: 8px 12px;
+    background: var(--surface2);
+    color: var(--text-muted);
+    font-weight: 500;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-bottom: 1px solid var(--border);
+  }
+  .api-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(71,85,105,0.5);
+    vertical-align: top;
+  }
+  .api-table tr:last-child td { border-bottom: none; }
+  .api-table tr:hover td { background: rgba(6,182,212,0.05); }
+  .api-table .prefix {
+    font-family: monospace;
+    font-size: 11px;
+    color: var(--accent-cyan);
+    background: rgba(6,182,212,0.1);
+    padding: 2px 8px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .api-table .tag {
+    display: inline-block;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .api-table .file {
+    font-family: monospace;
+    font-size: 11px;
+    color: var(--accent-amber);
+  }
+
+  /* Category tags */
+  .cat-tag {
+    display: inline-block;
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .cat-personnel  { background: rgba(59,130,246,0.2); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); }
+  .cat-credential { background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid rgba(16,185,129,0.3); }
+  .cat-core       { background: rgba(245,158,11,0.2); color: #fbbf24; border: 1px solid rgba(245,158,11,0.3); }
+  .cat-risk       { background: rgba(244,63,94,0.2); color: #fb7185; border: 1px solid rgba(244,63,94,0.3); }
+  .cat-supervise  { background: rgba(139,92,246,0.2); color: #a78bfa; border: 1px solid rgba(139,92,246,0.3); }
+  .cat-publish    { background: rgba(6,182,212,0.2); color: #22d3ee; border: 1px solid rgba(6,182,212,0.3); }
+  .cat-new        { background: rgba(251,191,36,0.2); color: #fde68a; border: 1px solid rgba(251,191,36,0.3); }
+  .cat-analysis   { background: rgba(99,102,241,0.2); color: #818cf8; border: 1px solid rgba(99,102,241,0.3); }
+  .cat-quality    { background: rgba(20,184,166,0.2); color: #2dd4bf; border: 1px solid rgba(20,184,166,0.3); }
+
+  /* Data flow */
+  .data-flow {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px;
+    margin-bottom: 40px;
+    position: relative;
+    overflow: hidden;
+  }
+  .data-flow::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent-green), var(--accent-cyan), transparent);
+  }
+  .flow-steps {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    flex-wrap: wrap;
+  }
+  .flow-step {
+    text-align: center;
+    padding: 12px 20px;
+    position: relative;
+  }
+  .flow-step .step-icon {
+    font-size: 28px;
+    margin-bottom: 6px;
+  }
+  .flow-step .step-label {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .flow-step .step-name {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .flow-arrow {
+    font-size: 20px;
+    color: var(--accent-cyan);
+    padding: 0 8px;
+  }
+  .flow-db-list {
+    margin-top: 24px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    justify-content: center;
+  }
+  .flow-db-item {
+    font-size: 12px;
+    padding: 6px 14px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-muted);
+  }
+  .flow-db-item strong { color: var(--accent-green); }
+
+  /* Constraints table */
+  .constraints-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
+  }
+  .constraint-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 20px;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .constraint-card .c-icon {
+    font-size: 20px;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .constraint-card .c-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+  .constraint-card .c-value {
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  /* Scrollable card body for long API lists */
+  .card-body-scroll {
+    max-height: 420px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .card-body-scroll::-webkit-scrollbar { width: 4px; }
+  .card-body-scroll::-webkit-scrollbar-track { background: transparent; }
+  .card-body-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  /* Footer */
+  .footer {
+    text-align: center;
+    padding: 24px;
+    color: var(--text-muted);
+    font-size: 12px;
+    border-top: 1px solid var(--border);
+    margin-top: 40px;
+  }
+
+  /* Responsive */
+  @media (max-width: 768px) {
+    .service-grid { grid-template-columns: 1fr; }
+    .arch-layer { flex-direction: column; align-items: center; }
+    .flow-steps { flex-direction: column; }
+    .flow-arrow { transform: rotate(90deg); }
+  }
+
+  /* Animation */
+  @keyframes fadeInUp {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .animate-in {
+    animation: fadeInUp 0.5s ease forwards;
+    opacity: 0;
+  }
+  .animate-in:nth-child(1) { animation-delay: 0.05s; }
+  .animate-in:nth-child(2) { animation-delay: 0.1s; }
+  .animate-in:nth-child(3) { animation-delay: 0.15s; }
+  .animate-in:nth-child(4) { animation-delay: 0.2s; }
+  .animate-in:nth-child(5) { animation-delay: 0.25s; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Header -->
+  <div class="header animate-in">
+    <h1>医院医务监管系统 · 服务架构全景图</h1>
+    <p>Medical Administration Supervision System — Service Architecture Overview</p>
+    <div class="badge">更新于 2026-08-15 &nbsp;·&nbsp; 5 个微服务 &nbsp;·&nbsp; 77 张数据表 &nbsp;·&nbsp; PostgreSQL 16</div>
+  </div>
+
+  <!-- Architecture Diagram -->
+  <div class="arch-diagram animate-in">
+    <div style="text-align:center;margin-bottom:24px;">
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:16px;">入口层</div>
+      <div class="arch-layer">
+        <div class="arch-node cyan" style="min-width:320px;">
+          <div class="node-icon">🚪</div>
+          <div class="node-title">cooperation-main</div>
+          <div class="node-subtitle">统一门户 · 驾驶舱 · SSO</div>
+          <div class="node-ports">:3001 / :8001</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="connector"><div class="connector-arrow"></div></div>
+
+    <div style="text-align:center;margin-bottom:16px;">
+      <div style="font-size:12px;color:var(--text-muted);">业务服务层</div>
+    </div>
+    <div class="arch-layer">
+      <div class="arch-node blue">
+        <div class="node-icon">🏥</div>
+        <div class="node-title">administration</div>
+        <div class="node-subtitle">医政管理（核心业务）</div>
+        <div class="node-ports">:3004 / :8004</div>
+      </div>
+      <div class="arch-node green">
+        <div class="node-icon">📊</div>
+        <div class="node-title">quota</div>
+        <div class="node-subtitle">配额质控 · 绩效考核</div>
+        <div class="node-ports">:3003 / :8003</div>
+      </div>
+      <div class="arch-node amber">
+        <div class="node-icon">🧮</div>
+        <div class="node-title">bern-drg</div>
+        <div class="node-subtitle">DRG 分组 · 病案分析</div>
+        <div class="node-ports">:3006 / :8006</div>
+      </div>
+    </div>
+
+    <div style="text-align:center;margin:16px 0;">
+      <div style="font-size:12px;color:var(--text-muted);">基础设施层</div>
+    </div>
+    <div class="connector"><div class="connector-arrow"></div></div>
+    <div class="arch-layer">
+      <div class="arch-node purple">
+        <div class="node-icon">👤</div>
+        <div class="node-title">uaca-pre</div>
+        <div class="node-subtitle">用户中心 · 权限管理</div>
+        <div class="node-ports">:3002 / :8002</div>
+      </div>
+    </div>
+
+    <div style="text-align:center;margin:16px 0;">
+      <div class="connector"><div class="connector-arrow"></div></div>
+    </div>
+    <div class="arch-layer">
+      <div class="arch-node" style="border-color:rgba(16,185,129,0.4);min-width:280px;">
+        <div class="node-icon">🗄️</div>
+        <div class="node-title">PostgreSQL 16</div>
+        <div class="node-subtitle">medical_supervision · 77 张表</div>
+        <div class="node-ports" style="color:var(--accent-green);">localhost:5432</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Service Details -->
+  <div class="section">
+    <div class="section-title">
+      服务详情
+      <span class="count">5 Services</span>
+    </div>
+    <div class="service-grid">
+
+      <!-- cooperation-main -->
+      <div class="service-card animate-in">
+        <div class="service-card-header">
+          <div class="icon">🚪</div>
+          <div class="info">
+            <div class="name">cooperation-main</div>
+            <div class="desc">统一门户 · 领导驾驶舱 · SSO 单点登录</div>
+          </div>
+          <div class="ports">:3001 / :8001</div>
+        </div>
+        <div class="service-card-body">
+          <div class="meta">
+            <div class="meta-item">技术栈：<span>Vue 3 + FastAPI</span></div>
+            <div class="meta-item">定位：<span>门户聚合层</span></div>
+          </div>
+          <div class="card-body-scroll">
+            <table class="api-table">
+              <thead><tr><th>子路径</th><th>路由文件</th><th>功能</th></tr></thead>
+              <tbody>
+                <tr><td><span class="prefix">/api/v1/cooperation</span></td><td class="file">login.py</td><td>登录认证</td></tr>
+                <tr><td><span class="prefix">/dashboard</span></td><td class="file">dashboard.py</td><td>驾驶舱数据聚合</td></tr>
+                <tr><td><span class="prefix">/auth</span></td><td class="file">auth_org.py</td><td>机构认证</td></tr>
+                <tr><td><span class="prefix">/system</span></td><td class="file">system.py</td><td>系统配置读取</td></tr>
+                <tr><td><span class="prefix">/audit-logs</span></td><td class="file">audit_logs.py</td><td>全局审计日志</td></tr>
+                <tr><td><span class="prefix">/institutions</span></td><td class="file">institutions.py</td><td>机构管理</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- uaca-pre -->
+      <div class="service-card animate-in">
+        <div class="service-card-header">
+          <div class="icon">👤</div>
+          <div class="info">
+            <div class="name">uaca-pre</div>
+            <div class="desc">用户中心 · 权限管理 · 基础配置</div>
+          </div>
+          <div class="ports">:3002 / :8002</div>
+        </div>
+        <div class="service-card-body">
+          <div class="meta">
+            <div class="meta-item">技术栈：<span>Vue 3 + FastAPI</span></div>
+            <div class="meta-item">定位：<span>基础设施服务</span></div>
+          </div>
+          <div class="card-body-scroll">
+            <table class="api-table">
+              <thead><tr><th>子路径</th><th>路由文件</th><th>功能</th></tr></thead>
+              <tbody>
+                <tr><td><span class="prefix">/api/v1/uaca</span></td><td class="file">login.py</td><td>登录认证</td></tr>
+                <tr><td><span class="prefix">/users</span></td><td class="file">users.py</td><td>用户 CRUD</td></tr>
+                <tr><td><span class="prefix">/roles</span></td><td class="file">roles.py</td><td>角色管理</td></tr>
+                <tr><td><span class="prefix">/dicts</span></td><td class="file">dicts.py</td><td>数据字典</td></tr>
+                <tr><td><span class="prefix">/system</span></td><td class="file">system.py</td><td>系统配置</td></tr>
+                <tr><td><span class="prefix">/audit-logs</span></td><td class="file">audit_logs.py</td><td>审计日志</td></tr>
+                <tr><td><span class="prefix">/departments</span></td><td class="file">departments.py</td><td>科室树</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- administration -->
+      <div class="service-card animate-in">
+        <div class="service-card-header">
+          <div class="icon">🏥</div>
+          <div class="info">
+            <div class="name">administration</div>
+            <div class="desc">医政管理 · 医师全生命周期 · 最大功能模块</div>
+          </div>
+          <div class="ports">:3004 / :8004</div>
+        </div>
+        <div class="service-card-body">
+          <div class="meta">
+            <div class="meta-item">技术栈：<span>Vue 3 + FastAPI</span></div>
+            <div class="meta-item">定位：<span>业务主服务</span></div>
+          </div>
+          <div class="card-body-scroll">
+            <table class="api-table">
+              <thead><tr><th>分类</th><th>子路径</th><th>路由文件</th><th>功能</th></tr></thead>
+              <tbody>
+                <tr><td><span class="cat-tag cat-personnel">人员管理</span></td><td><span class="prefix">/physicians</span></td><td class="file">physicians.py</td><td>医师档案</td></tr>
+                <tr><td><span class="cat-tag cat-personnel">人员管理</span></td><td><span class="prefix">/departments</span></td><td class="file">departments.py</td><td>科室管理</td></tr>
+                <tr><td><span class="cat-tag cat-personnel">人员管理</span></td><td><span class="prefix">/users</span></td><td class="file">users.py</td><td>系统用户</td></tr>
+                <tr><td><span class="cat-tag cat-credential">资质授权</span></td><td><span class="prefix">/credentials</span></td><td class="file">credentials.py</td><td>资质授权</td></tr>
+                <tr><td><span class="cat-tag cat-credential">资质授权</span></td><td><span class="prefix">/physicians</span></td><td class="file">education.py</td><td>继续教育</td></tr>
+                <tr><td><span class="cat-tag cat-core">核心业务</span></td><td><span class="prefix">/consultations</span></td><td class="file">consultations.py</td><td>会诊管理</td></tr>
+                <tr><td><span class="cat-tag cat-core">核心业务</span></td><td><span class="prefix">/surgery-reports</span></td><td class="file">surgeries.py</td><td>重大手术</td></tr>
+                <tr><td><span class="cat-tag cat-core">核心业务</span></td><td><span class="prefix">/schedules</span></td><td class="file">schedules.py</td><td>排班管理</td></tr>
+                <tr><td><span class="cat-tag cat-core">核心业务</span></td><td><span class="prefix">/residency-totals</span></td><td class="file">residencies.py</td><td>住院总</td></tr>
+                <tr><td><span class="cat-tag cat-core">核心业务</span></td><td><span class="prefix">/ward-rounds</span></td><td class="file">ward_rounds.py</td><td>三级查房</td></tr>
+                <tr><td><span class="cat-tag cat-risk">风险管控</span></td><td><span class="prefix">/incidents</span></td><td class="file">incidents.py</td><td>不良事件</td></tr>
+                <tr><td><span class="cat-tag cat-risk">风险管控</span></td><td><span class="prefix">/qc-alerts</span></td><td class="file">qc_alerts.py</td><td>预警管理</td></tr>
+                <tr><td><span class="cat-tag cat-risk">风险管控</span></td><td><span class="prefix">/drug-usage</span></td><td class="file">drug_usage.py</td><td>合理用药</td></tr>
+                <tr><td><span class="cat-tag cat-risk">风险管控</span></td><td><span class="prefix">/risks</span></td><td class="file">risk_alerts.py</td><td>风险预警</td></tr>
+                <tr><td><span class="cat-tag cat-supervise">督导管理</span></td><td><span class="prefix">/supervisions</span></td><td class="file">supervisions.py</td><td>督导检查</td></tr>
+                <tr><td><span class="cat-tag cat-supervise">督导管理</span></td><td><span class="prefix">/virtues</span></td><td class="file">virtues.py</td><td>医德医风</td></tr>
+                <tr><td><span class="cat-tag cat-publish">制度公示</span></td><td><span class="prefix">/notices</span></td><td class="file">notices.py</td><td>通知公告</td></tr>
+                <tr><td><span class="cat-tag cat-publish">制度公示</span></td><td><span class="prefix">/policies</span></td><td class="file">policies.py</td><td>制度文档</td></tr>
+                <tr><td><span class="cat-tag cat-publish">制度公示</span></td><td><span class="prefix">/core-systems</span></td><td class="file">core_systems.py</td><td>核心制度</td></tr>
+                <tr><td><span class="cat-tag cat-new">新增功能</span></td><td><span class="prefix">/complaints</span></td><td class="file">complaints.py</td><td>医疗纠纷</td></tr>
+                <tr><td><span class="cat-tag cat-new">新增功能</span></td><td><span class="prefix">/mdt</span></td><td class="file">mdt.py</td><td>MDT管理</td></tr>
+                <tr><td><span class="cat-tag cat-new">新增功能</span></td><td><span class="prefix">/training</span></td><td class="file">training.py</td><td>培训考试</td></tr>
+                <tr><td><span class="cat-tag cat-new">新增功能</span></td><td><span class="prefix">/assessments</span></td><td class="file">assessments.py</td><td>医师考核</td></tr>
+                <tr><td><span class="cat-tag cat-new">新增功能</span></td><td><span class="prefix">/new-tech</span></td><td class="file">new_tech.py</td><td>新技术准入</td></tr>
+                <tr><td><span class="cat-tag cat-new">新增功能</span></td><td><span class="prefix">/committees</span></td><td class="file">committees.py</td><td>委员会</td></tr>
+                <tr><td><span class="cat-tag cat-new">新增功能</span></td><td><span class="prefix">/surveys</span></td><td class="file">surveys.py</td><td>满意度调查</td></tr>
+                <tr><td><span class="cat-tag cat-new">医政概览</span></td><td><span class="prefix">/medical-admin</span></td><td class="file">med_admin.py</td><td>功能总览</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- quota -->
+      <div class="service-card animate-in">
+        <div class="service-card-header">
+          <div class="icon">📊</div>
+          <div class="info">
+            <div class="name">quota</div>
+            <div class="desc">配额质控 · 病历质控 · 绩效考核 · 数据分析</div>
+          </div>
+          <div class="ports">:3003 / :8003</div>
+        </div>
+        <div class="service-card-body">
+          <div class="meta">
+            <div class="meta-item">技术栈：<span>Vue 3 + FastAPI</span></div>
+            <div class="meta-item">定位：<span>质控分析服务</span></div>
+          </div>
+          <div class="card-body-scroll">
+            <table class="api-table">
+              <thead><tr><th>分类</th><th>子路径</th><th>路由文件</th><th>功能</th></tr></thead>
+              <tbody>
+                <tr><td><span class="cat-tag cat-analysis">运营分析</span></td><td><span class="prefix">/medical-analytics</span></td><td class="file">medical_analytics.py</td><td>监测总览/DRG病组/科室/国考/质量/单病种/病案明细</td></tr>
+                <tr><td><span class="cat-tag cat-quality">病历质控</span></td><td><span class="prefix">/record-qc</span></td><td class="file">record_qc.py</td><td>病历内涵质控</td></tr>
+                <tr><td><span class="cat-tag cat-quality">病历质控</span></td><td><span class="prefix">/homepage-qc</span></td><td class="file">homepage_qc.py</td><td>病案首页质控</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">等级评审</span></td><td><span class="prefix">/accreditation</span></td><td class="file">accreditation.py</td><td>等级评审/评审指标</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">等级评审</span></td><td><span class="prefix">/ph-assessment</span></td><td class="file">assessment.py</td><td>绩效考核</td></tr>
+                <tr><td><span class="cat-tag cat-quality">指标监控</span></td><td><span class="prefix">/metrics</span></td><td class="file">metrics.py</td><td>指标配置/看板/趋势</td></tr>
+                <tr><td><span class="cat-tag cat-quality">质量安全</span></td><td><span class="prefix">/quality</span></td><td class="file">quality.py</td><td>质量分析</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">基础数据</span></td><td><span class="prefix">/departments</span></td><td class="file">departments.py</td><td>科室树</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- bern-drg -->
+      <div class="service-card animate-in">
+        <div class="service-card-header">
+          <div class="icon">🧮</div>
+          <div class="info">
+            <div class="name">bern-drg</div>
+            <div class="desc">DRG 分组 · 病案数据深度分析</div>
+          </div>
+          <div class="ports">:3006 / :8006</div>
+        </div>
+        <div class="service-card-body">
+          <div class="meta">
+            <div class="meta-item">技术栈：<span>Vue 3 + FastAPI</span></div>
+            <div class="meta-item">定位：<span>DRG 专业分析服务</span></div>
+          </div>
+          <div class="card-body-scroll">
+            <table class="api-table">
+              <thead><tr><th>分类</th><th>子路径</th><th>路由文件</th><th>功能</th></tr></thead>
+              <tbody>
+                <tr><td><span class="cat-tag cat-analysis">DRG分组</span></td><td><span class="prefix">/</span></td><td class="file">drg.py</td><td>DRG查询/手术级别查询</td></tr>
+                <tr><td><span class="cat-tag cat-quality">DRG分组</span></td><td><span class="prefix">/quality</span></td><td class="file">quality.py</td><td>质量看板</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">入组分析</span></td><td><span class="prefix">/</span></td><td class="file">anomalies.py</td><td>入组异常检测</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">入组分析</span></td><td><span class="prefix">/</span></td><td class="file">group_analysis.py</td><td>病组深度分析</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">基础数据</span></td><td><span class="prefix">/departments</span></td><td class="file">departments.py</td><td>科室树</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Data Flow -->
+  <div class="section">
+    <div class="section-title">
+      数据流向
+      <span class="count">Data Flow</span>
+    </div>
+    <div class="data-flow">
+      <div class="flow-steps">
+        <div class="flow-step">
+          <div class="step-icon">🏭</div>
+          <div class="step-name">第三方系统</div>
+          <div class="step-label">HIS / LIS / EMR</div>
+        </div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step">
+          <div class="step-icon">📋</div>
+          <div class="step-name">对接规范</div>
+          <div class="step-label">视图开发</div>
+        </div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step">
+          <div class="step-icon">🔌</div>
+          <div class="step-name">API 获取</div>
+          <div class="step-label">RESTful 接口</div>
+        </div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step">
+          <div class="step-icon">🗄️</div>
+          <div class="step-name">PostgreSQL</div>
+          <div class="step-label">medical_supervision</div>
+        </div>
+      </div>
+      <div class="flow-db-list">
+        <div class="flow-db-item"><strong>uaca-pre</strong> → sys_user / sys_role / dict_item</div>
+        <div class="flow-db-item"><strong>cooperation</strong> → dashboard 聚合查询</div>
+        <div class="flow-db-item"><strong>administration</strong> → 核心业务表（最多）</div>
+        <div class="flow-db-item"><strong>quota</strong> → 质控分析表</div>
+        <div class="flow-db-item"><strong>bern-drg</strong> → DRG目录 + 病案数据</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Technical Constraints -->
+  <div class="section">
+    <div class="section-title">
+      技术约束
+      <span class="count">Tech Stack</span>
+    </div>
+    <div class="constraints-grid">
+      <div class="constraint-card">
+        <div class="c-icon">🗄️</div>
+        <div><div class="c-label">数据库</div><div class="c-value">PostgreSQL 16 · 共享库 medical_supervision</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">⚙️</div>
+        <div><div class="c-label">后端</div><div class="c-value">Python 3.11+ / FastAPI / asyncpg / 原生明文 SQL</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">🎨</div>
+        <div><div class="c-label">前端</div><div class="c-value">Vue 3 + TypeScript + Element Plus + ECharts + Vite</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">🔐</div>
+        <div><div class="c-label">认证</div><div class="c-value">JWT RS256 跨服务 SSO，cooperation-main 统一登录</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">📝</div>
+        <div><div class="c-label">审计</div><div class="c-value">全链路触发器写 audit_log（按月分区）</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">🔒</div>
+        <div><div class="c-label">敏感数据</div><div class="c-value">身份证/手机号 AES-256-GCM 加密存储</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">🐳</div>
+        <div><div class="c-label">部署</div><div class="c-value">本地：uvicorn + vite dev / 生产：Docker Compose</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">🔗</div>
+        <div><div class="c-label">API 前缀</div><div class="c-value">/api/v1/admin · /api/v1/uaca · /api/v1/quota · /api/v1/drg · /api/v1/cooperation</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    医院医务监管系统 · 服务架构全景图 · 更新于 2026-08-15
+  </div>
+</div>
+</body>
+</html>
