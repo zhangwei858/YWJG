@@ -105,6 +105,12 @@
 - 验证：无代码变更，纯文档；结构化自查（标题层级、表格列数、交叉引用文件名）无误
 - 未动：数据库Schema所有权与变更约定.md（内容仍为最新，仅被引用）、后端/前端代码、迁移脚本
 
+## 2026-08-17 19:25 | 修复 | 排除Playwright大文件(226MB Chrome二进制)避免GitHub推送失败
+- 原因：qa-tests/.playwright-browsers/ 包含226MB Chrome for Testing二进制，超出GitHub 100MB单文件限制导致push被拒
+- 改动：.gitignore 新增 qa-tests/.playwright-browsers/ 和 qa-tests/.cache/ 排除规则；git rm --cached 从暂存区移除所有playwright浏览器文件
+- 验证：git status 确认只剩 .gitignore 修改；无超100MB文件在暂存区
+- 未动：后端、前端、数据库、任何业务代码
+
 ## 2026-08-17 19:20 | 功能 | 微服务架构落地 — SSO安全改造 + Dockerfile补齐 + 旧架构归档
 
 - 原因：将原 medical-supervision 单体架构拆分为 5 个独立微服务（administration/cooperation-main/bern-drg/quota/uaca-pre），每个服务含独立前后端，统一 SSO 安全接入
