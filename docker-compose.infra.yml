@@ -4,13 +4,24 @@ services:
   postgresql:
     image: postgres:16-alpine
     container_name: med-postgres
+    env_file:
+      - ../env.conf
     environment:
-      POSTGRES_DB: medical_supervision
+      POSTGRES_DB: ${DB_NAME}
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
+    # WAL 归档：支持时间点恢复（PITR），归档文件落在 wal_archive 卷
+    # pg_stat_statements：慢 SQL 监控（首次使用前需执行 CREATE EXTENSION，见 deploy/monitoring/slow_sql.sh）
+    command: >
+      postgres -c archive_mode=on
+               -c wal_level=replica
+               -c archive_command='test ! -f /wal_archive/%f && cp %p /wal_archive/%f'
+               -c shared_preload_libraries=pg_stat_statements
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./归档文件/medical-supervision-遗留架构/sql/init:/docker-entrypoint-initdb.d:ro
+      - wal_archive:/wal_archive
+      # 首次初始化建库脚本（仅空数据卷时执行；schema/表/视图/函数/触发器 + 种子数据）
+      - ./docs/数据库初始化脚本.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
       interval: 10s
@@ -23,6 +34,8 @@ services:
   redis:
     image: redis:7-alpine
     container_name: med-redis
+    env_file:
+      - ../env.conf
     command: redis-server --requirepass ${REDIS_PASSWORD} --maxmemory 512mb --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
@@ -37,6 +50,7 @@ services:
 
 volumes:
   pg_data:
+  wal_archive:
   redis_data:
 
 networks:

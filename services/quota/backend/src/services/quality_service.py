@@ -24,7 +24,7 @@ CATEGORY_MAP = {
     "incident": "不良事件",
     "credential": "资质授权",
     "surgery": "重大手术",
-    "consultation": "会诊管理",
+    "consult": "会诊管理",
 }
 
 
@@ -43,7 +43,7 @@ async def list_indicators(req: QualityIndicatorQuery) -> list[dict]:
         SELECT id, indicator_code, indicator_name, category, formula, data_source,
                target_value, threshold_low, threshold_high, unit, refresh_cycle,
                is_active, created_at, updated_at
-        FROM quality_indicator
+        FROM t_quota_qc_ind
         {where}
         ORDER BY category, sort_order NULLS LAST, id
         """.replace("sort_order NULLS LAST, id", "id") if False else
@@ -51,7 +51,7 @@ async def list_indicators(req: QualityIndicatorQuery) -> list[dict]:
         SELECT id, indicator_code, indicator_name, category, formula, data_source,
                target_value, threshold_low, threshold_high, unit, refresh_cycle,
                is_active, created_at, updated_at
-        FROM quality_indicator
+        FROM t_quota_qc_ind
         {where}
         ORDER BY category, id
         """,
@@ -80,8 +80,8 @@ async def list_quality_data(req: QualityDataQuery) -> list[dict]:
                qd.value, qd.unit, qd.source_note, qd.created_at,
                qi.indicator_name, qi.category, qi.target_value, qi.threshold_low, qi.threshold_high,
                d.dept_name
-        FROM quality_data qd
-        LEFT JOIN quality_indicator qi ON qd.indicator_code = qi.indicator_code
+        FROM t_quota_qc_data qd
+        LEFT JOIN t_quota_qc_ind qi ON qd.indicator_code = qi.indicator_code
         LEFT JOIN department d ON qd.dept_id = d.id
         {where}
         ORDER BY qd.period_start DESC, qd.indicator_code
@@ -117,16 +117,16 @@ async def create_quality_data(req: QualityDataCreate, user_id: int) -> dict:
         raise ValidationError("结束日期不能早于开始日期")
     # 验证指标存在
     indicator = await db.fetchrow(
-        "SELECT indicator_code, unit FROM quality_indicator WHERE indicator_code = $1 AND is_deleted = 0",
+        "SELECT indicator_code, unit FROM t_quota_qc_ind WHERE indicator_code = $1 AND is_deleted = 0",
         req.indicator_code,
     )
     if not indicator:
         raise NotFoundError(f"指标 {req.indicator_code} 不存在")
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "quality_data")
+        await db.set_user_context(conn, user_id, None, "t_quota_qc_data")
         row = await conn.fetchrow(
             """
-            INSERT INTO quality_data (indicator_code, dept_id, period_start, period_end, value, unit, source_note, created_by)
+            INSERT INTO t_quota_qc_data (indicator_code, dept_id, period_start, period_end, value, unit, source_note, created_by)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             ON CONFLICT (indicator_code, dept_id, period_start)
             DO UPDATE SET value = EXCLUDED.value, unit = EXCLUDED.unit, source_note = EXCLUDED.source_note,
@@ -153,7 +153,7 @@ async def get_trends(req: QualityTrendQuery) -> dict:
     # 先校验指标存在
     indicator = await db.fetchrow(
         "SELECT indicator_code, indicator_name, unit, target_value, threshold_low, threshold_high "
-        "FROM quality_indicator WHERE indicator_code = $1 AND is_deleted = 0",
+        "FROM t_quota_qc_ind WHERE indicator_code = $1 AND is_deleted = 0",
         req.indicator_code,
     )
     if not indicator:
@@ -208,8 +208,8 @@ async def get_dept_summary(req: QualityDeptSummaryQuery) -> dict:
                    qi.indicator_name, qi.category, qi.target_value,
                    qi.threshold_low, qi.threshold_high,
                    d.dept_name
-            FROM quality_data qd
-            LEFT JOIN quality_indicator qi ON qd.indicator_code = qi.indicator_code
+            FROM t_quota_qc_data qd
+            LEFT JOIN t_quota_qc_ind qi ON qd.indicator_code = qi.indicator_code
             LEFT JOIN department d ON qd.dept_id = d.id
             {where}
             ORDER BY qd.indicator_code, qd.dept_id, qd.period_start DESC

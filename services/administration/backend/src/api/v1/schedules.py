@@ -29,7 +29,7 @@ async def list_schedules(
     start_date: date | None = None,
     end_date: date | None = None,
     shift_type: str | None = None,
-    user: CurrentUser = Depends(require_permission("schedule:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_schedule:read")),
 ):
     """排班列表。"""
     req = ScheduleQuery(
@@ -41,9 +41,9 @@ async def list_schedules(
     return success(result)
 
 
-@router.get("/my-schedule")
+@router.get("/my-t_admin_schedule")
 async def my_schedule(
-    user: CurrentUser = Depends(require_permission("schedule:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_schedule:read")),
 ):
     """我的排班。"""
     result = await schedule_service.my_schedule(user.user_id)
@@ -53,7 +53,7 @@ async def my_schedule(
 @router.post("")
 async def create_schedule(
     req: ScheduleCreate,
-    user: CurrentUser = Depends(require_permission("schedule:write")),
+    user: CurrentUser = Depends(require_permission("t_admin_schedule:write")),
 ):
     """创建排班。"""
     result = await schedule_service.create_schedule(req, user.user_id)
@@ -64,7 +64,7 @@ async def create_schedule(
 async def update_schedule(
     schedule_id: int,
     req: ScheduleCreate,
-    user: CurrentUser = Depends(require_permission("schedule:write")),
+    user: CurrentUser = Depends(require_permission("t_admin_schedule:write")),
 ):
     """更新排班。"""
     result = await schedule_service.update_schedule(schedule_id, req, user.user_id)
@@ -74,7 +74,7 @@ async def update_schedule(
 @router.delete("/{schedule_id}")
 async def delete_schedule(
     schedule_id: int,
-    user: CurrentUser = Depends(require_permission("schedule:write")),
+    user: CurrentUser = Depends(require_permission("t_admin_schedule:write")),
 ):
     """删除排班。"""
     await schedule_service.delete_schedule(schedule_id, user.user_id)

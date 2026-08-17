@@ -84,10 +84,10 @@ async function loadDetail() {
     // 加载已阅统计
     try {
       const statsRes: any = await getNoticeReadStats(id)
-      if (statsRes.data) {
-        readStats.notice_id = statsRes.data.notice_id
-        readStats.read_count = statsRes.data.read_count
-        readStats.readers = statsRes.data.readers || []
+      if (statsRes) {
+        readStats.notice_id = statsRes.notice_id
+        readStats.read_count = statsRes.read_count
+        readStats.readers = statsRes.readers || []
       }
     } catch { /* 静默 */ }
   } catch (e: any) {

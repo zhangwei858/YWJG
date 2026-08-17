@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..core.exceptions import ConflictError, NotFoundError
 from ..database import db
-from ..schemas.credential import CredentialTypeCreate, CredentialTypeUpdate
+from src.schemas.credential import CredentialTypeCreate, CredentialTypeUpdate
 
 
 async def list_types() -> list[dict]:
@@ -13,7 +13,7 @@ async def list_types() -> list[dict]:
         SELECT id, type_code, type_name, parent_code, required_title,
                need_training, training_doc, validity_years, auto_expire,
                sort_order, is_active
-        FROM credential_type
+        FROM t_admin_cred_type
         WHERE is_deleted = 0
         ORDER BY sort_order, id
         """
@@ -24,7 +24,7 @@ async def list_types() -> list[dict]:
 async def create_type(req: CredentialTypeCreate, operator_id: int) -> dict:
     """创建资质类型。"""
     exists = await db.fetchval(
-        "SELECT id FROM credential_type WHERE type_code = $1 AND is_deleted = 0",
+        "SELECT id FROM t_admin_cred_type WHERE type_code = $1 AND is_deleted = 0",
         req.type_code,
     )
     if exists:
@@ -34,7 +34,7 @@ async def create_type(req: CredentialTypeCreate, operator_id: int) -> dict:
         await db.set_user_context(conn, operator_id, None, "credential_type")
         new_id = await conn.fetchval(
             """
-            INSERT INTO credential_type (
+            INSERT INTO t_admin_cred_type (
                 type_code, type_name, parent_code, required_title,
                 need_training, training_doc, validity_years, auto_expire, sort_order
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -50,7 +50,7 @@ async def create_type(req: CredentialTypeCreate, operator_id: int) -> dict:
 async def update_type(type_code: str, req: CredentialTypeUpdate, operator_id: int) -> None:
     """更新资质类型。"""
     exists = await db.fetchval(
-        "SELECT id FROM credential_type WHERE type_code = $1 AND is_deleted = 0",
+        "SELECT id FROM t_admin_cred_type WHERE type_code = $1 AND is_deleted = 0",
         type_code,
     )
     if not exists:
@@ -60,7 +60,7 @@ async def update_type(type_code: str, req: CredentialTypeUpdate, operator_id: in
         await db.set_user_context(conn, operator_id, None, "credential_type")
         await conn.execute(
             """
-            UPDATE credential_type
+            UPDATE t_admin_cred_type
             SET type_name = COALESCE($2, type_name),
                 required_title = COALESCE($3, required_title),
                 need_training = COALESCE($4, need_training),

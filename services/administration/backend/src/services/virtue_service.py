@@ -17,7 +17,7 @@ EVENT_TYPE_MAP = {
     "banner": "锦旗",
     "thank_letter": "感谢信",
     "refuse_red_envelope": "拒收红包",
-    "complaint": "投诉",
+    "t_admin_complaint": "投诉",
 }
 
 
@@ -49,8 +49,8 @@ async def list_virtues(req: VirtueQuery) -> dict:
 
     total = await db.fetchval(
         f"""
-        SELECT COUNT(*) FROM virtue_log v
-        LEFT JOIN physician p ON v.physician_id = p.id AND p.is_deleted = 0
+        SELECT COUNT(*) FROM t_admin_virtue v
+        LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
         {where}
         """,
         *args,
@@ -63,8 +63,8 @@ async def list_virtues(req: VirtueQuery) -> dict:
                v.description, v.file_path, v.reported_by, v.created_at,
                p.name AS physician_name, p.physician_code,
                d.dept_name
-        FROM virtue_log v
-        LEFT JOIN physician p ON v.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_virtue v
+        LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON v.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY v.event_date DESC, v.created_at DESC
@@ -106,8 +106,8 @@ async def get_virtue(virtue_id: int) -> dict:
         SELECT v.id, v.physician_id, v.dept_id, v.event_type, v.event_date,
                v.description, v.file_path, v.reported_by, v.created_at,
                p.name AS physician_name, p.physician_code, d.dept_name
-        FROM virtue_log v
-        LEFT JOIN physician p ON v.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_virtue v
+        LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON v.dept_id = d.id AND d.is_deleted = 0
         WHERE v.id = $1 AND v.is_deleted = 0
         """,
@@ -138,7 +138,7 @@ async def create_virtue(req: VirtueCreate, user_id: int) -> dict:
         await db.set_user_context(conn, user_id, None, "virtue")
         row = await conn.fetchrow(
             """
-            INSERT INTO virtue_log (
+            INSERT INTO t_admin_virtue (
                 physician_id, dept_id, event_type, event_date, description, file_path, reported_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
             RETURNING id
@@ -146,7 +146,7 @@ async def create_virtue(req: VirtueCreate, user_id: int) -> dict:
             req.physician_id, req.dept_id, req.event_type, req.event_date,
             req.description, req.file_path, user_id,
         )
-    logger.info("医德医风登记: id=%s type=%s physician=%s", row["id"], req.event_type, req.physician_id)
+    logger.info("医德医风登记: id=%s type=%s t_admin_physician=%s", row["id"], req.event_type, req.physician_id)
     return {"virtue_id": row["id"], "event_type": req.event_type}
 
 
@@ -155,7 +155,7 @@ async def delete_virtue(virtue_id: int, user_id: int) -> None:
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "virtue")
         result = await conn.execute(
-            "UPDATE virtue_log SET is_deleted = 1 WHERE id = $1 AND is_deleted = 0",
+            "UPDATE t_admin_virtue SET is_deleted = 1 WHERE id = $1 AND is_deleted = 0",
             virtue_id,
         )
     if result == "UPDATE 0":

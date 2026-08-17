@@ -1,7 +1,7 @@
 """规则引擎：加载、匹配、执行业务规则。
 
 设计稿第2轮 - 第3.2节。
-规则以 JSON 存储在 rule_definition 表，热更新（每次从DB加载），
+规则以 JSON 存储在 t_admin_rule_def 表，热更新（每次从DB加载），
 REJECT 规则命中后短路，可追溯（记录日志）。
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ async def evaluate_rule_group(
     rules = await db.fetch(
         """
         SELECT rule_id, rule_name, rule_config, priority
-        FROM rule_definition
+        FROM t_admin_rule_def
         WHERE rule_group = $1 AND status = 1 AND is_deleted = 0
           AND (effective_date IS NULL OR effective_date <= CURRENT_DATE)
           AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE)
@@ -113,7 +113,7 @@ def _evaluate_rule(rule_config: dict, context: dict) -> Optional[dict]:
 
 
 def _get_nested_field(data: dict, path: str) -> Any:
-    """从嵌套字典中获取字段值（支持 physician.title_code 路径）。"""
+    """从嵌套字典中获取字段值（支持 t_admin_physician.title_code 路径）。"""
     keys = path.split(".")
     current = data
     for key in keys:

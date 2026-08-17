@@ -1,0 +1,247 @@
+#!/bin/bash
+# =====================================================
+# 本地开发环境启动脚本
+# 用法：./start-dev.sh [start|stop|restart|status|logs]
+# =====================================================
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
+VENV="$SCRIPT_DIR/services/.venv"
+PYTHON="$VENV/bin/python"
+LOG_DIR="$SCRIPT_DIR/.logs/dev"
+PID_DIR="$SCRIPT_DIR/.pids/dev"
+
+mkdir -p "$LOG_DIR" "$PID_DIR"
+
+SERVICES_BACKEND=(
+  "cooperation-main:8001"
+  "uaca-pre:8002"
+  "quota:8003"
+  "administration:8004"
+  "bern-drg:8006"
+)
+
+SERVICES_FRONTEND=(
+  "cooperation-main:3001"
+  "uaca-pre:3002"
+  "quota:3003"
+  "administration:3004"
+  "bern-drg:3006"
+)
+
+# 确保 env.conf 存在
+if [ ! -f "env.conf" ]; then
+  echo "[WARN] env.conf 不存在，使用 env.conf.example"
+  cp env.conf.example env.conf
+fi
+
+# 确保 .secrets.local 存在
+if [ ! -d ".secrets.local" ]; then
+  echo "[INFO] 生成本地 JWT 密钥对 → .secrets.local/"
+  mkdir -p .secrets.local
+  openssl genrsa -out .secrets.local/jwt-private.pem 2048 2>/dev/null
+  openssl rsa -in .secrets.local/jwt-private.pem -pubout -out .secrets.local/jwt-public.pem 2>/dev/null
+fi
+
+# 导出 JWT 密钥路径到环境
+export JWT_PRIVATE_KEY_PATH="$(pwd)/.secrets.local/jwt-private.pem"
+export JWT_PUBLIC_KEY_PATH="$(pwd)/.secrets.local/jwt-public.pem"
+
+cmd="${1:-start}"
+
+case "$cmd" in
+  start)
+    echo "========================================"
+    echo "  本地开发环境启动"
+    echo "========================================"
+
+    # 1. 检查 PostgreSQL
+    if ! psql -U med_admin -d medical_supervision -c "SELECT 1" >/dev/null 2>&1; then
+      echo "[ERROR] PostgreSQL 连接失败（localhost:5432, user=med_admin, db=medical_supervision）"
+      echo "  请先启动 PostgreSQL: brew services start postgresql@16"
+      exit 1
+    fi
+    echo "[OK] PostgreSQL 连接正常"
+
+    # 2. 启动后端服务
+    echo ""
+    echo "[1/3] 启动后端服务..."
+    for entry in "${SERVICES_BACKEND[@]}"; do
+      name="${entry%%:*}"
+      port="${entry##*:}"
+      log="$LOG_DIR/${name}-backend.log"
+      pidfile="$PID_DIR/${name}-backend.pid"
+
+      # 杀掉旧进程
+      if [ -f "$pidfile" ]; then
+        old_pid=$(cat "$pidfile")
+        kill "$old_pid" 2>/dev/null || true
+        rm -f "$pidfile"
+      fi
+
+      cd "$SCRIPT_DIR/services/$name/backend"
+      "$PYTHON" run.py >"$log" 2>&1 &
+      echo $! > "$pidfile"
+      echo "  ✓ $name 后端 (port $port) PID=$!"
+    done
+    cd "$SCRIPT_DIR"
+
+    # 3. 启动前端 SPA Server
+    echo ""
+    echo "[2/3] 启动前端 SPA Server..."
+    for entry in "${SERVICES_FRONTEND[@]}"; do
+      name="${entry%%:*}"
+      port="${entry##*:}"
+      log="$LOG_DIR/${name}-frontend.log"
+      pidfile="$PID_DIR/${name}-frontend.pid"
+
+      if [ -f "$pidfile" ]; then
+        old_pid=$(cat "$pidfile")
+        kill "$old_pid" 2>/dev/null || true
+        rm -f "$pidfile"
+      fi
+
+      DIST_DIR="$SCRIPT_DIR/services/$name/frontend/dist"
+      case "$name" in
+        cooperation-main) PROXY="/api/v1/cooperation:http://localhost:8001" ;;
+        uaca-pre)         PROXY="/api/v1/uaca:http://localhost:8002" ;;
+        quota)            PROXY="/api/v1/quota:http://localhost:8003" ;;
+        administration)   PROXY="/api/v1/admin:http://localhost:8004" ;;
+        bern-drg)         PROXY="/api/v1/drg:http://localhost:8006" ;;
+      esac
+
+      python3 "$SCRIPT_DIR/services/spa_server.py" "$port" "$DIST_DIR" --proxy "$PROXY" >"$log" 2>&1 &
+      echo $! > "$pidfile"
+      echo "  ✓ $name 前端 (port $port) PID=$!"
+    done
+
+    # 4. 等待服务就绪
+    echo ""
+    echo "[3/3] 等待服务启动..."
+    sleep 3
+
+    echo ""
+    echo "========================================"
+    echo "  启动完成"
+    echo "========================================"
+    echo ""
+    echo "  前端访问："
+    echo "    http://localhost:3001  服务门户"
+    echo "    http://localhost:3002  UACA 预评"
+    echo "    http://localhost:3003  绩效监测"
+    echo "    http://localhost:3004  医政管理"
+    echo "    http://localhost:3006  DRG 分析"
+    echo ""
+    echo "  后端 API："
+    echo "    http://localhost:8001/docs  cooperation-main"
+    echo "    http://localhost:8002/docs  uaca-pre"
+    echo "    http://localhost:8003/docs  quota"
+    echo "    http://localhost:8004/docs  administration"
+    echo "    http://localhost:8006/docs  bern-drg"
+    echo ""
+    echo "  日志目录: $LOG_DIR"
+    echo "  停止服务: ./start-dev.sh stop"
+    echo "  查看状态: ./start-dev.sh status"
+    echo ""
+
+    ;;
+
+  stop)
+    echo "停止所有服务..."
+    # 1. 通过 PID 文件停止
+    for pidfile in "$PID_DIR"/*.pid; do
+      [ -f "$pidfile" ] || continue
+      pid=$(cat "$pidfile")
+      name=$(basename "$pidfile" .pid)
+      kill "$pid" 2>/dev/null && echo "  ✓ 已停止 $name" || echo "  - $name 未运行"
+      rm -f "$pidfile"
+    done
+    # 2. 通过端口杀掉残留进程（兜底）
+    for entry in "${SERVICES_BACKEND[@]}" "${SERVICES_FRONTEND[@]}"; do
+      name="${entry%%:*}"
+      port="${entry##*:}"
+      old_pid=$(lsof -ti :"$port" 2>/dev/null)
+      if [ -n "$old_pid" ]; then
+        kill "$old_pid" 2>/dev/null && echo "  ✓ 已停止 $name (port $port) 残留进程"
+      fi
+    done
+    # 3. 清理 spa_server 和 run.py 残留
+    pkill -f "spa_server.py" 2>/dev/null || true
+    pkill -f "services/.venv/bin/python.*run.py" 2>/dev/null || true
+    echo "全部停止"
+    ;;
+
+  restart)
+    "$0" stop
+    sleep 2
+    "$0" start
+    ;;
+
+  status)
+    echo "========================================"
+    echo "  服务状态"
+    echo "========================================"
+    for entry in "${SERVICES_BACKEND[@]}"; do
+      name="${entry%%:*}"
+      port="${entry##*:}"
+      pidfile="$PID_DIR/${name}-backend.pid"
+      if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+        if lsof -i :"$port" >/dev/null 2>&1; then
+          echo "  ✓ $name 后端  port $port (PID $(cat "$pidfile"))"
+        else
+          echo "  ✗ $name 后端  port $port (进程存但端口未监听)"
+        fi
+      else
+        echo "  ✗ $name 后端  port $port (未运行)"
+      fi
+    done
+    for entry in "${SERVICES_FRONTEND[@]}"; do
+      name="${entry%%:*}"
+      port="${entry##*:}"
+      pidfile="$PID_DIR/${name}-frontend.pid"
+      if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+        if lsof -i :"$port" >/dev/null 2>&1; then
+          echo "  ✓ $name 前端  port $port (PID $(cat "$pidfile"))"
+        else
+          echo "  ✗ $name 前端  port $port (进程存但端口未监听)"
+        fi
+      else
+        echo "  ✗ $name 前端  port $port (未运行)"
+      fi
+    done
+    echo ""
+    # PostgreSQL
+    if psql -U med_admin -d medical_supervision -c "SELECT 1" >/dev/null 2>&1; then
+      echo "  ✓ PostgreSQL  localhost:5432"
+    else
+      echo "  ✗ PostgreSQL  localhost:5432 (未连接)"
+    fi
+    echo "========================================"
+    ;;
+
+  logs)
+    service="${2:-}"
+    if [ -n "$service" ]; then
+      log="$LOG_DIR/${service}-backend.log"
+      [ -f "$log" ] && tail -f "$log" || echo "日志文件不存在: $log"
+    else
+      echo "查看最新日志..."
+      for log in "$LOG_DIR"/*.log; do
+        [ -f "$log" ] && echo "--- $(basename "$log") ---" && tail -5 "$log" && echo ""
+      done
+    fi
+    ;;
+
+  *)
+    echo "用法: $0 {start|stop|restart|status|logs [service]}"
+    echo ""
+    echo "  start    启动所有服务"
+    echo "  stop     停止所有服务"
+    echo "  restart  重启所有服务"
+    echo "  status   查看服务状态"
+    echo "  logs     查看日志 (可选: logs quota 查看单个)"
+    exit 1
+    ;;
+esac

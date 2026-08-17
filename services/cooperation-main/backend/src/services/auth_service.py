@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 # Refresh Token Redis key 前缀
 RT_KEY_PREFIX = "rt:"
+# 用户令牌世代 key 前缀（改密/重置密码 bump，吊销该用户全部 refresh token）
+EPOCH_KEY_PREFIX = "rt-epoch:"
 
 
 async def login(req: LoginRequest) -> dict:
@@ -71,10 +73,12 @@ async def login(req: LoginRequest) -> dict:
         user_id=row["id"], username=row["username"]
     )
 
-    # 8. Refresh Token 存入 Redis（key: rt:{jti}）
+    # 8. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
+    #    epoch 为用户令牌世代：改密/重置密码会 bump（rt-epoch:{uid}），旧 token 随即吊销
+    epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{row['id']}") or "0"
     await redis_client.set(
         f"{RT_KEY_PREFIX}{refresh_jti}",
-        str(row["id"]),
+        f"{row['id']}:{epoch}",
         expire=refresh_expire,
     )
 
@@ -112,7 +116,7 @@ async def login(req: LoginRequest) -> dict:
 
 
 async def refresh(refresh_token: str) -> dict:
-    """刷新 Access Token。"""
+    """刷新令牌：轮换 Refresh Token（旧 token 立即作废，防重放）并签发新 Access Token。"""
     try:
         payload = decode_token(refresh_token)
     except Exception as e:
@@ -122,12 +126,15 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("令牌类型错误")
 
     jti = payload.get("jti")
-    user_id_stored = await redis_client.get(f"{RT_KEY_PREFIX}{jti}")
-    if user_id_stored is None:
+    stored = await redis_client.get(f"{RT_KEY_PREFIX}{jti}")
+    if stored is None:
         raise AuthError("刷新令牌已失效，请重新登录")
 
-    if str(payload["sub"]) != str(user_id_stored):
-        raise AuthError("刷新令牌主体不匹配")
+    # 值格式 {user_id}:{epoch}：epoch 与当前世代不一致 = 已被改密/重置吊销
+    user_id_stored, _, token_epoch = stored.partition(":")
+    current_epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{payload['sub']}") or "0"
+    if str(payload["sub"]) != user_id_stored or token_epoch != current_epoch:
+        raise AuthError("刷新令牌已失效，请重新登录")
 
     # 重新签发 access token
     row = await db.fetchrow(
@@ -146,8 +153,20 @@ async def refresh(refresh_token: str) -> dict:
     access_token, _, access_expire = create_access_token(
         user_id=row["id"], username=row["username"], role_code=row["role_code"]
     )
+
+    # 轮换：旧 refresh token 立即作废，签发新的（防止旧 token 被重放）
+    new_refresh_token, new_jti, new_expire = create_refresh_token(
+        user_id=row["id"], username=row["username"]
+    )
+    await redis_client.delete(f"{RT_KEY_PREFIX}{jti}")
+    await redis_client.set(
+        f"{RT_KEY_PREFIX}{new_jti}",
+        f"{row['id']}:{current_epoch}",
+        expire=new_expire,
+    )
     return {
         "access_token": access_token,
+        "refresh_token": new_refresh_token,
         "token_type": "Bearer",
         "expires_in": access_expire,
     }

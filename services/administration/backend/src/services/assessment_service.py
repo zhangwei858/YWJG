@@ -48,7 +48,7 @@ async def create_assessment(req: AssessmentCreate, user_id: int) -> dict:
     """创建考核记录。"""
     # 校验医师是否存在
     phys = await db.fetchval(
-        "SELECT id FROM physician WHERE id = $1 AND is_deleted = 0",
+        "SELECT id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
         req.physician_id,
     )
     if not phys:
@@ -57,7 +57,7 @@ async def create_assessment(req: AssessmentCreate, user_id: int) -> dict:
     async with db.transaction() as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO physician_assessment (
+            INSERT INTO t_admin_phys_assess (
                 physician_id, assessment_type, assessment_period,
                 clinical_skills, medical_quality, teaching_score,
                 research_score, ethics_score, overall_score,
@@ -88,8 +88,8 @@ async def get_assessment(assessment_id: int) -> dict:
             p.name AS physician_name,
             u_assess.real_name AS assessor_name,
             u_create.real_name AS created_by_name
-        FROM physician_assessment a
-        LEFT JOIN physician p ON a.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_phys_assess a
+        LEFT JOIN t_admin_physician p ON a.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN sys_user u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
         LEFT JOIN sys_user u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
         WHERE a.id = $1 AND a.is_deleted = 0

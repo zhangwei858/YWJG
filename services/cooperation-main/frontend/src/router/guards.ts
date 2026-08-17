@@ -1,51 +1,10 @@
 /**
- * 路由守卫：登录校验、权限校验、标题设置
+ * 路由守卫（共享实现）
+ * 门户是统一登录入口：未登录直接进登录页，不做任何静默登录。
  */
-import type { Router } from 'vue-router'
+import { setupPortalGuards } from '@ywjg/shared/router'
 import { useAuthStore } from '@/stores/auth'
 
-export function setupGuards(router: Router): void {
-  router.beforeEach(async (to, from, next) => {
-    // 设置标题
-    document.title = to.meta.title
-      ? `${to.meta.title} - 医务监管系统`
-      : '医务监管系统'
-
-    const auth = useAuthStore()
-
-    // 公共路由直接放行
-    if (to.meta.public) {
-      // 已登录用户访问登录页 → 跳转首页
-      if (to.name === 'Login' && auth.isLoggedIn) {
-        next({ path: '/' })
-        return
-      }
-      next()
-      return
-    }
-
-    // 未登录 → 跳转登录页
-    if (!auth.isLoggedIn) {
-      next({ path: '/login', query: { redirect: to.fullPath } })
-      return
-    }
-
-    // 已登录但用户信息未加载
-    if (!auth.user) {
-      await auth.fetchCurrentUser()
-      if (!auth.user) {
-        next({ path: '/login' })
-        return
-      }
-    }
-
-    // 权限校验
-    const perm = to.meta.perm as string | undefined
-    if (perm && !auth.hasPerm(perm)) {
-      next({ path: '/' })
-      return
-    }
-
-    next()
-  })
+export function setupGuards(router: Parameters<typeof setupPortalGuards>[0]): void {
+  setupPortalGuards(router, useAuthStore)
 }

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ywjg-common"
+version = "0.1.0"
+description = "YWJG 医保监管平台后端共享库：配置 / 数据库 / 安全 / Redis 客户端"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7",
+    "pydantic-settings>=2.2",
+    "asyncpg>=0.29",
+    "redis>=5.0",
+    "cryptography>=42.0",
+    "bcrypt>=4.1",
+    "pyjwt>=2.8",
+]
+
+[tool.setuptools.packages.find]
+include = ["ywjg_common*"]

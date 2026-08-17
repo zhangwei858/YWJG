@@ -35,7 +35,7 @@ async def list_surveys(page: int = 1, page_size: int = 20,
     where = " AND ".join(where_clauses)
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM satisfaction_survey s WHERE {where}",
+        f"SELECT COUNT(*) FROM t_admin_survey s WHERE {where}",
         *params,
     )
 
@@ -49,10 +49,10 @@ async def list_surveys(page: int = 1, page_size: int = 20,
                u.real_name AS creator_name,
                d.dept_name AS target_dept_name,
                p.name AS target_physician_name
-        FROM satisfaction_survey s
+        FROM t_admin_survey s
         LEFT JOIN sys_user u ON s.created_by = u.id
         LEFT JOIN department d ON s.target_dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
+        LEFT JOIN t_admin_physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
         WHERE {where}
         ORDER BY s.created_at DESC
         LIMIT ${len(params) + 1} OFFSET ${len(params) + 2}
@@ -84,7 +84,7 @@ async def create_survey(req: Any, user_id: int) -> dict:
     async with db.transaction() as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO satisfaction_survey (
+            INSERT INTO t_admin_survey (
                 survey_code, survey_name, survey_type, description,
                 question_json, start_date, end_date,
                 anonymity, status, created_by, updated_by
@@ -111,10 +111,10 @@ async def get_survey(survey_id: int) -> dict:
                u.real_name AS creator_name,
                d.dept_name AS target_dept_name,
                p.name AS target_physician_name
-        FROM satisfaction_survey s
+        FROM t_admin_survey s
         LEFT JOIN sys_user u ON s.created_by = u.id
         LEFT JOIN department d ON s.target_dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
+        LEFT JOIN t_admin_physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
         WHERE s.id = $1 AND s.is_deleted = 0
         """,
         survey_id,
@@ -127,7 +127,7 @@ async def get_survey(survey_id: int) -> dict:
 async def delete_survey(survey_id: int, user_id: int) -> dict:
     """软删除问卷。"""
     row = await db.fetchrow(
-        "SELECT id, status FROM satisfaction_survey WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_survey WHERE id = $1 AND is_deleted = 0",
         survey_id,
     )
     if not row:
@@ -136,7 +136,7 @@ async def delete_survey(survey_id: int, user_id: int) -> dict:
         raise ValidationError("进行中的问卷不能删除")
     await db.execute(
         """
-        UPDATE satisfaction_survey
+        UPDATE t_admin_survey
         SET is_deleted = 1, updated_by = $2, updated_at = NOW()
         WHERE id = $1
         """,
@@ -151,7 +151,7 @@ async def submit_response(survey_id: int, req: Any, user_id: int) -> dict:
     survey = await db.fetchrow(
         """
         SELECT id, status, start_date, end_date
-        FROM satisfaction_survey
+        FROM t_admin_survey
         WHERE id = $1 AND is_deleted = 0
         """,
         survey_id,
@@ -174,7 +174,7 @@ async def submit_response(survey_id: int, req: Any, user_id: int) -> dict:
     async with db.transaction() as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO satisfaction_response (
+            INSERT INTO t_admin_survey_resp (
                 survey_id, respondent_name, respondent_dept_id,
                 respondent_physician_id, answers, overall_rating, comment, submitted_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
@@ -185,7 +185,7 @@ async def submit_response(survey_id: int, req: Any, user_id: int) -> dict:
             req.overall_rating, req.comment,
         )
         await conn.execute(
-            "UPDATE satisfaction_survey SET response_count = response_count + 1 WHERE id = $1",
+            "UPDATE t_admin_survey SET response_count = response_count + 1 WHERE id = $1",
             survey_id,
         )
     logger.info("提交答卷: survey_id=%s respondent=%s response_id=%s",
@@ -198,7 +198,7 @@ async def get_statistics(survey_id: int) -> dict:
     survey = await db.fetchrow(
         """
         SELECT s.id, s.survey_name, s.question_json, s.survey_type
-        FROM satisfaction_survey s
+        FROM t_admin_survey s
         WHERE s.id = $1 AND s.is_deleted = 0
         """,
         survey_id,
@@ -218,7 +218,7 @@ async def get_statistics(survey_id: int) -> dict:
         key = str(idx)
         if q_type == "slider":
             rows = await db.fetch(
-                "SELECT answers->>$2 AS ans FROM satisfaction_response "
+                "SELECT answers->>$2 AS ans FROM t_admin_survey_resp "
                 "WHERE survey_id = $1 AND is_deleted = 0 AND answers->>$2 IS NOT NULL",
                 survey_id, key,
             )
@@ -227,7 +227,7 @@ async def get_statistics(survey_id: int) -> dict:
             distribution = {}
         else:
             rows = await db.fetch(
-                "SELECT answers->>$2 AS ans FROM satisfaction_response "
+                "SELECT answers->>$2 AS ans FROM t_admin_survey_resp "
                 "WHERE survey_id = $1 AND is_deleted = 0 AND answers->>$2 IS NOT NULL",
                 survey_id, key,
             )
@@ -253,7 +253,7 @@ async def get_statistics(survey_id: int) -> dict:
         })
 
     total_responses = await db.fetchval(
-        "SELECT COUNT(*) FROM satisfaction_response WHERE survey_id = $1 AND is_deleted = 0",
+        "SELECT COUNT(*) FROM t_admin_survey_resp WHERE survey_id = $1 AND is_deleted = 0",
         survey_id,
     )
 

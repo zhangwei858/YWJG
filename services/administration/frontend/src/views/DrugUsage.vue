@@ -136,7 +136,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { Document, Warning, TrendCharts, CircleCheck } from '@element-plus/icons-vue'
 import { getDrugUsageStats, getDrugUsageCases, type DrugUsageStats, type DrugUsageCase } from '@/api/drugUsage'
@@ -267,7 +267,13 @@ function handleSortChange({ prop, order }: { prop: string; order: string }) {
 
 onMounted(() => { Promise.all([loadStats(), loadCases()]) })
 watch(() => stats.value.length, () => { nextTick(() => renderCharts()) })
-window.addEventListener('resize', () => { usageChart.value?.resize(); unreasonChart.value?.resize() })
+const handleResize = () => { usageChart.value?.resize(); unreasonChart.value?.resize() }
+window.addEventListener('resize', handleResize)
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  usageChart.value?.dispose(); usageChart.value = null
+  unreasonChart.value?.dispose(); unreasonChart.value = null
+})
 </script>
 
 <style scoped>

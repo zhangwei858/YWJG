@@ -1,6 +1,6 @@
 """医疗纠纷管理 Schema。
 
-对应数据库表 complaint / complaint_transfer。
+对应数据库表 t_admin_complaint / t_admin_complaint_xfer。
 """
 from __future__ import annotations
 

@@ -20,3 +20,6 @@ pydantic-settings>=2.7.1
 
 # Redis（可选，REDIS_ENABLED=false 时跳过）
 redis==5.2.1
+
+# 后端共享包（monorepo 本地包：本地/CI/Docker 先执行 pip install packages/shared-python，此处仅锁版本）
+ywjg-common==0.1.0

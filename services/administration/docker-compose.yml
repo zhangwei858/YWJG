@@ -2,11 +2,12 @@ version: "3.8"
 services:
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      # 后端依赖 monorepo 共享包 packages/shared-python，构建上下文为仓库根目录
+      context: ../..
+      dockerfile: services/administration/backend/Dockerfile
     container_name: administration-backend
     env_file:
-      - ../../.env
+      - ../../env.conf
     environment:
       JWT_PRIVATE_KEY_PATH: /app/secrets/jwt-private.pem
       JWT_PUBLIC_KEY_PATH: /app/secrets/jwt-public.pem
@@ -14,22 +15,23 @@ services:
       SERVICE_PORT: 8004
     volumes:
       - ./secrets:/app/secrets:ro
-    depends_on:
-      postgresql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    # 注：postgresql/redis 在 docker-compose.infra.yml（独立 compose 项目），
+    # 跨文件 depends_on 无效；请先启动 infra，本服务重启策略会自动重试直至就绪
     restart: unless-stopped
     networks:
       - platform-net
   frontend:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      # 前端使用 npm workspaces：构建上下文为仓库根目录
+      context: ../..
+      dockerfile: services/administration/frontend/Dockerfile
+      args:
+        # 统一网关（deploy/nginx-gateway）下的子路径
+        VITE_BASE: /admin/
     container_name: administration-frontend
     restart: unless-stopped
     env_file:
-      - ../../.env
+      - ../../env.conf
     networks:
       - platform-net
 networks:

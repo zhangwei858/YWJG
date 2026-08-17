@@ -52,7 +52,7 @@ async def list_plans(org_id: int | None = None) -> list[dict]:
         f"""
         SELECT id, plan_name, check_type, frequency, start_date, end_date,
                target_dept_ids, inspector_ids, status, created_at
-        FROM supervision_plan
+        FROM t_admin_superv_plan
         {where}
         ORDER BY created_at DESC
         """,
@@ -87,7 +87,7 @@ async def create_plan(req: SupervisionPlanCreate, user_id: int) -> dict:
         await db.set_user_context(conn, user_id, None, "supervision")
         row = await conn.fetchrow(
             """
-            INSERT INTO supervision_plan (
+            INSERT INTO t_admin_superv_plan (
                 plan_name, check_type, frequency, start_date, end_date,
                 target_dept_ids, inspector_ids, status, org_id, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
@@ -107,7 +107,7 @@ async def toggle_plan(plan_id: int, status: int, user_id: int) -> None:
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "supervision")
         result = await conn.execute(
-            "UPDATE supervision_plan SET status = $2 WHERE id = $1 AND is_deleted = 0",
+            "UPDATE t_admin_superv_plan SET status = $2 WHERE id = $1 AND is_deleted = 0",
             plan_id, status,
         )
     if result == "UPDATE 0":
@@ -155,7 +155,7 @@ async def list_records(req: SupervisionRecordQuery, org_id: int | None = None) -
         idx += 1
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM supervision_record r {where}", *args
+        f"SELECT COUNT(*) FROM t_admin_superv_rec r {where}", *args
     )
     # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
     offset = (req.page - 1) * req.page_size
@@ -166,10 +166,10 @@ async def list_records(req: SupervisionRecordQuery, org_id: int | None = None) -
                r.rectification_result, r.rectified_at, r.inspector_id, r.created_at,
                p.name AS physician_name, p.physician_code,
                d.dept_name, sp.plan_name
-        FROM supervision_record r
-        LEFT JOIN physician p ON r.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_superv_rec r
+        LEFT JOIN t_admin_physician p ON r.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON r.dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN supervision_plan sp ON r.plan_id = sp.id
+        LEFT JOIN t_admin_superv_plan sp ON r.plan_id = sp.id
         {where}
         ORDER BY r.check_date DESC, r.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -214,7 +214,7 @@ async def list_records(req: SupervisionRecordQuery, org_id: int | None = None) -
 async def execute_record(record_id: int, req: SupervisionRecordExecute, user_id: int) -> dict:
     """执行督导检查。"""
     record = await db.fetchrow(
-        "SELECT id, status FROM supervision_record WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_superv_rec WHERE id = $1 AND is_deleted = 0",
         record_id,
     )
     if not record:
@@ -227,7 +227,7 @@ async def execute_record(record_id: int, req: SupervisionRecordExecute, user_id:
         await db.set_user_context(conn, user_id, None, "supervision")
         await conn.execute(
             """
-            UPDATE supervision_record
+            UPDATE t_admin_superv_rec
             SET status = $2, result = $3, issue_desc = $4,
                 rectification_deadline = $5, inspector_id = $6,
                 updated_by = $7, updated_at = NOW()
@@ -243,7 +243,7 @@ async def execute_record(record_id: int, req: SupervisionRecordExecute, user_id:
 async def submit_rectification(record_id: int, req: SupervisionRectification, user_id: int) -> dict:
     """提交整改报告。"""
     record = await db.fetchrow(
-        "SELECT id, status FROM supervision_record WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_superv_rec WHERE id = $1 AND is_deleted = 0",
         record_id,
     )
     if not record:
@@ -255,7 +255,7 @@ async def submit_rectification(record_id: int, req: SupervisionRectification, us
         await db.set_user_context(conn, user_id, None, "supervision")
         await conn.execute(
             """
-            UPDATE supervision_record
+            UPDATE t_admin_superv_rec
             SET status = 3, rectification_result = $2, rectification_file = $3,
                 rectified_at = NOW(), updated_by = $4, updated_at = NOW()
             WHERE id = $1
@@ -269,7 +269,7 @@ async def submit_rectification(record_id: int, req: SupervisionRectification, us
 async def verify_rectification(record_id: int, req: SupervisionVerify, user_id: int) -> dict:
     """整改复核。"""
     record = await db.fetchrow(
-        "SELECT id, status FROM supervision_record WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_superv_rec WHERE id = $1 AND is_deleted = 0",
         record_id,
     )
     if not record:
@@ -282,7 +282,7 @@ async def verify_rectification(record_id: int, req: SupervisionVerify, user_id: 
         await db.set_user_context(conn, user_id, None, "supervision")
         await conn.execute(
             """
-            UPDATE supervision_record
+            UPDATE t_admin_superv_rec
             SET status = $2, updated_by = $3, updated_at = NOW()
             WHERE id = $1
             """,
@@ -301,10 +301,10 @@ async def my_tasks(user_id: int) -> list[dict]:
         """
         SELECT r.id, r.plan_id, r.physician_id, r.dept_id, r.check_type, r.check_date,
                r.status, p.name AS physician_name, d.dept_name, sp.plan_name
-        FROM supervision_record r
-        LEFT JOIN physician p ON r.physician_id = p.id
+        FROM t_admin_superv_rec r
+        LEFT JOIN t_admin_physician p ON r.physician_id = p.id
         LEFT JOIN department d ON r.dept_id = d.id
-        LEFT JOIN supervision_plan sp ON r.plan_id = sp.id
+        LEFT JOIN t_admin_superv_plan sp ON r.plan_id = sp.id
         WHERE r.inspector_id = $1 AND r.status IN (0, 1) AND r.is_deleted = 0
         ORDER BY r.check_date ASC
         """,
@@ -334,10 +334,10 @@ async def pending_rectifications() -> list[dict]:
                r.result, r.issue_desc, r.rectification_deadline, r.status,
                p.name AS physician_name, d.dept_name, sp.plan_name,
                (r.rectification_deadline < CURRENT_DATE) AS is_overdue
-        FROM supervision_record r
-        LEFT JOIN physician p ON r.physician_id = p.id
+        FROM t_admin_superv_rec r
+        LEFT JOIN t_admin_physician p ON r.physician_id = p.id
         LEFT JOIN department d ON r.dept_id = d.id
-        LEFT JOIN supervision_plan sp ON r.plan_id = sp.id
+        LEFT JOIN t_admin_superv_plan sp ON r.plan_id = sp.id
         WHERE r.status = 2 AND r.is_deleted = 0
         ORDER BY r.rectification_deadline ASC
         """
@@ -366,7 +366,7 @@ async def get_statistics() -> dict:
     status_rows = await db.fetch(
         """
         SELECT status, COUNT(*) AS cnt
-        FROM supervision_record WHERE is_deleted = 0
+        FROM t_admin_superv_rec WHERE is_deleted = 0
         GROUP BY status ORDER BY status
         """
     )
@@ -376,7 +376,7 @@ async def get_statistics() -> dict:
     type_rows = await db.fetch(
         """
         SELECT check_type, COUNT(*) AS cnt
-        FROM supervision_record WHERE is_deleted = 0
+        FROM t_admin_superv_rec WHERE is_deleted = 0
         GROUP BY check_type ORDER BY cnt DESC
         """
     )
@@ -387,10 +387,10 @@ async def get_statistics() -> dict:
 
     # 合格率
     total_checked = await db.fetchval(
-        "SELECT COUNT(*) FROM supervision_record WHERE is_deleted = 0 AND result IS NOT NULL"
+        "SELECT COUNT(*) FROM t_admin_superv_rec WHERE is_deleted = 0 AND result IS NOT NULL"
     )
     pass_count = await db.fetchval(
-        "SELECT COUNT(*) FROM supervision_record WHERE is_deleted = 0 AND result = 1"
+        "SELECT COUNT(*) FROM t_admin_superv_rec WHERE is_deleted = 0 AND result = 1"
     )
     pass_rate = round(pass_count / total_checked * 100, 2) if total_checked else 0
 

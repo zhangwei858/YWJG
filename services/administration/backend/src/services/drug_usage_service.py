@@ -39,7 +39,7 @@ async def get_stats(
             SUM(audit_count) as total_audit,
             SUM(unreasonable_count) as total_unreasonable,
             ROUND(SUM(unreasonable_count)*100.0/NULLIF(SUM(audit_count), 0), 1) as unreasonable_rate
-        FROM drug_usages
+        FROM t_admin_drug_usage
         {where}
         GROUP BY drug_category
         ORDER BY total_audit DESC
@@ -78,7 +78,7 @@ async def list_cases(
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM drug_usages du {where}",
+        f"SELECT COUNT(*) as c FROM t_admin_drug_usage du {where}",
         *args,
     )
     total = int(count_row[0]["c"]) if count_row else 0
@@ -103,7 +103,7 @@ async def list_cases(
             du.record_month,
             du.status,
             d.dept_name
-        FROM drug_usages du
+        FROM t_admin_drug_usage du
         JOIN department d ON d.id = du.department_id AND d.is_deleted = 0
         {where}
         ORDER BY du."{sort_field}" {sort_dir}

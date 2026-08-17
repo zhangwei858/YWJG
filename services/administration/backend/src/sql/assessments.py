@@ -7,15 +7,21 @@ SELECT
     a.clinical_skills, a.medical_quality, a.teaching_score,
     a.research_score, a.ethics_score, a.overall_score,
     a.assessment_result, a.comment, a.assessor_id, a.created_by,
-    a.created_at
-FROM physician_assessment a
+    a.created_at,
+    p.name AS physician_name,
+    u_assess.real_name AS assessor_name,
+    u_create.real_name AS created_by_name
+FROM t_admin_phys_assess a
+LEFT JOIN t_admin_physician p ON a.physician_id = p.id AND p.is_deleted = 0
+LEFT JOIN sys_user u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
+LEFT JOIN sys_user u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
 %(where)s
 ORDER BY a.created_at DESC
 LIMIT %(page_size)s OFFSET %(offset)s
 """
 
 ASSESSMENT_COUNT = """
-SELECT COUNT(*) FROM physician_assessment a
+SELECT COUNT(*) FROM t_admin_phys_assess a
 %(where)s
 """
 
@@ -29,8 +35,8 @@ SELECT
     p.name AS physician_name,
     u_assess.real_name AS assessor_name,
     u_create.real_name AS created_by_name
-FROM physician_assessment a
-LEFT JOIN physician p ON a.physician_id = p.id AND p.is_deleted = 0
+FROM t_admin_phys_assess a
+LEFT JOIN t_admin_physician p ON a.physician_id = p.id AND p.is_deleted = 0
 LEFT JOIN sys_user u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
 LEFT JOIN sys_user u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
 WHERE a.physician_id = $1 AND a.is_deleted = 0
@@ -43,7 +49,7 @@ SELECT
     assessment_type,
     AVG(overall_score) AS avg_overall_score,
     COUNT(*) AS total_records
-FROM physician_assessment
+FROM t_admin_phys_assess
 WHERE is_deleted = 0
   AND physician_id = $1
   AND assessment_type = $2

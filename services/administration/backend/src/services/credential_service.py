@@ -10,11 +10,12 @@ from typing import Any, Optional
 
 from ..core.exceptions import ConflictError, NotFoundError, ValidationError
 from ..database import db
-from ..schemas.credential import (
+from src.schemas.credential import (
     CredentialApply,
     CredentialApprove,
     CredentialQuery,
 )
+from ..sql import credentials as cred_sql
 from .rule_engine import evaluate_rule_group
 
 logger = logging.getLogger(__name__)
@@ -25,11 +26,11 @@ logger = logging.getLogger(__name__)
 # =====================================================
 async def apply_credential(req: CredentialApply, applicant_id: int) -> dict:
     """提交资质申请，触发规则引擎预校验。"""
-    # 1. 查询医师信息（physician 表列名即 status，无需别名）
+    # 1. 查询医师信息（t_admin_physician 表列名即 status，无需别名）
     physician = await db.fetchrow(
         """
         SELECT id, name, title_code, status
-        FROM physician
+        FROM t_admin_physician
         WHERE id = $1 AND is_deleted = 0
         """,
         req.physician_id,
@@ -54,7 +55,7 @@ async def apply_credential(req: CredentialApply, applicant_id: int) -> dict:
     # 3. 重复申请校验（R-CRE-004，service 层实现）
     duplicate = await db.fetchval(
         """
-        SELECT id FROM credential
+        SELECT id FROM t_admin_credential
         WHERE physician_id = $1 AND credential_type = $2
           AND status IN (0, 1) AND is_deleted = 0
         """,
@@ -75,7 +76,7 @@ async def apply_credential(req: CredentialApply, applicant_id: int) -> dict:
         org_id = await db.fetchval("SELECT org_id FROM sys_user WHERE id = $1", applicant_id)
         row = await conn.fetchrow(
             """
-            INSERT INTO credential (
+            INSERT INTO t_admin_credential (
                 apply_no, physician_id, credential_type, credential_subtype,
                 scope, status, org_id, apply_date, created_by, updated_by
             ) VALUES ($1, $2, $3, $4, $5, 0, $6, NOW(), $7, $7)
@@ -105,7 +106,7 @@ async def approve_credential(
     """审批资质申请。"""
     # 1. 查询资质记录
     cred = await db.fetchrow(
-        "SELECT * FROM credential WHERE id = $1 AND is_deleted = 0",
+        "SELECT * FROM t_admin_credential WHERE id = $1 AND is_deleted = 0",
         credential_id,
     )
     if not cred:
@@ -117,7 +118,7 @@ async def approve_credential(
     cred_type = await db.fetchrow(
         """
         SELECT type_code, type_name, validity_years
-        FROM credential_type WHERE type_code = $1 AND is_deleted = 0
+        FROM t_admin_cred_type WHERE type_code = $1 AND is_deleted = 0
         """,
         cred["credential_type"],
     )
@@ -134,7 +135,7 @@ async def approve_credential(
         if req.action == "approve":
             await conn.execute(
                 """
-                UPDATE credential
+                UPDATE t_admin_credential
                 SET status = 1,
                     effective_date = $2,
                     expiry_date = $3,
@@ -152,7 +153,7 @@ async def approve_credential(
         else:  # reject
             await conn.execute(
                 """
-                UPDATE credential
+                UPDATE t_admin_credential
                 SET status = 4,
                     approved_by = $2,
                     approve_comment = $3,
@@ -187,7 +188,7 @@ async def revoke_credential(
         await db.set_user_context(conn, operator_id, None, "credential")
         result = await conn.execute(
             """
-            UPDATE credential
+            UPDATE t_admin_credential
             SET status = 3,
                 revoked_reason = $2,
                 revoked_at = NOW(),
@@ -210,7 +211,7 @@ async def batch_revoke_by_physician(
         await db.set_user_context(conn, operator_id, None, "credential")
         result = await conn.execute(
             """
-            UPDATE credential
+            UPDATE t_admin_credential
             SET status = 3,
                 revoked_reason = $2,
                 revoked_at = NOW(),
@@ -221,7 +222,7 @@ async def batch_revoke_by_physician(
             physician_id, reason, operator_id,
         )
     affected = int(result.split()[-1]) if result.startswith("UPDATE") else 0
-    logger.info("批量撤销资质: physician=%s affected=%s", physician_id, affected)
+    logger.info("批量撤销资质: t_admin_physician=%s affected=%s", physician_id, affected)
     return affected
 
 
@@ -259,8 +260,8 @@ async def list_credentials(req: CredentialQuery, org_id: int | None = None) -> d
 
     total = await db.fetchval(
         f"""
-        SELECT COUNT(*) FROM credential c
-        JOIN physician p ON c.physician_id = p.id AND p.is_deleted = 0
+        SELECT COUNT(*) FROM t_admin_credential c
+        JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
         {where}
         """,
         *args,
@@ -271,12 +272,12 @@ async def list_credentials(req: CredentialQuery, org_id: int | None = None) -> d
         f"""
         SELECT c.id, c.apply_no, c.physician_id, p.name AS physician_name,
                p.physician_code, d.dept_name,
-               c.credential_type, c.credential_subtype, c.scope,
+               c.credential_type AS credential_type, c.credential_subtype, c.scope,
                c.status, c.apply_date, c.effective_date, c.expiry_date,
                c.approved_by, c.approved_at, c.approve_comment,
                c.revoked_reason, c.revoked_at, c.created_at
-        FROM credential c
-        JOIN physician p ON c.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_credential c
+        JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY c.created_at DESC
@@ -327,11 +328,11 @@ async def my_applications(user_id: int) -> list[dict]:
     """查询当前用户关联的医师的申请记录。"""
     rows = await db.fetch(
         """
-        SELECT c.id, c.apply_no, c.credential_type, ct.type_name,
+        SELECT c.id, c.apply_no, c.credential_type AS credential_type, ct.type_name,
                c.status, c.apply_date, c.effective_date, c.expiry_date,
                c.approve_comment
-        FROM credential c
-        LEFT JOIN credential_type ct ON c.credential_type = ct.type_code
+        FROM t_admin_credential c
+        LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
         WHERE c.created_by = $1 AND c.is_deleted = 0
         ORDER BY c.created_at DESC
         """,
@@ -361,12 +362,12 @@ async def my_pending_tasks() -> list[dict]:
         """
         SELECT c.id, c.apply_no, c.physician_id, p.name AS physician_name,
                p.physician_code, d.dept_name,
-               c.credential_type, ct.type_name,
+               c.credential_type AS credential_type, ct.type_name,
                c.scope, c.apply_date, c.created_by
-        FROM credential c
-        JOIN physician p ON c.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_credential c
+        JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN credential_type ct ON c.credential_type = ct.type_code
+        LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
         WHERE c.status = 0 AND c.is_deleted = 0
         ORDER BY c.apply_date ASC
         """
@@ -393,14 +394,15 @@ async def my_pending_tasks() -> list[dict]:
 # =====================================================
 async def get_expiry_alerts(alert_level: Optional[int] = None) -> dict:
     """查询资质到期预警列表。"""
-    where = "WHERE 1=1"
+    where = ""
     args: list[Any] = []
     if alert_level is not None:
-        where += " AND alert_level = $1"
+        where += f" AND alert_level = ${len(args) + 1}"
         args.append(alert_level)
 
     rows = await db.fetch(
-        f"SELECT * FROM v_credential_expiry_alert {where} ORDER BY expiry_date ASC",
+        f"{cred_sql.CREDENTIAL_EXPIRY_LIST} {where} ORDER BY expiry_date ASC" if where
+        else cred_sql.CREDENTIAL_EXPIRY_LIST + " ORDER BY expiry_date ASC",
         *args,
     )
     items = [
@@ -433,7 +435,7 @@ async def get_statistics() -> dict:
     status_rows = await db.fetch(
         """
         SELECT status, COUNT(*) AS cnt
-        FROM credential WHERE is_deleted = 0
+        FROM t_admin_credential WHERE is_deleted = 0
         GROUP BY status ORDER BY status
         """
     )
@@ -442,9 +444,9 @@ async def get_statistics() -> dict:
     # 类型分布（有效资质）
     type_rows = await db.fetch(
         """
-        SELECT c.credential_type, ct.type_name, COUNT(*) AS cnt
-        FROM credential c
-        LEFT JOIN credential_type ct ON c.credential_type = ct.type_code
+        SELECT c.credential_type AS credential_type, ct.type_name, COUNT(*) AS cnt
+        FROM t_admin_credential c
+        LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
         WHERE c.is_deleted = 0 AND c.status = 1
         GROUP BY c.credential_type, ct.type_name
         ORDER BY cnt DESC
@@ -456,9 +458,7 @@ async def get_statistics() -> dict:
     ]
 
     # 到期预警计数
-    alert_count = await db.fetchval(
-        "SELECT COUNT(*) FROM v_credential_expiry_alert"
-    )
+    alert_count = await db.fetchval(cred_sql.CREDENTIAL_EXPIRY_COUNT)
 
     return {
         "status_distribution": status_dist,

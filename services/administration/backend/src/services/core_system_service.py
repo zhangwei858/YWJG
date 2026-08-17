@@ -189,7 +189,7 @@ async def update_config(config_id: int, req: dict, user_id: int) -> dict:
     """更新核心制度配置（名称、分类、检查频次等）。
 
     check_frequency / requirement 无独立列，合并写入 check_items JSONB
-    （对齐设计稿表结构：core_system_config.check_items）。
+    （对齐设计稿表结构：t_admin_core_cfg.check_items）。
     """
     set_clauses: list[str] = []
     args: list[Any] = [config_id]
@@ -229,7 +229,7 @@ async def update_config(config_id: int, req: dict, user_id: int) -> dict:
     set_clause_str = ", ".join(set_clauses)
 
     row = await db.fetchrow(
-        f"UPDATE core_system_config SET {set_clause_str} "
+        f"UPDATE t_admin_core_cfg SET {set_clause_str} "
         f"WHERE id = $1 AND is_deleted = 0 "
         f"RETURNING id, system_code, system_name, category, sort_order, is_active, created_at, updated_at",
         *args,

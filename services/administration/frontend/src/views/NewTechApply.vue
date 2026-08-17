@@ -116,10 +116,9 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createNewTech, type NewTechCreateData } from '@/api/newTech'
+import { listPhysicians } from '@/api/physician'
+import { listDepartmentsFlat } from '@/api/department'
 
-// 这里调用医师和科室接口，简化处理用硬编码示例
-const physicianApi = '/physicians'
-const departmentApi = '/departments'
 
 const router = useRouter()
 
@@ -145,7 +144,7 @@ const rules = {
 
 async function loadPhysicians() {
   try {
-    const res: any = await (await fetch(`${(import.meta as any).env?.VITE_API_BASE || '/api/v1/admin'}/physicians?page=1&page_size=500`)).json()
+    const res: any = await listPhysicians({ page: 1, page_size: 500 })
     physicians.value = (res?.items || []).map((p: any) => ({
       id: p.id,
       name: p.name,
@@ -158,8 +157,8 @@ async function loadPhysicians() {
 
 async function loadDepartments() {
   try {
-    const res: any = await (await fetch(`${(import.meta as any).env?.VITE_API_BASE || '/api/v1/admin'}/departments`)).json()
-    departments.value = res?.items || res || []
+    const res: any = await listDepartmentsFlat()
+    departments.value = res || []
   } catch {
     // 静默失败
   }

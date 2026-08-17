@@ -1,0 +1,20 @@
+{
+  "name": "@ywjg/shared",
+  "version": "1.0.0",
+  "private": true,
+  "description": "医务监管系统前端共享模块：request / sso / auth store / 路由守卫",
+  "type": "module",
+  "exports": {
+    "./request": "./src/request/index.ts",
+    "./sso": "./src/sso/index.ts",
+    "./auth": "./src/auth/index.ts",
+    "./router": "./src/router/index.ts"
+  },
+  "peerDependencies": {
+    "axios": "^1.x",
+    "element-plus": "^2.x",
+    "pinia": "^2.x",
+    "vue": "^3.x",
+    "vue-router": "^4.x"
+  }
+}

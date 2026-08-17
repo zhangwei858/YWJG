@@ -1,6 +1,6 @@
 """医疗纠纷管理服务：创建、查询、更新、转办。
 
-对应数据库表 complaint / complaint_transfer。
+对应数据库表 t_admin_complaint / t_admin_complaint_xfer。
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 from ..core.exceptions import NotFoundError, ValidationError
 from ..database import db
-from ..schemas.complaint import ComplaintCreate, ComplaintTransfer as TransferReq, ComplaintUpdate, ComplaintQuery
+from src.schemas.complaint import ComplaintCreate, ComplaintTransfer as TransferReq, ComplaintUpdate, ComplaintQuery
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ STATUS_TRANSITIONS: dict[int, set[int]] = {
 # =====================================================
 COMPLAINT_COUNT = """
 SELECT COUNT(*)
-FROM complaint c
+FROM t_admin_complaint c
 WHERE c.is_deleted = 0%(where)s
 """
 
@@ -49,9 +49,9 @@ SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
        c.severity_level, c.status, c.dept_id, d.dept_name,
        c.involved_physician_id, p.name AS physician_name,
        c.handler_id, u.real_name AS handler_name, c.created_at
-FROM complaint c
+FROM t_admin_complaint c
 LEFT JOIN department d ON d.id = c.dept_id
-LEFT JOIN physician p ON p.id = c.involved_physician_id
+LEFT JOIN t_admin_physician p ON p.id = c.involved_physician_id
 LEFT JOIN sys_user u ON u.id = c.handler_id
 WHERE c.is_deleted = 0%(where)s
 ORDER BY c.created_at DESC, c.id DESC
@@ -66,9 +66,9 @@ SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
        c.description, c.result_summary, c.assigned_at, c.resolved_at,
        cb.real_name AS created_by_name, ub.real_name AS updated_by_name,
        c.created_at, c.updated_at
-FROM complaint c
+FROM t_admin_complaint c
 LEFT JOIN department d ON d.id = c.dept_id
-LEFT JOIN physician p ON p.id = c.involved_physician_id
+LEFT JOIN t_admin_physician p ON p.id = c.involved_physician_id
 LEFT JOIN sys_user u ON u.id = c.handler_id
 LEFT JOIN sys_user cb ON cb.id = c.created_by
 LEFT JOIN sys_user ub ON ub.id = c.updated_by
@@ -82,7 +82,7 @@ SELECT t.id, t.complaint_id,
        t.to_handler_id, th.real_name AS to_handler_name,
        t.reason, t.transferred_by, tb.real_name AS transferred_by_name,
        t.transferred_at
-FROM complaint_transfer t
+FROM t_admin_complaint_xfer t
 LEFT JOIN department fd ON fd.id = t.from_dept_id
 LEFT JOIN department td ON td.id = t.to_dept_id
 LEFT JOIN sys_user th ON th.id = t.to_handler_id
@@ -98,10 +98,10 @@ async def create_complaint(req: ComplaintCreate, user_id: int) -> dict:
         "SELECT 'CPL' || TO_CHAR(NOW(), 'YYYYMMDDHH24MISS')"
     )
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "complaint")
+        await db.set_user_context(conn, user_id, None, "t_admin_complaint")
         row = await conn.fetchrow(
             """
-            INSERT INTO complaint (
+            INSERT INTO t_admin_complaint (
                 complaint_no, title, complainant_name, complaint_type,
                 dept_id, involved_physician_id, severity_level,
                 description, status, created_by
@@ -185,7 +185,7 @@ async def get_complaint(complaint_id: int) -> dict:
 async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int) -> dict:
     """更新投诉信息。"""
     existing = await db.fetchrow(
-        "SELECT id, status FROM complaint WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_complaint WHERE id = $1 AND is_deleted = 0",
         complaint_id,
     )
     if not existing:
@@ -233,7 +233,7 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
 
     params.append(complaint_id)
     await db.execute(
-        f"UPDATE complaint SET {', '.join(set_clauses)} WHERE id = ${param_idx} AND is_deleted = 0",
+        f"UPDATE t_admin_complaint SET {', '.join(set_clauses)} WHERE id = ${param_idx} AND is_deleted = 0",
         *params,
     )
     logger.info("更新投诉: id=%s operator=%s", complaint_id, user_id)
@@ -248,7 +248,7 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
 async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int) -> dict:
     """转办投诉。"""
     existing = await db.fetchrow(
-        "SELECT id, status, dept_id FROM complaint WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status, dept_id FROM t_admin_complaint WHERE id = $1 AND is_deleted = 0",
         complaint_id,
     )
     if not existing:
@@ -258,10 +258,10 @@ async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int) 
 
     from_dept_id = existing["dept_id"]
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "complaint")
+        await db.set_user_context(conn, user_id, None, "t_admin_complaint")
         row = await conn.fetchrow(
             """
-            INSERT INTO complaint_transfer (
+            INSERT INTO t_admin_complaint_xfer (
                 complaint_id, from_dept_id, to_dept_id, to_handler_id,
                 reason, transferred_by, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7)

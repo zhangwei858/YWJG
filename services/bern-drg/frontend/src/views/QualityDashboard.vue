@@ -411,7 +411,8 @@ onMounted(async () => {
       listQualityIndicators({ is_active: 1 }),
       listDepartmentsFlat(),
     ])
-    indicators.value = ((indRes as any)?.data || []) as QualityIndicator[]
+    // 拦截器已解包：listQualityIndicators 返回指标数组本身
+    indicators.value = ((indRes as any) || []) as QualityIndicator[]
     deptList.value = deptRes || []
     if (!deptList.value.length) {
       deptList.value = []

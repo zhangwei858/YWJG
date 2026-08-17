@@ -1,14 +1,16 @@
 {
-  "name": "medical-supervision-frontend",
+  "name": "@ywjg/quota",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:local": "vue-tsc --noEmit && vite build --mode development"
   },
   "dependencies": {
+    "@ywjg/shared": "1.0.0",
     "@element-plus/icons-vue": "^2.3.1",
     "axios": "^1.6.7",
     "dayjs": "^1.11.10",

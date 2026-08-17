@@ -50,7 +50,7 @@ async def create_rule(req: RiskRuleCreate, user_id: int) -> dict:
     async with db.transaction() as conn:
         row = await conn.fetchrow(
             """
-            INSERT INTO risk_alert_rule (
+            INSERT INTO t_admin_risk_rule (
                 rule_code, rule_name, rule_category, trigger_condition,
                 alert_level, notify_roles, is_active, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -86,7 +86,7 @@ async def update_rule(rule_id: int, req: RiskRuleUpdate, user_id: int) -> dict:
     set_clauses.append(f"updated_by = ${idx}"); args.append(user_id); idx += 1
     set_clauses.append(f"updated_at = NOW()")
 
-    sql = f"UPDATE risk_alert_rule SET {', '.join(set_clauses)} WHERE id = $1 AND is_deleted = 0"
+    sql = f"UPDATE t_admin_risk_rule SET {', '.join(set_clauses)} WHERE id = $1 AND is_deleted = 0"
     await db.execute(sql, *args)
     logger.info("更新风险预警规则: id=%s operator=%s", rule_id, user_id)
     return await get_rule(rule_id)
@@ -98,7 +98,7 @@ async def delete_rule(rule_id: int, user_id: int) -> None:
     if not existing:
         raise NotFoundError("规则不存在")
     await db.execute(
-        "UPDATE risk_alert_rule SET is_deleted = 1, updated_by = $2 WHERE id = $1",
+        "UPDATE t_admin_risk_rule SET is_deleted = 1, updated_by = $2 WHERE id = $1",
         rule_id, user_id,
     )
     logger.info("删除风险预警规则: id=%s operator=%s", rule_id, user_id)
@@ -145,7 +145,7 @@ async def list_alerts(req: RiskAlertQuery) -> dict:
 async def handle_alert(alert_id: int, req: RiskAlertHandle, user_id: int) -> dict:
     """处理预警记录。"""
     existing = await db.fetchrow(
-        "SELECT id, status FROM risk_alert_record WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_risk_alert WHERE id = $1 AND is_deleted = 0",
         alert_id,
     )
     if not existing:
@@ -155,7 +155,7 @@ async def handle_alert(alert_id: int, req: RiskAlertHandle, user_id: int) -> dic
 
     await db.execute(
         """
-        UPDATE risk_alert_record
+        UPDATE t_admin_risk_alert
         SET status = 1, handled_by = $2, handled_at = NOW(),
             handle_note = $3, updated_by = $4, updated_at = NOW()
         WHERE id = $1
@@ -179,8 +179,8 @@ async def get_alert(alert_id: int) -> dict:
             r.rule_code, r.rule_name,
             u_real.real_name AS triggered_by_name,
             u_handle.real_name AS handled_by_name
-        FROM risk_alert_record a
-        LEFT JOIN risk_alert_rule r ON a.rule_id = r.id AND r.is_deleted = 0
+        FROM t_admin_risk_alert a
+        LEFT JOIN t_admin_risk_rule r ON a.rule_id = r.id AND r.is_deleted = 0
         LEFT JOIN sys_user u_real ON a.triggered_by = u_real.id AND u_real.is_deleted = 0
         LEFT JOIN sys_user u_handle ON a.handled_by = u_handle.id AND u_handle.is_deleted = 0
         WHERE a.id = $1 AND a.is_deleted = 0

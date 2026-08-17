@@ -26,10 +26,10 @@ async def apply_consultation(req: ConsultationApply, user_id: int, org_id: int) 
     """发起会诊申请。"""
     consult_no = await db.fetchval("SELECT fn_generate_consult_no()")
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "consultation")
+        await db.set_user_context(conn, user_id, None, "t_admin_consult")
         row = await conn.fetchrow(
             """
-            INSERT INTO consultation (
+            INSERT INTO t_admin_consult (
                 consult_no, type, apply_dept_id, applicant_id, target_dept_id,
                 target_physician_id, consult_reason, consult_type, required_time,
                 status, org_id, created_by
@@ -50,8 +50,8 @@ async def get_consultation(consult_id: int) -> dict:
         """
         SELECT c.*, p.name AS target_physician_name, d.dept_name AS apply_dept_name,
                d2.dept_name AS target_dept_name, u.real_name AS applicant_name
-        FROM consultation c
-        LEFT JOIN physician p ON c.target_physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_consult c
+        LEFT JOIN t_admin_physician p ON c.target_physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON c.apply_dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN department d2 ON c.target_dept_id = d2.id AND d2.is_deleted = 0
         LEFT JOIN sys_user u ON c.applicant_id = u.id
@@ -79,7 +79,7 @@ async def list_consultations(req: ConsultationQuery, org_id: int | None = None) 
         where += f" AND c.apply_dept_id = ${idx}"; args.append(req.apply_dept_id); idx += 1
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM consultation c {where}", *args
+        f"SELECT COUNT(*) FROM t_admin_consult c {where}", *args
     )
     # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
     offset = (req.page - 1) * req.page_size
@@ -91,8 +91,8 @@ async def list_consultations(req: ConsultationQuery, org_id: int | None = None) 
                c.created_at, p.name AS target_physician_name,
                d.dept_name AS apply_dept_name, d2.dept_name AS target_dept_name,
                u.real_name AS applicant_name
-        FROM consultation c
-        LEFT JOIN physician p ON c.target_physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_consult c
+        LEFT JOIN t_admin_physician p ON c.target_physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON c.apply_dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN department d2 ON c.target_dept_id = d2.id AND d2.is_deleted = 0
         LEFT JOIN sys_user u ON c.applicant_id = u.id
@@ -110,7 +110,7 @@ async def list_consultations(req: ConsultationQuery, org_id: int | None = None) 
 async def approve_consultation(consult_id: int, req: ConsultationApprove, user_id: int) -> dict:
     """审批会诊。"""
     consult = await db.fetchrow(
-        "SELECT id, status FROM consultation WHERE id = $1 AND is_deleted = 0", consult_id,
+        "SELECT id, status FROM t_admin_consult WHERE id = $1 AND is_deleted = 0", consult_id,
     )
     if not consult:
         raise NotFoundError("会诊不存在")
@@ -118,11 +118,11 @@ async def approve_consultation(consult_id: int, req: ConsultationApprove, user_i
         raise ValidationError("该会诊状态不允许审批")
     new_status = 1 if req.approved else 2
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "consultation")
+        await db.set_user_context(conn, user_id, None, "t_admin_consult")
         # 注：status 列为 SMALLINT，需显式 cast 避免 "integer versus smallint" 类型推断错误
         await conn.execute(
             """
-            UPDATE consultation SET status = $2::smallint, approve_comment = $3,
+            UPDATE t_admin_consult SET status = $2::smallint, approve_comment = $3,
                 sms_notified = CASE WHEN $2 = 1 THEN 1 ELSE sms_notified END,
                 updated_by = $4, updated_at = NOW()
             WHERE id = $1
@@ -136,17 +136,17 @@ async def approve_consultation(consult_id: int, req: ConsultationApprove, user_i
 async def complete_consultation(consult_id: int, req: ConsultationComplete, user_id: int) -> dict:
     """完成会诊。"""
     consult = await db.fetchrow(
-        "SELECT id, status FROM consultation WHERE id = $1 AND is_deleted = 0", consult_id,
+        "SELECT id, status FROM t_admin_consult WHERE id = $1 AND is_deleted = 0", consult_id,
     )
     if not consult:
         raise NotFoundError("会诊不存在")
     if consult["status"] != 1:
         raise ValidationError("该会诊状态不允许完成")
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "consultation")
+        await db.set_user_context(conn, user_id, None, "t_admin_consult")
         await conn.execute(
             """
-            UPDATE consultation SET status = 3, consult_opinion = $2, consulted_at = NOW(),
+            UPDATE t_admin_consult SET status = 3, consult_opinion = $2, consulted_at = NOW(),
                 updated_by = $3, updated_at = NOW()
             WHERE id = $1
             """,
@@ -162,7 +162,7 @@ async def my_applications(user_id: int) -> list[dict]:
         """
         SELECT c.id, c.consult_no, c.type, c.status, c.consult_reason, c.created_at,
                d.dept_name AS target_dept_name
-        FROM consultation c
+        FROM t_admin_consult c
         LEFT JOIN department d ON c.target_dept_id = d.id
         WHERE c.applicant_id = $1 AND c.is_deleted = 0
         ORDER BY c.created_at DESC

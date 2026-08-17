@@ -25,7 +25,7 @@ async def apply_surgery_report(req: SurgeryReportApply, user_id: int, org_id: in
         await db.set_user_context(conn, user_id, None, "surgery")
         row = await conn.fetchrow(
             """
-            INSERT INTO surgery_report (
+            INSERT INTO t_admin_surg_rep (
                 report_no, physician_id, dept_id, surgery_name, surgery_level,
                 surgery_date, anesthesiologist_id, assistant_ids, report_reason,
                 status, org_id, created_by
@@ -48,10 +48,10 @@ async def get_surgery_report(report_id: int) -> dict:
         SELECT s.*, p.name AS physician_name, d.dept_name,
                p2.name AS anesthesiologist_name,
                u.real_name AS approver_name
-        FROM surgery_report s
-        LEFT JOIN physician p ON s.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_surg_rep s
+        LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON s.dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN physician p2 ON s.anesthesiologist_id = p2.id AND p2.is_deleted = 0
+        LEFT JOIN t_admin_physician p2 ON s.anesthesiologist_id = p2.id AND p2.is_deleted = 0
         LEFT JOIN sys_user u ON s.approved_by = u.id
         WHERE s.id = $1 AND s.is_deleted = 0
         """,
@@ -77,7 +77,7 @@ async def list_surgery_reports(req: SurgeryQuery, org_id: int | None = None) -> 
         where += f" AND s.surgery_level = ${idx}"; args.append(req.surgery_level); idx += 1
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM surgery_report s {where}", *args
+        f"SELECT COUNT(*) FROM t_admin_surg_rep s {where}", *args
     )
     # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
     offset = (req.page - 1) * req.page_size
@@ -86,8 +86,8 @@ async def list_surgery_reports(req: SurgeryQuery, org_id: int | None = None) -> 
         SELECT s.id, s.report_no, s.physician_id, s.dept_id, s.surgery_name, s.surgery_level,
                s.surgery_date, s.status, s.approved_at, s.created_at,
                p.name AS physician_name, d.dept_name
-        FROM surgery_report s
-        LEFT JOIN physician p ON s.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_surg_rep s
+        LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON s.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY s.surgery_date DESC, s.created_at DESC
@@ -103,7 +103,7 @@ async def list_surgery_reports(req: SurgeryQuery, org_id: int | None = None) -> 
 async def approve_surgery_report(report_id: int, req: SurgeryApprove, user_id: int) -> dict:
     """审批手术报告。"""
     report = await db.fetchrow(
-        "SELECT id, status FROM surgery_report WHERE id = $1 AND is_deleted = 0", report_id,
+        "SELECT id, status FROM t_admin_surg_rep WHERE id = $1 AND is_deleted = 0", report_id,
     )
     if not report:
         raise NotFoundError("手术报告不存在")
@@ -115,7 +115,7 @@ async def approve_surgery_report(report_id: int, req: SurgeryApprove, user_id: i
         # 注：status 列为 SMALLINT，显式 cast 避免类型推断冲突
         await conn.execute(
             """
-            UPDATE surgery_report SET status = $2::smallint, approve_comment = $3, approved_by = $4,
+            UPDATE t_admin_surg_rep SET status = $2::smallint, approve_comment = $3, approved_by = $4,
                 approved_at = NOW(), updated_by = $5, updated_at = NOW()
             WHERE id = $1
             """,

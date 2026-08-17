@@ -31,7 +31,7 @@ async def list_anomalies(
     page: int,
     page_size: int,
 ) -> dict:
-    """分页查询异常记录，JOIN medical_record 获取病例信息。"""
+    """分页查询异常记录，JOIN t_drg_mr 获取病例信息。"""
     conditions = ["a.is_deleted = 0"]
     args: list = []
     idx = 1
@@ -53,7 +53,7 @@ async def list_anomalies(
 
     # 总数
     total = await _db.fetchval(
-        f"SELECT COUNT(*) FROM drg_anomaly_record a WHERE {where}",
+        f"SELECT COUNT(*) FROM t_drg_anomaly a WHERE {where}",
         *args,
     )
     total = int(total or 0)
@@ -79,8 +79,8 @@ async def list_anomalies(
             m.\"出院主要诊断名称\",
             m.\"实际住院（天）\" AS los_days,
             m.\"住院总费用\" AS total_cost
-        FROM drg_anomaly_record a
-        LEFT JOIN medical_record m ON m.id = a.record_id AND m.is_deleted = 0
+        FROM t_drg_anomaly a
+        LEFT JOIN t_drg_mr m ON m.id = a.record_id AND m.is_deleted = 0
         WHERE {where}
         ORDER BY a.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -133,7 +133,7 @@ async def get_anomaly(anomaly_id: int) -> dict:
             a.updated_at,
             u.real_name AS reviewer_name,
             a.reviewed_at
-        FROM drg_anomaly_record a
+        FROM t_drg_anomaly a
         LEFT JOIN sys_user u ON u.id = a.reviewer_id AND u.is_deleted = 0
         WHERE a.id = $1 AND a.is_deleted = 0
         """,
@@ -162,8 +162,8 @@ async def get_anomaly(anomaly_id: int) -> dict:
             \"入院时间\",
             \"出院时间\",
             \"主治医师\"
-        FROM medical_record m
-        LEFT JOIN medical_dept_dict d ON d.dept_code = m.\"出院科别\" AND d.is_deleted = 0
+        FROM t_drg_mr m
+        LEFT JOIN t_drg_dept_dict d ON d.dept_code = m.\"出院科别\" AND d.is_deleted = 0
         WHERE m.id = $1 AND m.is_deleted = 0
         """,
         row["record_id"],
@@ -174,7 +174,7 @@ async def get_anomaly(anomaly_id: int) -> dict:
         """
         SELECT r.id, r.drg_code, r.anomaly_type, r.status, r.review_comment,
                r.reviewer_id, u.real_name AS reviewer_name, r.reviewed_at, r.created_at
-        FROM drg_anomaly_record r
+        FROM t_drg_anomaly r
         LEFT JOIN sys_user u ON u.id = r.reviewer_id AND u.is_deleted = 0
         WHERE r.record_id = $1 AND r.is_deleted = 0
         ORDER BY r.created_at DESC
@@ -238,7 +238,7 @@ async def handle_anomaly(anomaly_id: int, status: int, handle_remark: str | None
     """处理异常记录：更新状态和备注，同时更新关联的 record_id 的 review 状态。"""
     # 检查记录是否存在
     existing = await _db.fetchrow(
-        "SELECT id, record_id, status FROM drg_anomaly_record WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, record_id, status FROM t_drg_anomaly WHERE id = $1 AND is_deleted = 0",
         anomaly_id,
     )
     if existing is None:
@@ -247,7 +247,7 @@ async def handle_anomaly(anomaly_id: int, status: int, handle_remark: str | None
     # 更新处理记录
     await _db.execute(
         """
-        UPDATE drg_anomaly_record
+        UPDATE t_drg_anomaly
         SET status = $1, review_comment = $2, reviewer_id = $3,
             reviewed_at = NOW(), updated_at = NOW()
         WHERE id = $4
@@ -261,7 +261,7 @@ async def handle_anomaly(anomaly_id: int, status: int, handle_remark: str | None
     # 若全部子异常均已处理，同步更新 record_id 下其他未处理异常的状态
     if status in (2, 3):
         pending_count = await _db.fetchval(
-            "SELECT COUNT(*) FROM drg_anomaly_record WHERE record_id = $1 AND status = 0 AND is_deleted = 0",
+            "SELECT COUNT(*) FROM t_drg_anomaly WHERE record_id = $1 AND status = 0 AND is_deleted = 0",
             existing["record_id"],
         )
         logger.info(

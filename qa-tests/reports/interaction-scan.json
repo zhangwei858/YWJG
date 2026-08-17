@@ -1,0 +1,545 @@
+{
+ "scanned": 52,
+ "failed": 0,
+ "detail": [
+  {
+   "frontend": "cooperation-main",
+   "route": "/",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "cooperation-main",
+   "route": "/leader-dashboard",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "uaca-pre",
+   "route": "/",
+   "actions": [
+    "click:查询"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "uaca-pre",
+   "route": "/users",
+   "actions": [
+    "click:查询"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "uaca-pre",
+   "route": "/roles",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "uaca-pre",
+   "route": "/dicts",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "uaca-pre",
+   "route": "/system-config",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "uaca-pre",
+   "route": "/audit-logs",
+   "actions": [
+    "click:查询",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/analytics/overview",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/analytics/records",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/analytics/accreditation",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/analytics/assessment-overview",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/qc/homepage-qc",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/qc/record-qc",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/qc/metrics/dashboard",
+   "actions": [
+    "click:查询"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "quota",
+   "route": "/qc/metrics/config",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/physicians",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/departments",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/credentials",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/credentials/approval",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/credentials/expiry",
+   "actions": [
+    "click:刷新"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/committees",
+   "actions": [
+    "click:查询",
+    "click:重置"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/assessments",
+   "actions": [
+    "click:查询",
+    "click:重置"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/virtues",
+   "actions": [
+    "click:查询",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/training/courses",
+   "actions": [
+    "click:查询",
+    "click:重置"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/training/exams",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/training/scores",
+   "actions": [
+    "click:查询"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/schedules",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/notices",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/policies",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/surveys",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/med-admin",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/supervisions",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/consultations",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/surgery-reports",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-admin/core-systems",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/ward-rounds",
+   "actions": [
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/drug-usage",
+   "actions": [
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/mdt",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/new-tech",
+   "actions": [
+    "click:查询",
+    "click:重置"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/incidents",
+   "actions": [
+    "click:查询",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/complaints",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/risks/rules",
+   "actions": [
+    "click:查询",
+    "click:重置"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "administration",
+   "route": "/medical-quality/risks/alerts",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:刷新"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "bern-drg",
+   "route": "/",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "bern-drg",
+   "route": "/drg-query",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "bern-drg",
+   "route": "/surgery-level-query",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "bern-drg",
+   "route": "/quality-dashboard",
+   "actions": [],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "bern-drg",
+   "route": "/anomalies",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  },
+  {
+   "frontend": "bern-drg",
+   "route": "/groups/analysis",
+   "actions": [
+    "click:查询",
+    "click:重置",
+    "click:next-page"
+   ],
+   "ok": true,
+   "api_failures": [],
+   "console_errors": []
+  }
+ ]
+}

@@ -5,14 +5,14 @@ from __future__ import annotations
 ASSESSMENT_INDICATOR_LIST = """
 SELECT id, dimension, indicator_code, indicator_name, unit,
        target_value, direction, is_national_monitor, weight, sort_order
-FROM ph_assessment_indicators
+FROM t_quota_ph_ind
 ORDER BY dimension, sort_order
 """
 
 ASSESSMENT_INDICATOR_BY_DIMENSION = """
 SELECT id, dimension, indicator_code, indicator_name, unit,
        target_value, direction, is_national_monitor, weight, sort_order
-FROM ph_assessment_indicators
+FROM t_quota_ph_ind
 WHERE dimension = $1
 ORDER BY sort_order
 """
@@ -20,7 +20,7 @@ ORDER BY sort_order
 ASSESSMENT_INDICATOR_BY_ID = """
 SELECT id, dimension, indicator_code, indicator_name, unit,
        target_value, direction, is_national_monitor, weight, sort_order
-FROM ph_assessment_indicators
+FROM t_quota_ph_ind
 WHERE id = $1
 """
 
@@ -29,7 +29,7 @@ ASSESSMENT_SCORE_BY_INDICATOR = """
 SELECT current_value, score, max_score, national_avg, province_avg,
        rank_national, rank_province, trend, status, eval_period,
        data_source, remark
-FROM ph_assessment_scores
+FROM t_quota_ph_score
 WHERE indicator_id = $1
 LIMIT 1
 """
@@ -48,8 +48,8 @@ SELECT
     ROUND(AVG(CASE WHEN s.rank_province > 0 THEN s.rank_province END), 0) AS avg_rank_province,
     SUM(CASE WHEN s.trend = '上升' THEN 1 ELSE 0 END) AS rising,
     SUM(CASE WHEN s.trend = '下降' THEN 1 ELSE 0 END) AS declining
-FROM ph_assessment_indicators i
-LEFT JOIN ph_assessment_scores s ON s.indicator_id = i.id
+FROM t_quota_ph_ind i
+LEFT JOIN t_quota_ph_score s ON s.indicator_id = i.id
 """
 
 # 各维度统计
@@ -64,8 +64,8 @@ SELECT
     SUM(CASE WHEN s.status = '待改进' THEN 1 ELSE 0 END) AS need_improve,
     SUM(CASE WHEN s.status = '不达标' THEN 1 ELSE 0 END) AS noncompliant,
     ROUND(AVG(CASE WHEN s.rank_national > 0 THEN s.rank_national END), 0) AS avg_rank
-FROM ph_assessment_indicators i
-LEFT JOIN ph_assessment_scores s ON s.indicator_id = i.id
+FROM t_quota_ph_ind i
+LEFT JOIN t_quota_ph_score s ON s.indicator_id = i.id
 GROUP BY i.dimension
 ORDER BY i.dimension
 """
@@ -77,6 +77,6 @@ SELECT
     ROUND(AVG(s.score)::numeric, 1) AS avg_score,
     SUM(CASE WHEN s.status = '优秀' THEN 1 ELSE 0 END) AS excellent,
     SUM(CASE WHEN s.status = '达标' THEN 1 ELSE 0 END) AS compliant
-FROM ph_assessment_indicators i
-LEFT JOIN ph_assessment_scores s ON s.indicator_id = i.id
+FROM t_quota_ph_ind i
+LEFT JOIN t_quota_ph_score s ON s.indicator_id = i.id
 """

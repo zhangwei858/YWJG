@@ -56,16 +56,16 @@ PH_ASSESSMENT_INDICATORS = [
 
 
 async def seed_ph_assessment() -> int:
-    """初始化 ph_assessment_indicators 和 ph_assessment_scores 种子数据。"""
+    """初始化 t_quota_ph_ind 和 t_quota_ph_score 种子数据。"""
     # 检查是否已有数据
-    count = await db.fetchval("SELECT COUNT(*) FROM ph_assessment_indicators")
+    count = await db.fetchval("SELECT COUNT(*) FROM t_quota_ph_ind")
     if count and int(count) > 0:
         logger.info("[seed] ph_assessment 数据已存在，跳过")
         return 0
 
     # 插入指标
     insert_ind = """
-        INSERT INTO ph_assessment_indicators
+        INSERT INTO t_quota_ph_ind
             (dimension, indicator_code, indicator_name, unit, target_value, direction, is_national_monitor, weight, sort_order)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING id
@@ -85,7 +85,7 @@ async def seed_ph_assessment() -> int:
 
     # 插入成绩（模拟三甲医院水平，baseLevel 0.82）
     insert_score = """
-        INSERT INTO ph_assessment_scores
+        INSERT INTO t_quota_ph_score
             (indicator_id, current_value, score, max_score, national_avg, province_avg,
              rank_national, rank_province, trend, status, eval_period, data_source, remark)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)

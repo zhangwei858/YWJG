@@ -1,13 +1,31 @@
+# 前端构建（npm workspaces：构建上下文为仓库根目录）
+# docker-compose 中 context 需为 ../..，本文件路径 services/bern-drg/frontend/Dockerfile
 FROM node:20-alpine AS build
 
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
-RUN npm run build
+
+# 1) 先复制全部 workspace 清单（npm ci 校验 lockfile 需要）
+COPY package.json package-lock.json ./
+COPY packages/shared/package.json packages/shared/
+COPY services/cooperation-main/frontend/package.json services/cooperation-main/frontend/
+COPY services/uaca-pre/frontend/package.json services/uaca-pre/frontend/
+COPY services/quota/frontend/package.json services/quota/frontend/
+COPY services/administration/frontend/package.json services/administration/frontend/
+COPY services/bern-drg/frontend/package.json services/bern-drg/frontend/
+
+# 2) 只安装本 workspace 的依赖（含 @ywjg/shared 链接）
+RUN npm ci --workspace services/bern-drg/frontend
+
+# 3) 复制源码（共享包 + 本服务）并构建
+COPY packages/shared packages/shared
+COPY services/bern-drg/frontend services/bern-drg/frontend
+# 部署子路径（统一网关传 /drg/；默认 '/' 适用独立端口部署）
+ARG VITE_BASE=/
+ENV VITE_BASE=$VITE_BASE
+RUN npm run build --workspace services/bern-drg/frontend
 
 FROM nginx:1.25-alpine
-COPY --from=build /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/services/bern-drg/frontend/dist /usr/share/nginx/html
+COPY services/bern-drg/frontend/nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 3006
 CMD ["nginx", "-g", "daemon off;"]

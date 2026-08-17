@@ -30,7 +30,7 @@ async def list_consultations(
     status: int | None = Query(None, ge=0, le=4),
     type: str | None = None,
     apply_dept_id: int | None = None,
-    user: CurrentUser = Depends(require_permission("consultation:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_consult:read")),
 ):
     """会诊列表。"""
     req = ConsultationQuery(
@@ -43,7 +43,7 @@ async def list_consultations(
 
 @router.get("/my-apply")
 async def my_apply(
-    user: CurrentUser = Depends(require_permission("consultation:apply")),
+    user: CurrentUser = Depends(require_permission("t_admin_consult:apply")),
 ):
     """我的会诊申请。"""
     result = await consultation_service.my_applications(user.user_id)
@@ -53,7 +53,7 @@ async def my_apply(
 @router.post("")
 async def apply_consultation(
     req: ConsultationApply,
-    user: CurrentUser = Depends(require_permission("consultation:apply")),
+    user: CurrentUser = Depends(require_permission("t_admin_consult:apply")),
 ):
     """发起会诊申请。"""
     result = await consultation_service.apply_consultation(req, user.user_id, user.org_id)
@@ -66,7 +66,7 @@ async def apply_consultation(
 @router.get("/{consult_id}")
 async def get_consultation(
     consult_id: int,
-    user: CurrentUser = Depends(require_permission("consultation:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_consult:read")),
 ):
     """会诊详情。"""
     result = await consultation_service.get_consultation(consult_id)
@@ -77,7 +77,7 @@ async def get_consultation(
 async def approve_consultation(
     consult_id: int,
     req: ConsultationApprove,
-    user: CurrentUser = Depends(require_permission("consultation:approve")),
+    user: CurrentUser = Depends(require_permission("t_admin_consult:approve")),
 ):
     """审批会诊。"""
     result = await consultation_service.approve_consultation(consult_id, req, user.user_id)
@@ -88,7 +88,7 @@ async def approve_consultation(
 async def complete_consultation(
     consult_id: int,
     req: ConsultationComplete,
-    user: CurrentUser = Depends(require_permission("consultation:complete")),
+    user: CurrentUser = Depends(require_permission("t_admin_consult:complete")),
 ):
     """完成会诊（填写会诊意见）。"""
     result = await consultation_service.complete_consultation(consult_id, req, user.user_id)

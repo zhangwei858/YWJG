@@ -2,8 +2,10 @@
 from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from ywjg_common import migration
 from .config import get_settings
 from .core.exceptions import register_exception_handlers
 from .database import db
@@ -18,10 +20,19 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+_MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("=== 启动 %s ===", get_settings().app_name)
+    # 结构迁移（自研 runner，见 docs/数据库Schema所有权与变更约定.md）
+    # 已部署环境首次接入：设 MIGRATION_BASELINE=1，V1 只登记不重复执行
+    await migration.run(
+        "administration",
+        _MIGRATION_DIR,
+        baseline_version=migration.baseline_from_env(),
+    )
     await db.connect()
     await redis_client.connect()
     yield

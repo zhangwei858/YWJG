@@ -17,9 +17,9 @@ SELECT
     p.name AS physician_name,
     u.real_name AS handler_name,
     c.created_at
-FROM complaint c
+FROM t_admin_complaint c
 LEFT JOIN department d ON c.dept_id = d.id AND d.is_deleted = 0
-LEFT JOIN physician p ON c.involved_physician_id = p.id AND p.is_deleted = 0
+LEFT JOIN t_admin_physician p ON c.involved_physician_id = p.id AND p.is_deleted = 0
 LEFT JOIN sys_user u ON c.handler_id = u.id AND u.is_deleted = 0
 WHERE c.is_deleted = 0
 %(where)s
@@ -29,7 +29,7 @@ LIMIT %(page_size)s OFFSET %(offset)s
 
 # 总数
 COMPLAINT_COUNT = """
-SELECT COUNT(*) FROM complaint c
+SELECT COUNT(*) FROM t_admin_complaint c
 WHERE c.is_deleted = 0
 %(where)s
 """
@@ -43,9 +43,9 @@ SELECT
     u.real_name AS handler_name,
     u2.real_name AS created_by_name,
     u3.real_name AS updated_by_name
-FROM complaint c
+FROM t_admin_complaint c
 LEFT JOIN department d ON c.dept_id = d.id AND d.is_deleted = 0
-LEFT JOIN physician p ON c.involved_physician_id = p.id AND p.is_deleted = 0
+LEFT JOIN t_admin_physician p ON c.involved_physician_id = p.id AND p.is_deleted = 0
 LEFT JOIN sys_user u ON c.handler_id = u.id AND u.is_deleted = 0
 LEFT JOIN sys_user u2 ON c.created_by = u2.id AND u2.is_deleted = 0
 LEFT JOIN sys_user u3 ON c.updated_by = u3.id AND u3.is_deleted = 0
@@ -67,7 +67,7 @@ SELECT
     d_to.dept_name AS to_dept_name,
     u_handler.real_name AS to_handler_name,
     u_transferred.real_name AS transferred_by_name
-FROM complaint_transfer t
+FROM t_admin_complaint_xfer t
 LEFT JOIN department d_from ON t.from_dept_id = d_from.id AND d_from.is_deleted = 0
 LEFT JOIN department d_to ON t.to_dept_id = d_to.id AND d_to.is_deleted = 0
 LEFT JOIN sys_user u_handler ON t.to_handler_id = u_handler.id AND u_handler.is_deleted = 0

@@ -1,0 +1,321 @@
+{
+ "cooperation-main": [
+  {
+   "path": "/dashboard/overview",
+   "http": 200,
+   "total": null,
+   "nonzero_keys": 3,
+   "keys": [
+    "stat_cards",
+    "kpi",
+    "user_info"
+   ]
+  },
+  {
+   "path": "/dashboard/pending-tasks",
+   "http": 200,
+   "total": 10,
+   "nonzero_keys": null,
+   "keys": "list"
+  },
+  {
+   "path": "/dashboard/alerts?limit=5",
+   "http": 200,
+   "total": 5,
+   "nonzero_keys": null,
+   "keys": "list"
+  },
+  {
+   "path": "/dashboard/leader",
+   "http": 200,
+   "total": null,
+   "nonzero_keys": 5,
+   "keys": [
+    "kpi",
+    "credential_alerts",
+    "incident_trend",
+    "dept_ranking",
+    "core_system_trend"
+   ]
+  },
+  {
+   "path": "/institutions?page=1&page_size=1",
+   "http": 200,
+   "total": 4,
+   "nonzero_keys": null,
+   "keys": "list"
+  },
+  {
+   "path": "/audit-logs?page=1&page_size=1",
+   "http": 200,
+   "total": 94424,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size"
+   ]
+  }
+ ],
+ "uaca-pre": [
+  {
+   "path": "/users?page=1&page_size=1",
+   "http": 200,
+   "total": 5,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size"
+   ]
+  },
+  {
+   "path": "/roles?page=1&page_size=1",
+   "http": 200,
+   "total": 6,
+   "nonzero_keys": null,
+   "keys": "list"
+  },
+  {
+   "path": "/dicts?page=1&page_size=1",
+   "http": 200,
+   "total": 8,
+   "nonzero_keys": null,
+   "keys": "list"
+  },
+  {
+   "path": "/system/configs?page=1&page_size=1",
+   "http": 200,
+   "total": 9,
+   "nonzero_keys": null,
+   "keys": "list"
+  },
+  {
+   "path": "/audit-logs?page=1&page_size=1",
+   "http": 200,
+   "total": 94425,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size"
+   ]
+  }
+ ],
+ "quota": [
+  {
+   "path": "/analytics/overview",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/qc/homepage-qc",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/qc/metrics/dashboard",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/analytics/accreditation?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/analytics/records?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/qc/metrics?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/qc/record-qc?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  }
+ ],
+ "administration": [
+  {
+   "path": "/physicians?page=1&page_size=1",
+   "http": 200,
+   "total": 188,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/credentials?page=1&page_size=1",
+   "http": 200,
+   "total": 138,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/committees?page=1&page_size=1",
+   "http": 200,
+   "total": 3,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/assessments?page=1&page_size=1",
+   "http": 200,
+   "total": 6,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/mdt?page=1&page_size=1",
+   "http": 200,
+   "total": 3,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/new-tech?page=1&page_size=1",
+   "http": 200,
+   "total": 3,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/complaints?page=1&page_size=1",
+   "http": 200,
+   "total": 3,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/risk-rules?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/risk-alerts?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/trainings/courses?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/trainings/exams?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/incidents?page=1&page_size=1",
+   "http": 200,
+   "total": 319,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  },
+  {
+   "path": "/surgeries?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/notices?page=1&page_size=1",
+   "http": 200,
+   "total": 18,
+   "nonzero_keys": null,
+   "keys": [
+    "items",
+    "total",
+    "page",
+    "page_size",
+    "total_pages"
+   ]
+  }
+ ],
+ "bern-drg": [
+  {
+   "path": "/quality/dashboard",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "path": "/anomalies?page=1&page_size=1",
+   "http": 200,
+   "total": 80,
+   "nonzero_keys": null,
+   "keys": [
+    "total",
+    "items"
+   ]
+  },
+  {
+   "path": "/groups/analysis?page=1&page_size=1",
+   "http": 200,
+   "total": 148,
+   "nonzero_keys": null,
+   "keys": [
+    "total",
+    "items"
+   ]
+  },
+  {
+   "path": "/cases?page=1&page_size=1",
+   "http": 404,
+   "error": "{\"detail\":\"Not Found\"}"
+  }
+ ]
+}

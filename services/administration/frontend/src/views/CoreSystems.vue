@@ -172,7 +172,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, DocumentChecked, VideoPlay, DataLine, TrendCharts } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
@@ -219,7 +219,8 @@ async function loadSystems() {
   listLoading.value = true
   try {
     const res: any = await getCoreSystems()
-    systems.value = res?.data || []
+    // 拦截器已解包：getCoreSystems 返回制度数组本身
+    systems.value = res || []
     renderChart()
   } catch (e: any) {
     ElMessage.error(e.message || '加载制度列表失败')
@@ -232,7 +233,7 @@ async function loadStats() {
   statsLoading.value = true
   try {
     const res: any = await getCoreSystemsStats()
-    stats.value = res?.data || []
+    stats.value = res || []
   } catch (e: any) {
     // stats 为非关键数据，静默失败
   } finally {
@@ -243,7 +244,7 @@ async function loadStats() {
 async function loadDepartments() {
   try {
     const res: any = await listDepartmentsFlat()
-    deptList.value = res?.data || []
+    deptList.value = res || []
   } catch (e: any) {
     // 非关键
   }
@@ -386,7 +387,12 @@ onMounted(() => {
 })
 
 watch(() => systems.value.length, () => { nextTick(() => renderChart()) })
-window.addEventListener('resize', () => chart.value?.resize())
+const handleResize = () => chart.value?.resize()
+window.addEventListener('resize', handleResize)
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  chart.value?.dispose(); chart.value = null
+})
 </script>
 
 <style scoped>

@@ -1,0 +1,15 @@
+{
+  "total_get_tested": 140,
+  "ok": 139,
+  "errors_5xx": 0,
+  "structure_issues": 1,
+  "problems": [
+    {
+      "service": "administration",
+      "path": "/api/v1/admin/physicians/export",
+      "status": 200,
+      "ms": 36,
+      "problem": "200 但非 JSON"
+    }
+  ]
+}

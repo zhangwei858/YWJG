@@ -43,7 +43,8 @@ async def create_course(req: CourseCreate, user_id: int) -> dict:
 async def list_courses(req: CourseQuery, org_id: int | None = None) -> dict:
     """分页查询课程列表。"""
     offset = (req.page - 1) * req.page_size
-    args = [req.course_type, req.status, req.keyword, req.page_size, offset]
+    # 空字符串归一为 None：前端"全部"选项传空串，SQL 仅对 NULL 跳过过滤
+    args = [req.course_type or None, req.status, req.keyword or None, req.page_size, offset]
 
     total = await db.fetchval(sql.COURSE_COUNT, *args[:3])
     rows = await db.fetch(sql.COURSE_LIST, *args)
@@ -101,7 +102,7 @@ async def delete_course(course_id: int, user_id: int) -> dict:
 
     # 检查是否有报名
     enrollment_count = await db.fetchval(
-        "SELECT COUNT(*) FROM training_enrollment WHERE course_id=$1 AND is_deleted=0",
+        "SELECT COUNT(*) FROM t_admin_train_enroll WHERE course_id=$1 AND is_deleted=0",
         course_id,
     )
     if enrollment_count > 0:
@@ -219,7 +220,7 @@ async def start_exam(enrollment_id: int, physician_id: int) -> dict:
     """开始考试，返回题目。"""
     # 检查报名记录
     enrollment = await db.fetchrow(
-        "SELECT id, course_id FROM training_enrollment WHERE id=$1 AND physician_id=$2 AND is_deleted=0",
+        "SELECT id, course_id FROM t_admin_train_enroll WHERE id=$1 AND physician_id=$2 AND is_deleted=0",
         enrollment_id, physician_id,
     )
     if not enrollment:
@@ -260,7 +261,7 @@ async def submit_exam(enrollment_id: int, physician_id: int, req: ExamSubmit) ->
     """提交答卷，自动判分。"""
     # 获取报名记录和课程
     enrollment = await db.fetchrow(
-        "SELECT id, course_id FROM training_enrollment WHERE id=$1 AND physician_id=$2 AND is_deleted=0",
+        "SELECT id, course_id FROM t_admin_train_enroll WHERE id=$1 AND physician_id=$2 AND is_deleted=0",
         enrollment_id, physician_id,
     )
     if not enrollment:
@@ -340,7 +341,7 @@ async def list_scores(req: ScoreQuery) -> dict:
 
 async def get_score_statistics(course_id: int | None = None) -> dict:
     """成绩统计。"""
-    row = await db.fetchval(sql.EXAM_STATISTICS, course_id)
+    row = await db.fetchrow(sql.EXAM_STATISTICS, course_id)
     return {
         "total": row["total"] if row else 0,
         "passed_count": row["passed_count"] if row else 0,

@@ -15,7 +15,7 @@ async def drg_inference(
     limit: int = Query(10, ge=1, le=50),
     user: CurrentUser = Depends(require_permission("drg:read")),
 ):
-    """DRG 入组推理（建议，非精确分组器）。按诊断在 cn_drg_catalog 中模糊匹配候选组。"""
+    """DRG 入组推理（建议，非精确分组器）。按诊断在 t_drg_cn_catalog 中模糊匹配候选组。"""
     result = await medical_analytics_service.get_drg_inference(
         diagnosis_code, diagnosis_name, limit,
     )

@@ -114,6 +114,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import {
+  getCommittee,
   getMeetings,
   createMeeting,
   MEETING_STATUS_MAP,
@@ -161,7 +162,7 @@ function meetingStatusType(status: number) {
 
 async function loadCommitteeName() {
   try {
-    const res: any = await (await fetch(`/api/v1/admin/committees/${committeeId}`)).json()
+    const res: any = await getCommittee(committeeId)
     committeeName.value = res?.committee_name || `委员会 #${committeeId}`
   } catch {
     committeeName.value = `委员会 #${committeeId}`

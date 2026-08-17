@@ -1,11 +1,11 @@
 """quota 服务入口"""
 from __future__ import annotations
 import logging
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from ywjg_common import migration
 from .config import get_settings
 from .core.exceptions import register_exception_handlers
 from .database import db
@@ -20,17 +20,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-
-async def _init_tables():
-    """执行 SQL 迁移文件，确保表结构存在。"""
-    migrations_dir = Path(__file__).parent / "sql" / "migrations"
-    if not migrations_dir.exists():
-        return
-    for f in sorted(migrations_dir.glob("*.sql")):
-        sql = f.read_text(encoding="utf-8")
-        if sql.strip():
-            await db.execute(sql)
-            logger.info("  已执行迁移: %s", f.name)
+_MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
 
 
 async def _seed_if_needed():
@@ -42,10 +32,15 @@ async def _seed_if_needed():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("=== 启动 %s ===", get_settings().app_name)
+    # 结构迁移（自研 runner，见 docs/数据库Schema所有权与变更约定.md）
+    # 已部署环境首次接入：设 MIGRATION_BASELINE=1，V1 只登记不重复执行
+    await migration.run(
+        "quota",
+        _MIGRATION_DIR,
+        baseline_version=migration.baseline_from_env(),
+    )
     await db.connect()
     await redis_client.connect()
-    logger.info("初始化数据库表结构...")
-    await _init_tables()
     await _seed_if_needed()
     yield
     await redis_client.disconnect()

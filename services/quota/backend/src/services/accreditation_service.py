@@ -28,10 +28,10 @@ async def get_overview() -> dict[str, Any]:
             SUM(CASE WHEN acs.status = '不适用' THEN 1 ELSE 0 END) as not_applicable,
             SUM(CASE WHEN ai.is_key = 1 AND acs.status = '符合' THEN 1 ELSE 0 END) as key_compliant,
             SUM(CASE WHEN acs.compliance_rate >= 90 THEN 1 ELSE 0 END) as excellent_count
-        FROM accreditation_indicators ai
-        JOIN accreditation_sections ase ON ase.id = ai.section_id
-        JOIN accreditation_chapters ac ON ac.id = ase.chapter_id
-        LEFT JOIN accreditation_scores acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
+        FROM t_quota_acc_ind ai
+        JOIN t_quota_acc_sec ase ON ase.id = ai.section_id
+        JOIN t_quota_acc_chap ac ON ac.id = ase.chapter_id
+        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
         """
     )
     ov = overall[0] if overall else {}
@@ -62,10 +62,10 @@ async def get_overview() -> dict[str, Any]:
             SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant,
             SUM(CASE WHEN acs.status = '基本符合' THEN 1 ELSE 0 END) as partial,
             SUM(CASE WHEN acs.status = '不符合' THEN 1 ELSE 0 END) as noncompliant
-        FROM accreditation_chapters ac
-        LEFT JOIN accreditation_sections ase ON ase.chapter_id = ac.id
-        LEFT JOIN accreditation_indicators ai ON ai.section_id = ase.id
-        LEFT JOIN accreditation_scores acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
+        FROM t_quota_acc_chap ac
+        LEFT JOIN t_quota_acc_sec ase ON ase.chapter_id = ac.id
+        LEFT JOIN t_quota_acc_ind ai ON ai.section_id = ase.id
+        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
         GROUP BY ac.id, ac.chapter_number, ac.chapter_name, ac.part
         ORDER BY ac.sort_order
         """
@@ -80,8 +80,8 @@ async def get_overview() -> dict[str, Any]:
             COUNT(DISTINCT ai.id) as total,
             ROUND(AVG(acs.compliance_rate)::numeric, 1) as avg_rate,
             SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant
-        FROM accreditation_indicators ai
-        LEFT JOIN accreditation_scores acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
+        FROM t_quota_acc_ind ai
+        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
         WHERE ai.category IS NOT NULL
         GROUP BY ai.category
         ORDER BY avg_rate DESC
@@ -94,7 +94,7 @@ async def get_overview() -> dict[str, Any]:
     status_rows = await db.fetch(
         """
         SELECT acs.status, COUNT(*) as count
-        FROM accreditation_scores acs
+        FROM t_quota_acc_score acs
         WHERE acs.is_deleted = 0
         GROUP BY acs.status
         ORDER BY count DESC
@@ -125,9 +125,9 @@ async def get_chapters() -> list[dict[str, Any]]:
                ase.description as section_desc,
                ai.id as indicator_id, ai.indicator_code, ai.indicator_name,
                ai.category, ai.requirement, ai.target_value, ai.unit, ai.is_key
-        FROM accreditation_chapters ac
-        LEFT JOIN accreditation_sections ase ON ase.chapter_id = ac.id
-        LEFT JOIN accreditation_indicators ai ON ai.section_id = ase.id
+        FROM t_quota_acc_chap ac
+        LEFT JOIN t_quota_acc_sec ase ON ase.chapter_id = ac.id
+        LEFT JOIN t_quota_acc_ind ai ON ai.section_id = ase.id
         ORDER BY ac.sort_order, ase.sort_order, ai.sort_order
         """
     )
@@ -185,8 +185,8 @@ async def get_section_indicators(section_id: int) -> dict[str, Any]:
             COALESCE(acs.eval_date::text, '') as eval_date,
             COALESCE(acs.evidence, '') as evidence,
             COALESCE(acs.issues, '') as issues
-        FROM accreditation_indicators ai
-        LEFT JOIN accreditation_scores acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
+        FROM t_quota_acc_ind ai
+        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
         WHERE ai.section_id = $1
         ORDER BY ai.sort_order
         """,
@@ -210,7 +210,7 @@ async def update_score(
     """更新评审评分。"""
     result = await db.fetch(
         """
-        INSERT INTO accreditation_scores (
+        INSERT INTO t_quota_acc_score (
             indicator_id, compliance_rate, status, evaluator, evidence, issues, updated_by
         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (indicator_id)

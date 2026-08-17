@@ -35,7 +35,7 @@ async def list_notices(req: NoticeQuery, org_id: int | None = None) -> dict:
         args.append(f"%{req.keyword}%"); idx += 1
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM notice n {where}", *args
+        f"SELECT COUNT(*) FROM t_admin_notice n {where}", *args
     )
     # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
     offset = (req.page - 1) * req.page_size
@@ -44,7 +44,7 @@ async def list_notices(req: NoticeQuery, org_id: int | None = None) -> dict:
         SELECT n.id, n.title, n.notice_type, n.target_scope, n.status, n.published_at,
                n.expire_date, n.read_count, n.created_at, n.publisher_id,
                u.real_name AS publisher_name
-        FROM notice n
+        FROM t_admin_notice n
         LEFT JOIN sys_user u ON n.publisher_id = u.id
         {where}
         ORDER BY n.created_at DESC
@@ -76,11 +76,11 @@ async def create_notice(req: NoticeCreate, user_id: int) -> dict:
     """创建通知（支持立即发布或保存草稿）。"""
     status = 2 if req.publish == 1 else 1
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "notice")
+        await db.set_user_context(conn, user_id, None, "t_admin_notice")
         # 注：published_at 用 SQL 表达式 NOW()，不能作为参数传入（asyncpg 会当作字符串）
         row = await conn.fetchrow(
             """
-            INSERT INTO notice (title, content, notice_type, target_scope, target_dept_ids,
+            INSERT INTO t_admin_notice (title, content, notice_type, target_scope, target_dept_ids,
                 target_role_codes, publisher_id, published_at, status, expire_date, created_by)
             VALUES ($1, $2, $3, $4, $5, $6, $7,
                     CASE WHEN $8 = 2 THEN NOW() ELSE NULL END,
@@ -102,7 +102,7 @@ async def get_notice(notice_id: int) -> dict:
     row = await db.fetchrow(
         """
         SELECT n.*, u.real_name AS publisher_name
-        FROM notice n
+        FROM t_admin_notice n
         LEFT JOIN sys_user u ON n.publisher_id = u.id
         WHERE n.id = $1 AND n.is_deleted = 0
         """,
@@ -130,10 +130,17 @@ async def get_notice(notice_id: int) -> dict:
 async def mark_read(notice_id: int, user_id: int) -> dict:
     """标记已阅（幂等）。"""
     async with db.transaction() as conn:
+        # 通知不存在时返回 404（否则外键违反会裸 500）
+        exists = await conn.fetchval(
+            "SELECT 1 FROM t_admin_notice WHERE id = $1 AND is_deleted = 0",
+            notice_id,
+        )
+        if not exists:
+            raise NotFoundError("通知不存在")
         # 已阅记录（UNIQUE 约束保证幂等）
         await conn.execute(
             """
-            INSERT INTO notice_read (notice_id, user_id) VALUES ($1, $2)
+            INSERT INTO t_admin_notice_read (notice_id, user_id) VALUES ($1, $2)
             ON CONFLICT (notice_id, user_id) DO NOTHING
             """,
             notice_id, user_id,
@@ -141,9 +148,9 @@ async def mark_read(notice_id: int, user_id: int) -> dict:
         # 更新通知阅读计数（仅首次阅读时+1）
         await conn.execute(
             """
-            UPDATE notice SET read_count = read_count + 1
+            UPDATE t_admin_notice SET read_count = read_count + 1
             WHERE id = $1 AND NOT EXISTS (
-                SELECT 1 FROM notice_read
+                SELECT 1 FROM t_admin_notice_read
                 WHERE notice_id = $1 AND user_id = $2 AND read_at < NOW() - INTERVAL '1 second'
             )
             """,
@@ -154,15 +161,15 @@ async def mark_read(notice_id: int, user_id: int) -> dict:
 
 async def get_read_stats(notice_id: int) -> dict:
     """已阅统计：返回已阅人数和已阅用户列表。"""
-    notice = await db.fetchrow(
-        "SELECT id FROM notice WHERE id = $1 AND is_deleted = 0", notice_id,
+    t_admin_notice = await db.fetchrow(
+        "SELECT id FROM t_admin_notice WHERE id = $1 AND is_deleted = 0", notice_id,
     )
-    if not notice:
+    if not t_admin_notice:
         raise NotFoundError("通知不存在")
     rows = await db.fetch(
         """
         SELECT nr.user_id, nr.read_at, u.real_name, u.username
-        FROM notice_read nr
+        FROM t_admin_notice_read nr
         JOIN sys_user u ON nr.user_id = u.id
         WHERE nr.notice_id = $1 AND nr.is_deleted = 0
         ORDER BY nr.read_at DESC
@@ -185,18 +192,18 @@ async def get_read_stats(notice_id: int) -> dict:
 
 async def revoke_notice(notice_id: int, user_id: int) -> dict:
     """撤回通知。"""
-    notice = await db.fetchrow(
-        "SELECT id, status FROM notice WHERE id = $1 AND is_deleted = 0", notice_id,
+    t_admin_notice = await db.fetchrow(
+        "SELECT id, status FROM t_admin_notice WHERE id = $1 AND is_deleted = 0", notice_id,
     )
-    if not notice:
+    if not t_admin_notice:
         raise NotFoundError("通知不存在")
-    if notice["status"] != 2:
+    if t_admin_notice["status"] != 2:
         raise ValidationError("仅已发布通知可撤回")
     async with db.transaction() as conn:
-        await db.set_user_context(conn, user_id, None, "notice")
+        await db.set_user_context(conn, user_id, None, "t_admin_notice")
         await conn.execute(
             """
-            UPDATE notice SET status = 3, updated_by = $2, updated_at = NOW()
+            UPDATE t_admin_notice SET status = 3, updated_by = $2, updated_at = NOW()
             WHERE id = $1
             """,
             notice_id, user_id,

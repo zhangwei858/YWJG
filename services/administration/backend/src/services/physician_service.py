@@ -15,7 +15,7 @@ from ..core.exceptions import (
 )
 from ..core.security import get_aes
 from ..database import db
-from ..schemas.physician import (
+from src.schemas.physician import (
     EducationCreate,
     EducationOut,
     EducationUpdate,
@@ -47,7 +47,7 @@ async def list_physicians(q: PhysicianListQuery, org_id: int | None = None) -> d
 
     # 机构隔离
     if org_id is not None:
-        where += f" AND (org_id = ${idx} OR org_id IS NULL) "
+        where += f" AND (p.org_id = ${idx} OR p.org_id IS NULL) "
         args.append(org_id)
         idx += 1
 
@@ -212,7 +212,7 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
 
     # 事务：创建医师 + 教育经历 + 注入审计上下文
     async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "physician")
+        await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         row = await conn.fetchrow(
             sql.PHYSICIAN_INSERT,
             code,
@@ -264,7 +264,7 @@ async def update_physician(
     physician_id: int, req: PhysicianUpdate, operator_id: int
 ) -> PhysicianDetail:
     exists = await db.fetchval(
-        "SELECT id FROM physician WHERE id = $1 AND is_deleted = 0", physician_id
+        "SELECT id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0", physician_id
     )
     if not exists:
         raise NotFoundError("医师不存在")
@@ -304,11 +304,11 @@ async def update_physician(
     if fields:
         args.extend([operator_id, physician_id])
         sql_text = (
-            f"UPDATE physician SET {', '.join(fields)}, updated_at = NOW(), "
+            f"UPDATE t_admin_physician SET {', '.join(fields)}, updated_at = NOW(), "
             f"updated_by = ${idx} WHERE id = ${idx + 1} AND is_deleted = 0"
         )
         async with db.transaction() as conn:
-            await db.set_user_context(conn, operator_id, None, "physician")
+            await db.set_user_context(conn, operator_id, None, "t_admin_physician")
             result = await conn.execute(sql_text, *args)
         if result == "UPDATE 0":
             raise NotFoundError("医师不存在")
@@ -323,7 +323,7 @@ async def change_physician_status(
     physician_id: int, req: PhysicianStatusChange, operator_id: int
 ) -> None:
     async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "physician")
+        await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         result = await conn.fetchval(
             sql.PHYSICIAN_CHANGE_STATUS,
             physician_id,
@@ -359,14 +359,14 @@ async def create_title_change(
     """提交职称变更申请（status=0 待审核）。"""
     # 查询医师是否存在及当前职称
     row = await db.fetchrow(
-        "SELECT id, title_code, title_name FROM physician WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, title_code, title_name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
         physician_id,
     )
     if not row:
         raise NotFoundError("医师不存在")
 
     async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "physician_title_log")
+        await db.set_user_context(conn, operator_id, None, "t_admin_phys_title_log")
         log_id = await conn.fetchval(
             title_log_sql.TITLE_LOG_INSERT,
             physician_id,
@@ -386,12 +386,12 @@ async def add_education(
     physician_id: int, req: EducationCreate, operator_id: int
 ) -> int:
     exists = await db.fetchval(
-        "SELECT id FROM physician WHERE id = $1 AND is_deleted = 0", physician_id
+        "SELECT id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0", physician_id
     )
     if not exists:
         raise NotFoundError("医师不存在")
     async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "physician")
+        await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         edu_id = await conn.fetchval(
             sql.EDUCATION_INSERT,
             physician_id,
@@ -410,7 +410,7 @@ async def update_education(
     physician_id: int, edu_id: int, req: EducationUpdate, operator_id: int
 ) -> None:
     async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "physician")
+        await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         result = await conn.fetchval(
             sql.EDUCATION_UPDATE,
             edu_id,
@@ -429,7 +429,7 @@ async def update_education(
 
 async def delete_education(physician_id: int, edu_id: int, operator_id: int) -> None:
     async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "physician")
+        await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         result = await conn.execute(
             sql.EDUCATION_SOFT_DELETE, edu_id, physician_id
         )
@@ -452,7 +452,7 @@ async def export_physicians(q: PhysicianListQuery, org_id: int | None = None) ->
     args: list[Any] = []
     idx = 1
     if org_id is not None:
-        where += f" AND (org_id = ${idx} OR org_id IS NULL) "
+        where += f" AND (p.org_id = ${idx} OR p.org_id IS NULL) "
         args.append(org_id)
         idx += 1
     if q.keyword:
@@ -535,10 +535,10 @@ async def import_physicians(
             hire_date = _parse_date(row[9]) or date.today()
 
             async with db.transaction() as conn:
-                await db.set_user_context(conn, operator_id, None, "physician")
+                await db.set_user_context(conn, operator_id, None, "t_admin_physician")
                 await conn.execute(
                     """
-                    INSERT INTO physician (
+                    INSERT INTO t_admin_physician (
                         physician_code, practitioner_no, name, gender, birth_date,
                         dept_id, title_code, title_name, practice_scope,
                         status, hire_date, created_by, updated_by

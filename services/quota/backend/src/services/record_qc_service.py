@@ -1,7 +1,7 @@
 """病历内涵质控服务。
 
 融合 hospital-quality-platform 的 record_qc 模块。
-复用现有 department、sys_user 等基础表，新增 record_qc_tasks 表。
+复用现有 department、sys_user 等基础表，新增 t_quota_rec_qc 表。
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ async def get_stats(
             SUM(CASE WHEN rqt.status = '合格' THEN 1 ELSE 0 END) as qualified,
             SUM(CASE WHEN rqt.status = '需整改' THEN 1 ELSE 0 END) as need_fix,
             SUM(rqt.defect_count) as total_defects
-        FROM record_qc_tasks rqt
+        FROM t_quota_rec_qc rqt
         {where}
         """,
         *args,
@@ -91,7 +91,7 @@ async def get_stats(
             COUNT(*) as total,
             ROUND(AVG(rqt.score)::numeric, 1) as avg_score,
             SUM(CASE WHEN rqt.status = '需整改' THEN 1 ELSE 0 END) as need_fix
-        FROM record_qc_tasks rqt
+        FROM t_quota_rec_qc rqt
         JOIN department d ON d.id = rqt.department_id AND d.is_deleted = 0
         {where}
         GROUP BY d.id, d.dept_name
@@ -108,7 +108,7 @@ async def get_stats(
             qc_type,
             COUNT(*) as count,
             ROUND(AVG(rqt.score)::numeric, 1) as avg_score
-        FROM record_qc_tasks rqt
+        FROM t_quota_rec_qc rqt
         {where}
         GROUP BY rqt.qc_type
         ORDER BY count DESC
@@ -169,7 +169,7 @@ async def list_cases(
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM record_qc_tasks rqt {where}",
+        f"SELECT COUNT(*) as c FROM t_quota_rec_qc rqt {where}",
         *args,
     )
     total = int(count_row[0]["c"]) if count_row else 0
@@ -200,7 +200,7 @@ async def list_cases(
             su.real_name as qc_person,
             rqt.qc_date,
             rqt.status
-        FROM record_qc_tasks rqt
+        FROM t_quota_rec_qc rqt
         JOIN department d ON d.id = rqt.department_id AND d.is_deleted = 0
         LEFT JOIN sys_user su ON su.id = rqt.qc_person_id AND su.is_deleted = 0
         {where}
@@ -242,7 +242,7 @@ async def create_case(
 
     row = await db.fetch(
         """
-        INSERT INTO record_qc_tasks (
+        INSERT INTO t_quota_rec_qc (
             department_id, patient_name, record_type, qc_type,
             score, diagnosis_logic, treatment_rationality,
             record_timeliness, logic_consistency,
@@ -281,7 +281,7 @@ async def update_case(
     """更新内涵质控任务记录。"""
     # 先获取现有记录
     existing = await db.fetch(
-        "SELECT * FROM record_qc_tasks WHERE id = $1 AND is_deleted = 0",
+        "SELECT * FROM t_quota_rec_qc WHERE id = $1 AND is_deleted = 0",
         case_id,
     )
     if not existing:
@@ -357,7 +357,7 @@ async def update_case(
         return dict(existing)
 
     sql = f"""
-        UPDATE record_qc_tasks
+        UPDATE t_quota_rec_qc
         SET {', '.join(updates)}
         WHERE id = ${idx} AND is_deleted = 0
         RETURNING id, department_id, patient_name, record_type, qc_type,
@@ -374,7 +374,7 @@ async def update_case(
 async def delete_case(case_id: int) -> bool:
     """软删除内涵质控任务记录。"""
     result = await db.fetch(
-        "UPDATE record_qc_tasks SET is_deleted = 1, updated_at = NOW() WHERE id = $1 AND is_deleted = 0 RETURNING id",
+        "UPDATE t_quota_rec_qc SET is_deleted = 1, updated_at = NOW() WHERE id = $1 AND is_deleted = 0 RETURNING id",
         case_id,
     )
     return bool(result)

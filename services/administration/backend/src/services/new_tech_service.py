@@ -34,7 +34,7 @@ async def _gen_apply_no() -> str:
     from datetime import datetime as _dt
     today = _dt.now().strftime("%Y%m%d")
     seq = await db.fetchval(
-        "SELECT COUNT(*) FROM new_technology_apply WHERE apply_no LIKE $1 AND is_deleted = 0",
+        "SELECT COUNT(*) FROM t_admin_new_tech WHERE apply_no LIKE $1 AND is_deleted = 0",
         f"NT{today}%",
     )
     return f"NT{today}{seq + 1:04d}"
@@ -47,7 +47,7 @@ async def create_new_tech(req: NewTechCreate, user_id: int) -> dict:
         await db.set_user_context(conn, user_id, None, "new_tech")
         row = await conn.fetchrow(
             """
-            INSERT INTO new_technology_apply (
+            INSERT INTO t_admin_new_tech (
                 apply_no, title, tech_category, apply_physician_id, dept_id,
                 tech_description, literature_ref, risk_assessment,
                 expected_benefit, status, created_by, updated_by
@@ -117,7 +117,7 @@ async def list_new_techs(req: NewTechQuery) -> dict:
 async def update_new_tech(tech_id: int, req: NewTechUpdate, operator_id: int) -> dict:
     """审批流转：更新状态及相关字段。"""
     tech = await db.fetchrow(
-        "SELECT id, status FROM new_technology_apply WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_new_tech WHERE id = $1 AND is_deleted = 0",
         tech_id,
     )
     if not tech:
@@ -138,7 +138,7 @@ async def update_new_tech(tech_id: int, req: NewTechUpdate, operator_id: int) ->
         await db.set_user_context(conn, operator_id, None, "new_tech")
         await conn.execute(
             """
-            UPDATE new_technology_apply
+            UPDATE t_admin_new_tech
             SET status = $2,
                 committee_id = COALESCE($3, committee_id),
                 approved_by = COALESCE($4, approved_by),

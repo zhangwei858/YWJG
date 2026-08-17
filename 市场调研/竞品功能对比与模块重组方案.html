@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>竞品功能对比与模块重组方案</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #1e293b;
+      --text-muted: #64748b;
+      --accent: #3b82f6;
+      --accent-light: #eff6ff;
+      --green: #10b981;
+      --green-light: #ecfdf5;
+      --amber: #f59e0b;
+      --amber-light: #fffbeb;
+      --red: #ef4444;
+      --red-light: #fef2f2;
+      --indigo: #6366f1;
+      --indigo-light: #eef2ff;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      font-size: 14px;
+    }
+
+    /* ── Header ── */
+    .doc-header {
+      background: linear-gradient(135deg, #1e1b4b 0%, #312e81 60%, #4338ca 100%);
+      color: #fff;
+      padding: 48px 40px 40px;
+    }
+    .doc-header h1 {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: .5px;
+      margin-bottom: 8px;
+    }
+    .doc-header .meta {
+      font-size: 13px;
+      opacity: .7;
+    }
+    .doc-header .tag-row {
+      margin-top: 16px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .doc-header .tag {
+      background: rgba(255,255,255,.15);
+      border: 1px solid rgba(255,255,255,.25);
+      border-radius: 20px;
+      padding: 3px 12px;
+      font-size: 12px;
+      backdrop-filter: blur(4px);
+    }
+
+    /* ── Layout ── */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 32px 40px 60px;
+    }
+    .section {
+      margin-bottom: 36px;
+    }
+    .section-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: #1e1b4b;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .section-title .num {
+      width: 28px; height: 28px;
+      background: linear-gradient(135deg, #6366f1, #4f46e5);
+      color: #fff;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 13px; font-weight: 700;
+      flex-shrink: 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 14px;
+      background: #fafafa;
+    }
+    .card-body { padding: 0; }
+
+    /* ── Tables ── */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      padding: 10px 16px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: #f8fafc;
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: .04em;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #fafbff; }
+
+    /* ── Badges ── */
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-green { background: var(--green-light); color: #065f46; }
+    .badge-amber { background: var(--amber-light); color: #92400e; }
+    .badge-red   { background: var(--red-light);   color: #7f1d1d; }
+    .badge-blue  { background: var(--accent-light); color: #1e40af; }
+    .badge-indigo{ background: var(--indigo-light);color: #3730a3; }
+
+    /* ── Coverage grid ── */
+    .coverage-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 16px;
+    }
+    .coverage-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      transition: box-shadow .15s;
+    }
+    .coverage-card:hover { box-shadow: 0 4px 16px rgba(0,0,0,.08); }
+    .coverage-card .svc-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: #1e1b4b;
+      margin-bottom: 4px;
+    }
+    .coverage-card .svc定位 {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+    .coverage-card .feat-list {
+      list-style: none;
+      font-size: 13px;
+    }
+    .coverage-card .feat-list li {
+      padding: 4px 0;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .coverage-card .feat-list li::before {
+      content: '';
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      margin-top: 6px;
+      flex-shrink: 0;
+    }
+    .feat-done::before  { background: var(--green); }
+    .feat-partial::before{ background: var(--amber); }
+    .feat-missing::before{ background: var(--red);   }
+
+    /* ── Gap table highlights ── */
+    .gap-severity { width: 90px; }
+    .gap-feature { width: 220px; }
+    .gap-status  { width: 110px; }
+
+    /* ── Priority table ── */
+    .priority-p0 td:first-child { color: var(--red); font-weight: 700; }
+    .priority-p1 td:first-child { color: var(--amber); font-weight: 700; }
+    .priority-p2 td:first-child { color: var(--accent); font-weight: 700; }
+    .priority-p3 td:first-child { color: var(--text-muted); font-weight: 600; }
+
+    /* ── Restructure diagram ── */
+    .restructure-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 16px;
+    }
+    .restructure-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .restructure-card .rc-header {
+      padding: 14px 18px;
+      font-weight: 700;
+      font-size: 14px;
+      color: #fff;
+    }
+    .rc-blue   { background: linear-gradient(135deg, #3b82f6, #2563eb); }
+    .rc-indigo { background: linear-gradient(135deg, #6366f1, #4f46e5); }
+    .rc-emerald{ background: linear-gradient(135deg, #10b981, #059669); }
+    .rc-amber  { background: linear-gradient(135deg, #f59e0b, #d97706); }
+    .rc-slate  { background: linear-gradient(135deg, #64748b, #475569); }
+    .restructure-card .rc-body { padding: 14px 18px; font-size: 13px; }
+    .restructure-card .rc-body h4 {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      margin: 10px 0 6px;
+    }
+    .restructure-card .rc-body h4:first-child { margin-top: 0; }
+    .restructure-card .rc-body ul {
+      list-style: none;
+      padding: 0;
+    }
+    .restructure-card .rc-body ul li {
+      padding: 3px 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .rc-body .icon-add {
+      color: var(--green);
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .rc-body .icon-keep {
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .rc-body .icon-move {
+      color: var(--amber);
+      font-weight: 700;
+      font-size: 15px;
+    }
+
+    /* ── Conclusion ── */
+    .conclusion-box {
+      background: linear-gradient(135deg, #1e1b4b, #312e81);
+      border-radius: 12px;
+      padding: 28px 32px;
+      color: #fff;
+    }
+    .conclusion-box h3 {
+      font-size: 16px;
+      margin-bottom: 16px;
+      font-weight: 700;
+    }
+    .conclusion-box ol {
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .conclusion-box li {
+      font-size: 14px;
+      opacity: .92;
+      line-height: 1.7;
+    }
+    .conclusion-box li strong {
+      color: #c7d2fe;
+    }
+
+    /* ── Warning callout ── */
+    .callout {
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .callout-icon { font-size: 18px; flex-shrink: 0; margin-top: 1px; }
+    .callout-warn {
+      background: var(--amber-light);
+      border: 1px solid #fde68a;
+      color: #92400e;
+    }
+    .callout-info {
+      background: var(--accent-light);
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+    }
+    .callout-success {
+      background: var(--green-light);
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 768px) {
+      .container { padding: 20px; }
+      .doc-header { padding: 32px 20px 28px; }
+      .coverage-grid, .restructure-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ════════════════════ HEADER ════════════════════ -->
+<div class="doc-header">
+  <h1>竞品功能对比与模块重组方案</h1>
+  <div class="meta">编制日期：2026-08-13　|　适用对象：产品部内部核对</div>
+  <div class="tag-row">
+    <span class="tag">医院医务监管系统</span>
+    <span class="tag">竞品对比分析</span>
+    <span class="tag">模块重组建议</span>
+    <span class="tag">v1.0</span>
+  </div>
+</div>
+
+<div class="container">
+
+  <!-- ════════════════════ 一、现有服务盘点 ════════════════════ -->
+  <div class="section">
+    <div class="section-title"><span class="num">一</span>现有系统服务盘点</div>
+    <div class="coverage-grid">
+
+      <div class="coverage-card">
+        <div class="svc-name">cooperation-main</div>
+        <div class="svc定位">协同枢纽 / 院领导驾驶舱</div>
+        <ul class="feat-list">
+          <li class="feat-done"><span>院领导驾驶舱</span></li>
+          <li class="feat-done"><span>KPI卡片 + 趋势图 + 资质预警</span></li>
+          <li class="feat-done"><span>全局搜索 + 待办聚合</span></li>
+          <li class="feat-done"><span>组织架构 / 日志审计 / 登录</span></li>
+        </ul>
+      </div>
+
+      <div class="coverage-card">
+        <div class="svc-name">administration</div>
+        <div class="svc定位">医务行政 / 医师全生命周期管理</div>
+        <ul class="feat-list">
+          <li class="feat-done">医师档案管理</li>
+          <li class="feat-done">依法执业动态授权（处方/抗菌/手术分级）</li>
+          <li class="feat-done">排班管理</li>
+          <li class="feat-done">会诊管理</li>
+          <li class="feat-done">不良事件上报</li>
+          <li class="feat-done">三级查房</li>
+          <li class="feat-done">合理用药监管</li>
+          <li class="feat-done">督导检查</li>
+          <li class="feat-done">医德医风 / 通知公告 / 制度文档</li>
+          <li class="feat-partial">质控预警（仅列表+处理，缺RCA分析）</li>
+          <li class="feat-missing">MDT管理 / 重点授权 / 医师考核 / 委员会管理 / 新技术准入 / 培训考试</li>
+        </ul>
+      </div>
+
+      <div class="coverage-card">
+        <div class="svc-name">quota</div>
+        <div class="svc定位">质量考核 / 等级评审 / 数据决策</div>
+        <ul class="feat-list">
+          <li class="feat-done">病案首页质控（甲乙丙级+缺陷分析）</li>
+          <li class="feat-done">病历内涵质控（4维度评分+雷达图）</li>
+          <li class="feat-done">医院等级评审（100+条款）</li>
+          <li class="feat-done">三级公立医院绩效考核（4大维度）</li>
+          <li class="feat-done">运营决策分析（DRG病组/科室/国考）</li>
+          <li class="feat-missing">16项质量指标完整监控体系</li>
+        </ul>
+      </div>
+
+      <div class="coverage-card">
+        <div class="svc-name">bern-drg</div>
+        <div class="svc定位">DRG分组专业分析</div>
+        <ul class="feat-list">
+          <li class="feat-done">DRG查询</li>
+          <li class="feat-done">手术级别查询</li>
+          <li class="feat-done">质量分析看板</li>
+          <li class="feat-missing">入组异常行为分析</li>
+          <li class="feat-missing">病组费用/权重/标准成本对比</li>
+          <li class="feat-missing">病例明细分页查询</li>
+        </ul>
+      </div>
+
+      <div class="coverage-card">
+        <div class="svc-name">uaca-pre</div>
+        <div class="svc定位">统一权限与基础配置（基础设施服务）</div>
+        <ul class="feat-list">
+          <li class="feat-done">用户管理</li>
+          <li class="feat-done">角色权限</li>
+          <li class="feat-done">数据字典</li>
+          <li class="feat-done">系统配置 / 日志审计</li>
+        </ul>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ════════════════════ 二、竞品覆盖矩阵 ════════════════════ -->
+  <div class="section">
+    <div class="section-title"><span class="num">二</span>竞品功能 vs 我方覆盖矩阵</div>
+    <div class="callout callout-info">
+      <span class="callout-icon">💡</span>
+      <span>对照竞品功能总览（21个设计稿模块），逐项核查我方已实现、部分实现、完全缺失的功能，缺口等级分为：✅完整 / 🟡部分 / 🔴缺失。</span>
+    </div>
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th class="gap-feature">竞品模块</th>
+            <th>功能点</th>
+            <th>我方现状</th>
+            <th class="gap-severity">缺口等级</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td rowspan="2"><strong>0 质控驾驶舱</strong></td>
+            <td>院级质量看板</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+          <tr>
+            <td>16项质量指标总览</td>
+            <td>cooperation-main有KPI但非标准化指标体系</td>
+            <td><span class="badge badge-amber">🟡 部分缺失</span></td>
+          </tr>
+          <tr>
+            <td rowspan="3"><strong>1 医务管理</strong></td>
+            <td>医师档案 / 依法执业授权 / 排班 / 会诊 / 制度文档</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+          <tr>
+            <td>重点授权 / 医师考核 / MDT / 委员会管理 / 新技术准入</td>
+            <td>均未实现</td>
+            <td><span class="badge badge-red">🔴 严重缺失</span></td>
+          </tr>
+          <tr>
+            <td>培训考试中心 / 满意度调查</td>
+            <td>均未实现</td>
+            <td><span class="badge badge-red">🔴 严重缺失</span></td>
+          </tr>
+          <tr>
+            <td rowspan="2"><strong>1.1 医疗质量管理</strong></td>
+            <td>核心制度执行（18项）</td>
+            <td>未实现</td>
+            <td><span class="badge badge-red">🔴 严重缺失</span></td>
+          </tr>
+          <tr>
+            <td>专项质量检查 / 核心记录本 / 督查模板维护</td>
+            <td>未实现</td>
+            <td><span class="badge badge-red">🔴 严重缺失</span></td>
+          </tr>
+          <tr>
+            <td rowspan="2"><strong>2.1 医疗安全管理</strong></td>
+            <td>不良事件管理（基础功能）</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-amber">🟡 RCA分析等缺失</span></td>
+          </tr>
+          <tr>
+            <td>医疗纠纷管理 / 医疗风险管理（AI预警）</td>
+            <td>完全未实现</td>
+            <td><span class="badge badge-red">🔴 严重缺失</span></td>
+          </tr>
+          <tr>
+            <td><strong>2.2 预警管理</strong></td>
+            <td>三级预警列表与闭环处理</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+          <tr>
+            <td><strong>3 bern-drg</strong></td>
+            <td>病组分析 / DRG查询</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+          <tr>
+            <td></td>
+            <td>入组异常行为分析</td>
+            <td>未实现</td>
+            <td><span class="badge badge-amber">🟡 部分缺失</span></td>
+          </tr>
+          <tr>
+            <td><strong>4.1 病案首页质控</strong></td>
+            <td>首页质控概览 / 缺陷分析 / 病例明细</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+          <tr>
+            <td><strong>4.2 病历内涵质控</strong></td>
+            <td>内涵评分 / 雷达图 / 科室排名 / 病例明细</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+          <tr>
+            <td><strong>4.3 等级评审</strong></td>
+            <td>评审概览 / 章节统计 / 100+评审条款</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+          <tr>
+            <td><strong>4.4 绩效考核</strong></td>
+            <td>医疗质量/运营效率/持续发展/满意度</td>
+            <td><span class="badge badge-green">✓ 已实现</span></td>
+            <td><span class="badge badge-green">✅ 完整</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ════════════════════ 三、核心问题诊断 ════════════════════ -->
+  <div class="section">
+    <div class="section-title"><span class="num">三</span>核心问题诊断</div>
+    <div class="card">
+      <div class="card-body" style="padding: 24px 28px; display: flex; flex-direction: column; gap: 16px;">
+        <div class="callout callout-warn">
+          <span class="callout-icon">⚠️</span>
+          <div>
+            <strong>问题一：架构正确，功能填充不足</strong><br>
+            5服务骨架和前后端分离架构方向合理，uaca-pre基础设施层、cooperation-main驾驶舱层定位清晰。但administration内部大量功能点未实现，导致整体功能缺口集中在医务行政侧。
+          </div>
+        </div>
+        <div class="callout callout-warn">
+          <span class="callout-icon">⚠️</span>
+          <div>
+            <strong>问题二：bern-drg 与 quota 存在职责重叠</strong><br>
+            DRG相关功能分散在bern-drg和quota（medical_analytics）两个服务中，医疗分析数据源混乱。需要明确分工：quota负责"用数据说话"（指标、考核、分析展示），bern-drg专注"DRG分组技术"（入组、病组、权重计算）。
+          </div>
+        </div>
+        <div class="callout callout-warn">
+          <span class="callout-icon">⚠️</span>
+          <div>
+            <strong>问题三：缺少多个高价值模块</strong><br>
+            MDT管理、核心制度执行、培训考试、医疗纠纷管理、医疗风险AI预警均为空白，其中医疗纠纷和风险管理是竞品的差异化竞争力所在。
+          </div>
+        </div>
+        <div class="callout callout-info">
+          <span class="callout-icon">ℹ️</span>
+          <div>
+            <strong>问题四：指标监控体系不完整</strong><br>
+            竞品有16项质量指标的标准监控体系（效率/质量/安全/药事/护理/服务六大类），我方仅有国考指标的局部实现，缺乏统一的指标定义、趋势追踪和达标判定能力。
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════════════════════ 四、模块重组方案 ════════════════════ -->
+  <div class="section">
+    <div class="section-title"><span class="num">四</span>服务架构重组方案</div>
+    <div class="callout callout-success">
+      <span class="callout-icon">✅</span>
+      <span><strong>核心原则：</strong>保持5服务架构不变，重新调整各服务职责边界与功能归属，补齐空白功能，消除服务间重叠。</span>
+    </div>
+    <div class="restructure-grid">
+
+      <!-- 服务一 -->
+      <div class="restructure-card">
+        <div class="rc-header rc-blue">服务一：cooperation-main</div>
+        <div class="rc-body">
+          <h4>定位</h4>
+          <p>全院级统一入口 + 领导驾驶舱 + 跨服务聚合中心</p>
+          <h4>保留</h4>
+          <ul>
+            <li><span class="icon-keep">●</span> Portal 门户页</li>
+            <li><span class="icon-keep">●</span> LeaderDashboard 领导驾驶舱</li>
+            <li><span class="icon-keep">●</span> 全局搜索 / 待办中心</li>
+            <li><span class="icon-keep">●</span> auth_org / institutions / audit_logs / login</li>
+          </ul>
+          <h4>新增</h4>
+          <ul>
+            <li><span class="icon-add">+</span> 全院16项质量指标总览（从quota聚合）</li>
+            <li><span class="icon-add">+</span> 跨服务待办事项中心（审批/处理汇总）</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 服务二 -->
+      <div class="restructure-card">
+        <div class="rc-header rc-indigo">服务二：administration</div>
+        <div class="rc-body">
+          <h4>定位</h4>
+          <p>医师全生命周期管理 + 医疗核心业务（最大缺口区）</p>
+          <h4>保留现有</h4>
+          <ul>
+            <li><span class="icon-keep">●</span> 医师档案 / 资质授权 / 排班 / 会诊</li>
+            <li><span class="icon-keep">●</span> 不良事件 / 三级查房 / 合理用药</li>
+            <li><span class="icon-keep">●</span> 督导检查 / 医德医风 / 通知公告 / 制度</li>
+          </ul>
+          <h4>新增补齐（P0/P1）</h4>
+          <ul>
+            <li><span class="icon-add">+</span> MDT管理（申请→审批→讨论→随访）</li>
+            <li><span class="icon-add">+</span> 核心制度执行（18项）</li>
+            <li><span class="icon-add">+</span> 重点授权（重大手术/输血/非计划再手术）</li>
+            <li><span class="icon-add">+</span> 医师考核管理（年度评价/轮转/记分）</li>
+            <li><span class="icon-add">+</span> 委员会管理</li>
+            <li><span class="icon-add">+</span> 新技术准入全流程</li>
+            <li><span class="icon-add">+</span> 培训考试中心（课程/题库/考试/成绩）</li>
+            <li><span class="icon-add">+</span> 医疗纠纷管理（投诉→调查→调解→诉讼→归档）</li>
+            <li><span class="icon-add">+</span> 医疗风险管理（AI风险预警+干预闭环）</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 服务三 -->
+      <div class="restructure-card">
+        <div class="rc-header rc-emerald">服务三：quota</div>
+        <div class="rc-body">
+          <h4>定位</h4>
+          <p>病历质控 + 等级评审 + 绩效考核 + 医疗数据分析</p>
+          <h4>保留现有</h4>
+          <ul>
+            <li><span class="icon-keep">●</span> 病案首页质控</li>
+            <li><span class="icon-keep">●</span> 病历内涵质控</li>
+            <li><span class="icon-keep">●</span> 等级评审</li>
+            <li><span class="icon-keep">●</span> 三级公立医院绩效考核</li>
+          </ul>
+          <h4>调整</h4>
+          <ul>
+            <li><span class="icon-move">→</span> 接收bern-drg迁入的DRG相关接口（作为数据源）</li>
+          </ul>
+          <h4>新增</h4>
+          <ul>
+            <li><span class="icon-add">+</span> 指标监控中心（16项质量指标+趋势+对比+达标判定）</li>
+            <li><span class="icon-add">+</span> 单病种质量管理</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 服务四 -->
+      <div class="restructure-card">
+        <div class="rc-header rc-amber">服务四：bern-drg</div>
+        <div class="rc-body">
+          <h4>定位</h4>
+          <p>专注DRG分组技术与病案数据深度分析</p>
+          <h4>保留现有</h4>
+          <ul>
+            <li><span class="icon-keep">●</span> DRG查询</li>
+            <li><span class="icon-keep">●</span> 手术级别查询</li>
+            <li><span class="icon-keep">●</span> 质量分析看板</li>
+          </ul>
+          <h4>调整</h4>
+          <ul>
+            <li><span class="icon-move">→</span> 从quota的medical_analytics接收DRG相关数据接口</li>
+          </ul>
+          <h4>新增</h4>
+          <ul>
+            <li><span class="icon-add">+</span> 入组异常行为分析（超限定/超限操作/DICOM异常）</li>
+            <li><span class="icon-add">+</span> 病组分析深化（12病组费用/权重/标准成本对比）</li>
+            <li><span class="icon-add">+</span> 病例明细分页查询</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 服务五 -->
+      <div class="restructure-card">
+        <div class="rc-header rc-slate">服务五：uaca-pre</div>
+        <div class="rc-body">
+          <h4>定位</h4>
+          <p>统一权限与基础配置（基础设施服务，保持不变）</p>
+          <h4>保留</h4>
+          <ul>
+            <li><span class="icon-keep">●</span> 用户管理</li>
+            <li><span class="icon-keep">●</span> 角色权限</li>
+            <li><span class="icon-keep">●</span> 数据字典</li>
+            <li><span class="icon-keep">●</span> 系统配置 / 日志审计</li>
+          </ul>
+          <h4>职责说明</h4>
+          <p style="font-size:12px;color:var(--text-muted);margin-top:6px;">所有业务服务共享此服务提供的基础能力，不承载业务逻辑。</p>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ════════════════════ 五、新增模块优先级 ════════════════════ -->
+  <div class="section">
+    <div class="section-title"><span class="num">五</span>新增模块开发优先级</div>
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:60px">优先级</th>
+            <th>模块</th>
+            <th style="width:120px">归属服务</th>
+            <th>功能说明</th>
+          </tr>
+        </thead>
+        <tbody class="priority-p0">
+          <tr>
+            <td>P0</td>
+            <td><strong>医疗纠纷管理</strong></td>
+            <td>administration</td>
+            <td>投诉登记→上级转办→院内调查→医调委→医学会→司法诉讼→归档全流程；含赔付管理与风险人员黑名单</td>
+          </tr>
+          <tr>
+            <td>P0</td>
+            <td><strong>核心制度执行</strong></td>
+            <td>administration</td>
+            <td>首诊负责/三级查房/会诊/分级护理/值班交接/疑难讨论/危重抢救/术前讨论/死亡讨论/查对/手术安全核查/手术分级/新技术准入/危急值报告/病历管理/抗菌药物分级/临床用血/信息安全共18项</td>
+          </tr>
+          <tr>
+            <td>P0</td>
+            <td><strong>MDT管理</strong></td>
+            <td>administration</td>
+            <td>MDT会诊申请→多级审批→讨论过程记录→诊后随访，三甲评审必查项</td>
+          </tr>
+        </tbody>
+        <tbody class="priority-p1">
+          <tr>
+            <td>P1</td>
+            <td><strong>培训考试中心</strong></td>
+            <td>administration</td>
+            <td>课程管理/课后习题/在线学习/自动阅卷/题库分类/卷库管理/成绩统计</td>
+          </tr>
+          <tr>
+            <td>P1</td>
+            <td><strong>指标监控中心</strong></td>
+            <td>quota</td>
+            <td>16项质量指标（效率/质量/安全/药事/护理/服务六大类）完整体系：列表+趋势+科室对比+达标判定三态</td>
+          </tr>
+          <tr>
+            <td>P1</td>
+            <td><strong>入组异常分析</strong></td>
+            <td>bern-drg</td>
+            <td>超限定药品/超限操作/DICOM入组异常等DRG深入应用的必然延伸</td>
+          </tr>
+        </tbody>
+        <tbody class="priority-p2">
+          <tr>
+            <td>P2</td>
+            <td><strong>医疗风险管理</strong></td>
+            <td>administration</td>
+            <td>风险预警模型（参数/权重/分值配置）+ AI自主学习 + 患者360画像 + 干预闭环，竞品差异化竞争力</td>
+          </tr>
+          <tr>
+            <td>P2</td>
+            <td><strong>医师考核管理</strong></td>
+            <td>administration</td>
+            <td>年度技术评价/新职工轮转考核/返聘考核/日常行为记分/综合记分规则</td>
+          </tr>
+          <tr>
+            <td>P2</td>
+            <td><strong>新技术准入管理</strong></td>
+            <td>administration</td>
+            <td>立项→委员会审批→医师授权→阶段性考察→评定全流程</td>
+          </tr>
+        </tbody>
+        <tbody class="priority-p3">
+          <tr>
+            <td>P3</td>
+            <td><strong>委员会管理</strong></td>
+            <td>administration</td>
+            <td>各类委员会信息/工作计划/会议记录管理</td>
+          </tr>
+          <tr>
+            <td>P3</td>
+            <td><strong>满意度调查</strong></td>
+            <td>administration</td>
+            <td>问卷配置/填写/数据分析，门诊患者/住院患者/医务人员三类</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ════════════════════ 六、关键结论 ════════════════════ -->
+  <div class="section">
+    <div class="section-title"><span class="num">六</span>关键结论</div>
+    <div class="conclusion-box">
+      <h3>核心结论</h3>
+      <ol>
+        <li><strong>架构不需要大改。</strong>5服务拆分方向正确，uaca-pre基础设施层、cooperation-main驾驶舱层定位清晰，建议在当前骨架上继续填充功能。</li>
+        <li><strong>administration 是最大缺口。</strong>竞品医务管理占了近一半功能点，我方重点授权、MDT、医师考核、委员会管理、新技术准入、培训考试、医疗纠纷等均为空白，建议作为下一期开发重点。</li>
+        <li><strong>bern-drg与quota需明确分工。</strong>quota负责"用数据说话"（指标、考核、分析展示），bern-drg专注"DRG分组技术"（入组、病组、权重），两者数据通过统一API聚合，消除重叠。</li>
+        <li><strong>医疗纠纷和风险管理是差异化关键。</strong>这两个模块是竞品独有优势功能，如我方要在市场形成竞争力，应优先投入资源。</li>
+        <li><strong>指标监控是基础能力建设。</strong>16项质量指标的标准化监控体系是所有上层分析的基石，应在quota服务中优先完成，为驾驶舱和各业务服务提供统一数据源。</li>
+      </ol>
+    </div>
+  </div>
+
+</div>
+
+</body>
+</html>

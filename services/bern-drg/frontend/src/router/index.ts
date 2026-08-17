@@ -6,12 +6,6 @@ import { setupGuards } from './guards'
 
 const routes: RouteRecordRaw[] = [
   {
-    path: '/login',
-    name: 'Login',
-    component: () => import('@/views/Login.vue'),
-    meta: { public: true, title: '登录' },
-  },
-  {
     path: '/',
     component: () => import('@/components/Layout/AppLayout.vue'),
     redirect: '/drg-query',
@@ -63,7 +57,7 @@ const routes: RouteRecordRaw[] = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 })
 

@@ -63,7 +63,7 @@ async def list_mdts(page: int = 1, page_size: int = 10,
         args.append(f"%{keyword}%"); idx += 1
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM mdt_consultation c WHERE c.is_deleted = 0{where}", *args
+        f"SELECT COUNT(*) FROM t_admin_mdt c WHERE c.is_deleted = 0{where}", *args
     )
 
     offset = (page - 1) * page_size
@@ -109,7 +109,7 @@ async def get_mdt(mdt_id: int) -> dict:
 async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int) -> dict:
     """审批 MDT 申请。"""
     mdt = await db.fetchrow(
-        "SELECT id, status FROM mdt_consultation WHERE id = $1 AND is_deleted = 0", mdt_id,
+        "SELECT id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
     )
     if not mdt:
         raise NotFoundError("MDT 会诊不存在")
@@ -121,7 +121,7 @@ async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int) -> dict:
         await db.set_user_context(conn, operator_id, None, "mdt")
         await conn.execute(
             """
-            UPDATE mdt_consultation
+            UPDATE t_admin_mdt
             SET status = $2::smallint, updated_by = $3, updated_at = NOW()
             WHERE id = $1 AND is_deleted = 0
             """,
@@ -134,7 +134,7 @@ async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int) -> dict:
 async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
     """添加 MDT 参与人员。"""
     mdt = await db.fetchrow(
-        "SELECT id, status FROM mdt_consultation WHERE id = $1 AND is_deleted = 0", mdt_id,
+        "SELECT id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
     )
     if not mdt:
         raise NotFoundError("MDT 会诊不存在")
@@ -143,7 +143,7 @@ async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
 
     # 校验医师存在
     doc = await db.fetchrow(
-        "SELECT id, name FROM physician WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
         req.physician_id,
     )
     if not doc:
@@ -151,7 +151,7 @@ async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
 
     # 检查是否已添加
     exists = await db.fetchval(
-        "SELECT id FROM mdt_consultation_member WHERE mdt_consultation_id = $1 AND physician_id = $2 AND is_deleted = 0",
+        "SELECT id FROM t_admin_mdt_member WHERE mdt_consultation_id = $1 AND physician_id = $2 AND is_deleted = 0",
         mdt_id, req.physician_id,
     )
     if exists:
@@ -159,7 +159,7 @@ async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
 
     # 获取医师所在科室
     dept_id = await db.fetchval(
-        "SELECT dept_id FROM physician WHERE id = $1 AND is_deleted = 0", req.physician_id,
+        "SELECT dept_id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0", req.physician_id,
     ) or 0
 
     async with db.transaction() as conn:
@@ -175,7 +175,7 @@ async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
 async def complete_mdt(mdt_id: int, req: MdtComplete, operator_id: int) -> dict:
     """完成 MDT 会诊。"""
     mdt = await db.fetchrow(
-        "SELECT id, status FROM mdt_consultation WHERE id = $1 AND is_deleted = 0", mdt_id,
+        "SELECT id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
     )
     if not mdt:
         raise NotFoundError("MDT 会诊不存在")

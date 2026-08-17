@@ -28,8 +28,8 @@ async def list_residency(req: ResidencyQuery) -> dict:
 
     total = await db.fetchval(
         f"""
-        SELECT COUNT(*) FROM residency_total r
-        LEFT JOIN physician p ON r.physician_id = p.id AND p.is_deleted = 0
+        SELECT COUNT(*) FROM t_admin_residency r
+        LEFT JOIN t_admin_physician p ON r.physician_id = p.id AND p.is_deleted = 0
         {where}
         """,
         *args,
@@ -42,8 +42,8 @@ async def list_residency(req: ResidencyQuery) -> dict:
                r.approve_comment, r.approved_by, r.approved_at, r.created_at,
                p.name AS physician_name, p.physician_code, d.dept_name,
                u.real_name AS approver_name
-        FROM residency_total r
-        LEFT JOIN physician p ON r.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_residency r
+        LEFT JOIN t_admin_physician p ON r.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON r.dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN sys_user u ON r.approved_by = u.id
         {where}
@@ -65,20 +65,20 @@ async def apply_residency(req: ResidencyApply, user_id: int) -> dict:
         await db.set_user_context(conn, user_id, None, "residency")
         row = await conn.fetchrow(
             """
-            INSERT INTO residency_total (physician_id, dept_id, start_date, end_date, status, created_by)
+            INSERT INTO t_admin_residency (physician_id, dept_id, start_date, end_date, status, created_by)
             VALUES ($1, $2, $3, $4, 0, $5)
             RETURNING id
             """,
             req.physician_id, req.dept_id, req.start_date, req.end_date, user_id,
         )
-    logger.info("住院总申请: id=%s physician=%s", row["id"], req.physician_id)
+    logger.info("住院总申请: id=%s t_admin_physician=%s", row["id"], req.physician_id)
     return {"residency_id": row["id"], "status": 0, "status_name": "待审批"}
 
 
 async def approve_residency(residency_id: int, req: ResidencyApprove, user_id: int) -> dict:
     """审批住院总申请。"""
     item = await db.fetchrow(
-        "SELECT id, status FROM residency_total WHERE id = $1 AND is_deleted = 0", residency_id,
+        "SELECT id, status FROM t_admin_residency WHERE id = $1 AND is_deleted = 0", residency_id,
     )
     if not item:
         raise NotFoundError("住院总申请不存在")
@@ -90,7 +90,7 @@ async def approve_residency(residency_id: int, req: ResidencyApprove, user_id: i
         # 注：status 列为 SMALLINT，显式 cast 避免类型推断冲突
         await conn.execute(
             """
-            UPDATE residency_total SET status = $2::smallint, approve_comment = $3, approved_by = $4,
+            UPDATE t_admin_residency SET status = $2::smallint, approve_comment = $3, approved_by = $4,
                 approved_at = NOW(), updated_by = $5, updated_at = NOW()
             WHERE id = $1
             """,

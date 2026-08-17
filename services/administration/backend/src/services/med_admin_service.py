@@ -16,13 +16,13 @@ async def get_modules() -> dict[str, Any]:
     """获取医务管理功能模块清单。"""
     # 模块列表
     modules = await db.fetch(
-        "SELECT * FROM medical_admin_modules ORDER BY version, sort_order"
+        "SELECT * FROM t_admin_mod_modules ORDER BY version, sort_order"
     )
     module_list = [dict(r) for r in modules]
 
     # 功能子项
     functions = await db.fetch(
-        "SELECT * FROM medical_admin_functions ORDER BY module_id, sort_order"
+        "SELECT * FROM t_admin_mod_functions ORDER BY module_id, sort_order"
     )
     func_list = [dict(r) for r in functions]
 
@@ -78,7 +78,7 @@ async def get_module_activities(
 ) -> dict[str, Any]:
     """获取模块活动数据。"""
     mod = await db.fetch(
-        "SELECT id, module_name FROM medical_admin_modules WHERE module_index=$1 AND version=$2",
+        "SELECT id, module_name FROM t_admin_mod_modules WHERE module_index=$1 AND version=$2",
         module_index, version,
     )
     if not mod:
@@ -96,7 +96,7 @@ async def get_module_activities(
     where += " AND is_deleted = 0"
 
     activities = await db.fetch(
-        f"SELECT * FROM medical_admin_activities {where} ORDER BY created_date DESC",
+        f"SELECT * FROM t_admin_mod_activities {where} ORDER BY created_date DESC",
         *args,
     )
     act_list = [dict(r) for r in activities]

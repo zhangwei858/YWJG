@@ -108,7 +108,7 @@
 
         <div class="demo-hint">
           <el-alert
-            title="Demo 账号：user_admin / Test@123"
+            title="演示环境请使用管理员账号登录（详见项目文档）"
             type="info"
             :closable="false"
             show-icon
@@ -144,13 +144,32 @@ const tabs = [
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 const form = reactive({
-  username: 'user_admin',
-  password: 'Test@123',
+  username: '',
+  password: '',
 })
 
 const rules: FormRules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+}
+
+/**
+ * 登录成功后的跳转目标解析：
+ * - 门户内部路径（router 有匹配）→ SPA 内跳转
+ * - 子服务地址（生产网关同源子路径 / 开发 localhost 端口）→ 整页跳转
+ * - 其他外域 → 拒绝（防钓鱼跳转），回门户首页
+ */
+function resolveRedirect(raw: unknown, done: (path?: string) => void): void {
+  if (typeof raw !== 'string' || !raw) { done(); return }
+  try {
+    const u = new URL(raw, window.location.origin)
+    const trusted = u.origin === window.location.origin
+      || u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+    if (!trusted) { done(); return }
+    if (u.origin !== window.location.origin) { window.location.href = u.toString(); return }
+    const path = u.pathname + u.search + u.hash
+    if (router.resolve(path).matched.length) { done(path) } else { window.location.href = path }
+  } catch { done() }
 }
 
 async function handleLogin() {
@@ -160,7 +179,7 @@ async function handleLogin() {
     loading.value = true
     await auth.login(form)
     ElMessage.success(`欢迎回来，${auth.user?.real_name}`)
-    router.push((route.query.redirect as string) || '/')
+    resolveRedirect(route.query.redirect, (path?: string) => router.push(path || '/'))
   } catch { /* 错误已在拦截器提示 */ }
   finally { loading.value = false }
 }

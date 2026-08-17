@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { User, Check, Warning, FullScreen } from '@element-plus/icons-vue'
 import { getWardRoundStats, getWardRoundCases, type WardRoundStats, type WardRoundCase } from '@/api/wardRounds'
@@ -233,7 +233,12 @@ function handleSortChange({ prop, order }: { prop: string; order: string }) {
 
 onMounted(() => { Promise.all([loadStats(), loadCases()]) })
 watch(() => stats.value.length, () => { nextTick(() => renderChart()) })
-window.addEventListener('resize', () => chart.value?.resize())
+const handleResize = () => chart.value?.resize()
+window.addEventListener('resize', handleResize)
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  chart.value?.dispose(); chart.value = null
+})
 </script>
 
 <style scoped>

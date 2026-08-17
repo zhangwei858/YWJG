@@ -123,7 +123,7 @@ async def list_department_physicians(dept_id: int) -> list[dict]:
 
 
 async def get_department_summary() -> list[dict]:
-    """获取所有科室的医师统计（来自 v_dept_physician_summary 视图）。"""
+    """获取所有科室的医师统计。"""
     rows = await db.fetch(sql.DEPARTMENT_SUMMARY)
     return [
         {

@@ -43,7 +43,7 @@ export function logout(refreshToken: string): Promise<void> {
   return request.post('/auth/logout', { refresh_token: refreshToken }) as any
 }
 
-export function refreshToken(refreshToken: string): Promise<{ access_token: string; expires_in: number }> {
+export function refreshToken(refreshToken: string): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
   return request.post('/auth/refresh', { refresh_token: refreshToken }) as any
 }
 

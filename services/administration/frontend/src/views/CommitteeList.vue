@@ -137,6 +137,7 @@ import {
   type CommitteeDetail,
   type CommitteeCreateData,
 } from '@/api/committee'
+import { listPhysicians } from '@/api/physician'
 
 const router = useRouter()
 
@@ -249,7 +250,7 @@ function viewMeetings(id: number, name: string) {
 
 async function loadPhysicians() {
   try {
-    const res: any = await (await fetch(`${(import.meta as any).env?.VITE_API_BASE || '/api/v1/admin'}/physicians?page=1&page_size=500`)).json()
+    const res: any = await listPhysicians({ page: 1, page_size: 500 })
     physicians.value = (res?.items || []).map((p: any) => ({ id: p.id, name: p.name }))
   } catch {
     // 静默失败

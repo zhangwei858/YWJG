@@ -255,14 +255,16 @@ function openService(s: Svc) {
   const token = localStorage.getItem('access_token')
   if (!token) { ElMessage.warning('请先登录'); router.push('/login'); return }
 
-  const u = new URL(s.url)
+  // 支持相对地址（生产统一网关子路径，如 /admin/）与绝对地址（开发 localhost:300X）
+  const u = new URL(s.url, window.location.origin)
   // 通过 postMessage 安全传递 token（不经过 URL）：
-  // 立即首发一条，此后每 500ms 重发，直到子应用确认接收（其路由守卫等待窗口内到达即可）
-  const refreshToken = localStorage.getItem('refresh_token') || ''
+  // 立即首发一条，此后每 500ms 重发直到子窗口关闭。
+  // 每次发送都重读 localStorage 最新值——门户静默刷新（token 轮换）后，
+  // 子窗口才能收到新 token，避免轮换分歧导致子窗口会话被吊销
   const sendAuth = (win: Window) => {
     try {
       win.postMessage(
-        { type: 'SSO_AUTH', token, refresh_token: refreshToken, username: auth.user?.username || '', real_name: auth.user?.real_name || '' },
+        { type: 'SSO_AUTH', token: localStorage.getItem('access_token') || token, refresh_token: localStorage.getItem('refresh_token') || '', username: auth.user?.username || '', real_name: auth.user?.real_name || '' },
         u.origin,
       )
     } catch {}
@@ -310,7 +312,8 @@ async function loadDashboard() {
       getLeaderDashboard(),
       getAlerts({ limit: 20 }),
     ])
-    const d = dashRes?.data || {}
+    // 拦截器已解包 response.data.data，这里拿到的直接是业务数据
+    const d = dashRes || {}
     kpiValue.value = d.kpi || { credential_compliance_rate: 0, supervision_pass_rate: 0 }
     credentialAlerts.value = d.credential_alerts || { urgent: 0, warning: 0, notice: 0 }
     
@@ -323,7 +326,8 @@ async function loadDashboard() {
     nextTick(() => { initIncidentChart() })
     
     // 预警列表
-    alerts.value = (alertRes?.data || []).slice(0, 8).map((a: any) => ({
+    // alertRes 同样已被拦截器解包为数组本身
+    alerts.value = (Array.isArray(alertRes) ? alertRes : []).slice(0, 8).map((a: any) => ({
       id: a.alert_id,
       title: a.title,
       dept: a.dept_name || '未知科室',

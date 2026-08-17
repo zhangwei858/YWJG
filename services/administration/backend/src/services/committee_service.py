@@ -6,7 +6,7 @@ from typing import Any
 
 from ..core.exceptions import NotFoundError
 from ..database import db
-from ..schemas.committee import (
+from src.schemas.committee import (
     CommitteeCreate,
     CommitteeMeetingCreate,
     CommitteeMeetingQuery,
@@ -23,10 +23,10 @@ MEETING_TYPE_MAP: dict[str, str] = {"regular": "定期", "special": "临时"}
 async def create_committee(req: CommitteeCreate, creator_id: int) -> dict:
     """创建委员会。"""
     async with db.transaction() as conn:
-        await db.set_user_context(conn, creator_id, None, "committee")
+        await db.set_user_context(conn, creator_id, None, "t_admin_committee")
         row = await conn.fetchrow(
             """
-            INSERT INTO committee (
+            INSERT INTO t_admin_committee (
                 committee_code, committee_name, committee_type, description,
                 chair_id, meeting_cycle, quorum_count, status, created_by, updated_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
@@ -124,24 +124,24 @@ async def list_meetings(committee_id: int, req: CommitteeMeetingQuery) -> dict:
 async def create_meeting(committee_id: int, req: CommitteeMeetingCreate, creator_id: int) -> dict:
     """创建会议记录。"""
     # 校验委员会存在
-    committee = await db.fetchrow(
-        "SELECT id FROM committee WHERE id = $1 AND is_deleted = 0", committee_id,
+    t_admin_committee = await db.fetchrow(
+        "SELECT id FROM t_admin_committee WHERE id = $1 AND is_deleted = 0", committee_id,
     )
-    if not committee:
+    if not t_admin_committee:
         raise NotFoundError("委员会不存在")
 
     # 生成 meeting_no：CM-委员会ID-序号
     seq = await db.fetchval(
-        "SELECT COUNT(*) FROM committee_meeting WHERE committee_id = $1 AND is_deleted = 0",
+        "SELECT COUNT(*) FROM t_admin_committee_meet WHERE committee_id = $1 AND is_deleted = 0",
         committee_id,
     )
     meeting_no = f"CM-{committee_id:04d}-{seq + 1:03d}"
 
     async with db.transaction() as conn:
-        await db.set_user_context(conn, creator_id, None, "committee")
+        await db.set_user_context(conn, creator_id, None, "t_admin_committee")
         row = await conn.fetchrow(
             """
-            INSERT INTO committee_meeting (
+            INSERT INTO t_admin_committee_meet (
                 committee_id, meeting_no, title, meeting_date, meeting_type,
                 location, attendees, agenda, minutes, decisions,
                 status, created_by, updated_by

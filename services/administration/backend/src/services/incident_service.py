@@ -50,7 +50,7 @@ async def report_incident(req: IncidentReport, reporter_id: int) -> dict:
         await db.set_user_context(conn, actual_reporter if actual_reporter > 0 else None, None, "incident")
         row = await conn.fetchrow(
             """
-            INSERT INTO incident_report (
+            INSERT INTO t_admin_incident (
                 report_no, reporter_id, physician_id, dept_id, incident_type, incident_level,
                 occur_time, description, patient_influence, immediate_measure,
                 status, is_anonymous, org_id, created_by
@@ -92,8 +92,8 @@ async def get_incident(incident_id: int) -> dict:
                i.investigator_id, i.investigation_result, i.root_cause,
                i.rectification_plan, i.rectified_at, i.is_anonymous, i.created_at,
                p.name AS physician_name, d.dept_name
-        FROM incident_report i
-        LEFT JOIN physician p ON i.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_incident i
+        LEFT JOIN t_admin_physician p ON i.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON i.dept_id = d.id AND d.is_deleted = 0
         WHERE i.id = $1 AND i.is_deleted = 0
         """,
@@ -146,7 +146,7 @@ async def list_incidents(req: IncidentQuery, org_id: int | None = None) -> dict:
         idx += 1
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM incident_report i {where}", *args
+        f"SELECT COUNT(*) FROM t_admin_incident i {where}", *args
     )
     # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
     offset = (req.page - 1) * req.page_size
@@ -156,8 +156,8 @@ async def list_incidents(req: IncidentQuery, org_id: int | None = None) -> dict:
                i.incident_type, i.incident_level, i.occur_time, i.description,
                i.status, i.is_anonymous, i.created_at, i.rectified_at,
                p.name AS physician_name, d.dept_name
-        FROM incident_report i
-        LEFT JOIN physician p ON i.physician_id = p.id AND p.is_deleted = 0
+        FROM t_admin_incident i
+        LEFT JOIN t_admin_physician p ON i.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN department d ON i.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY i.occur_time DESC, i.created_at DESC
@@ -178,7 +178,7 @@ async def list_incidents(req: IncidentQuery, org_id: int | None = None) -> dict:
 async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int) -> dict:
     """启动调查。"""
     incident = await db.fetchrow(
-        "SELECT id, status FROM incident_report WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_incident WHERE id = $1 AND is_deleted = 0",
         incident_id,
     )
     if not incident:
@@ -190,7 +190,7 @@ async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int) 
         await db.set_user_context(conn, user_id, None, "incident")
         await conn.execute(
             """
-            UPDATE incident_report
+            UPDATE t_admin_incident
             SET status = 1, investigator_id = $2,
                 investigation_result = $3, root_cause = $4,
                 updated_by = $5, updated_at = NOW()
@@ -202,7 +202,7 @@ async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int) 
         # 同步创建调查记录
         await conn.execute(
             """
-            INSERT INTO incident_investigation (
+            INSERT INTO t_admin_incident_inv (
                 report_id, investigator_id, investigation_date,
                 investigation_result, root_cause_analysis, status
             ) VALUES ($1, $2, NOW(), $3, $4, 0)
@@ -217,7 +217,7 @@ async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int) 
 async def rectify(incident_id: int, req: IncidentRectify, user_id: int) -> dict:
     """提交整改。"""
     incident = await db.fetchrow(
-        "SELECT id, status FROM incident_report WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, status FROM t_admin_incident WHERE id = $1 AND is_deleted = 0",
         incident_id,
     )
     if not incident:
@@ -229,7 +229,7 @@ async def rectify(incident_id: int, req: IncidentRectify, user_id: int) -> dict:
         await db.set_user_context(conn, user_id, None, "incident")
         await conn.execute(
             """
-            UPDATE incident_report
+            UPDATE t_admin_incident
             SET status = 3, rectification_plan = $2, rectified_at = NOW(),
                 updated_by = $3, updated_at = NOW()
             WHERE id = $1
@@ -246,7 +246,7 @@ async def my_reports(reporter_id: int) -> list[dict]:
         """
         SELECT i.id, i.report_no, i.incident_type, i.incident_level, i.occur_time,
                i.description, i.status, i.created_at, d.dept_name
-        FROM incident_report i
+        FROM t_admin_incident i
         LEFT JOIN department d ON i.dept_id = d.id
         WHERE i.reporter_id = $1 AND i.is_deleted = 0
         ORDER BY i.created_at DESC
@@ -278,7 +278,7 @@ async def get_statistics() -> dict:
     level_rows = await db.fetch(
         """
         SELECT incident_level, COUNT(*) AS cnt
-        FROM incident_report WHERE is_deleted = 0
+        FROM t_admin_incident WHERE is_deleted = 0
         GROUP BY incident_level ORDER BY incident_level
         """
     )
@@ -288,7 +288,7 @@ async def get_statistics() -> dict:
     type_rows = await db.fetch(
         """
         SELECT incident_type, COUNT(*) AS cnt
-        FROM incident_report WHERE is_deleted = 0
+        FROM t_admin_incident WHERE is_deleted = 0
         GROUP BY incident_type ORDER BY cnt DESC
         """
     )
@@ -305,7 +305,7 @@ async def get_statistics() -> dict:
     status_rows = await db.fetch(
         """
         SELECT status, COUNT(*) AS cnt
-        FROM incident_report WHERE is_deleted = 0
+        FROM t_admin_incident WHERE is_deleted = 0
         GROUP BY status ORDER BY status
         """
     )

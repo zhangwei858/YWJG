@@ -175,7 +175,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, watch, nextTick } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { DocumentChecked, Check, DataAnalysis, Warning } from '@element-plus/icons-vue'
 import { getHomepageQCStats, getHomepageQCCases, type HomepageQCStats, type HomepageQCCase } from '@/api/homepageQc'
@@ -351,6 +351,13 @@ function handleResize() {
 }
 
 watch(() => stats.value?.overall?.total, () => { nextTick(() => renderCharts()) })
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  pieChart.value?.dispose(); pieChart.value = null
+  barChart.value?.dispose(); barChart.value = null
+  typeChart.value?.dispose(); typeChart.value = null
+})
 </script>
 
 <style scoped>

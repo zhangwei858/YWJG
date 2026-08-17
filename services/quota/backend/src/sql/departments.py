@@ -42,7 +42,7 @@ SELECT EXISTS(SELECT 1 FROM department WHERE parent_id = $1 AND is_deleted = 0)
 """
 
 DEPARTMENT_HAS_PHYSICIAN = """
-SELECT EXISTS(SELECT 1 FROM physician WHERE dept_id = $1 AND is_deleted = 0)
+SELECT EXISTS(SELECT 1 FROM admin.t_admin_physician WHERE dept_id = $1 AND is_deleted = 0)
 """
 
 DEPARTMENT_INSERT = """
@@ -72,15 +72,27 @@ WHERE id=$1 AND is_deleted=0
 DEPARTMENT_PHYSICIAN_LIST = """
 SELECT p.id, p.physician_code, p.practitioner_no, p.name, p.gender,
        p.title_code, p.title_name, p.practice_scope, p.status, p.hire_date
-FROM physician p
+FROM admin.t_admin_physician p
 WHERE p.dept_id = $1 AND p.is_deleted = 0
 ORDER BY p.title_code, p.name
 """
 
-# 科室统计（使用视图）
+# 科室统计（直接聚合）
 DEPARTMENT_SUMMARY = """
-SELECT dept_id, dept_code, dept_name, active_physician_count,
-       director_count, attending_count, resident_count
-FROM v_dept_physician_summary
-ORDER BY dept_code
+SELECT d.id AS dept_id, d.dept_code, d.dept_name, d.category AS dept_category,
+       d.parent_id AS parent_dept_id,
+       (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1 AND p.is_deleted = 0)
+           AS active_physician_count,
+       (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1
+        AND p.title_code = ANY(ARRAY['071','072','073','081','082']) AND p.is_deleted = 0)
+           AS director_count,
+       (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1
+        AND p.title_code = ANY(ARRAY['061','062']) AND p.is_deleted = 0)
+           AS attending_count,
+       (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1
+        AND p.title_code = ANY(ARRAY['051','052','053']) AND p.is_deleted = 0)
+           AS resident_count
+FROM department d
+WHERE d.is_deleted = 0
+ORDER BY d.dept_code
 """

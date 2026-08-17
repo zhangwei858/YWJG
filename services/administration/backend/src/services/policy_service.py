@@ -28,7 +28,7 @@ async def list_policies(req: PolicyQuery) -> dict:
         args.append(f"%{req.keyword}%"); idx += 1
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM policy_doc p {where}", *args
+        f"SELECT COUNT(*) FROM t_admin_policy p {where}", *args
     )
     # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
     offset = (req.page - 1) * req.page_size
@@ -37,7 +37,7 @@ async def list_policies(req: PolicyQuery) -> dict:
         SELECT p.id, p.doc_code, p.category, p.title, p.version, p.publish_date,
                p.expire_date, p.is_active, p.created_at, p.updated_at,
                u.real_name AS publisher_name
-        FROM policy_doc p
+        FROM t_admin_policy p
         LEFT JOIN sys_user u ON p.publisher_id = u.id
         {where}
         ORDER BY p.publish_date DESC NULLS LAST, p.created_at DESC
@@ -67,7 +67,7 @@ async def get_policy(policy_id: int) -> dict:
     row = await db.fetchrow(
         """
         SELECT p.*, u.real_name AS publisher_name
-        FROM policy_doc p
+        FROM t_admin_policy p
         LEFT JOIN sys_user u ON p.publisher_id = u.id
         WHERE p.id = $1 AND p.is_deleted = 0
         """,
@@ -94,7 +94,7 @@ async def create_policy(req: PolicyCreate, user_id: int) -> dict:
         await db.set_user_context(conn, user_id, None, "policy")
         row = await conn.fetchrow(
             """
-            INSERT INTO policy_doc (doc_code, category, title, version, content, file_path,
+            INSERT INTO t_admin_policy (doc_code, category, title, version, content, file_path,
                 publish_date, expire_date, is_active, publisher_id, created_by)
             VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, CURRENT_DATE), $8, 1, $9, $10)
             RETURNING id
@@ -112,7 +112,7 @@ async def update_policy(policy_id: int, req: PolicyCreate, user_id: int) -> dict
         await db.set_user_context(conn, user_id, None, "policy")
         result = await conn.execute(
             """
-            UPDATE policy_doc SET category = $2, title = $3, version = $4, content = $5,
+            UPDATE t_admin_policy SET category = $2, title = $3, version = $4, content = $5,
                 file_path = $6, publish_date = COALESCE($7, publish_date), expire_date = $8,
                 updated_by = $9, updated_at = NOW()
             WHERE id = $1 AND is_deleted = 0
@@ -131,7 +131,7 @@ async def revoke_policy(policy_id: int, user_id: int) -> dict:
         await db.set_user_context(conn, user_id, None, "policy")
         result = await conn.execute(
             """
-            UPDATE policy_doc SET is_active = 0, is_deleted = 1,
+            UPDATE t_admin_policy SET is_active = 0, is_deleted = 1,
                 updated_by = $2, updated_at = NOW()
             WHERE id = $1 AND is_deleted = 0
             """,

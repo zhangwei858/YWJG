@@ -40,7 +40,7 @@ async def list_alerts(
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM qc_alerts qa WHERE qa.is_deleted = 0",
+        f"SELECT COUNT(*) as c FROM t_admin_qc_alert qa WHERE qa.is_deleted = 0",
     )
     total = int(count_row[0]["c"]) if count_row else 0
 
@@ -52,7 +52,7 @@ async def list_alerts(
             qa.id, qa.level, qa.title, qa.message, qa.status,
             qa.handler, qa.handled_at, qa.created_at,
             d.dept_name
-        FROM qc_alerts qa
+        FROM t_admin_qc_alert qa
         LEFT JOIN department d ON d.id = qa.department_id AND d.is_deleted = 0
         WHERE qa.is_deleted = 0
         ORDER BY
@@ -82,7 +82,7 @@ async def handle_alert(
     """处理预警（更新处理人和状态）。"""
     result = await db.fetch(
         """
-        UPDATE qc_alerts
+        UPDATE t_admin_qc_alert
         SET handler = $1, status = $2, handled_at = NOW()
         WHERE id = $3 AND is_deleted = 0
         RETURNING id

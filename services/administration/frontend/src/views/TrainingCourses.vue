@@ -276,8 +276,8 @@ async function loadList() {
   loading.value = true
   try {
     const res: any = await getCourseList(filter)
-    list.value = res.data.items
-    total.value = res.data.total
+    list.value = res.items
+    total.value = res.total
   } finally {
     loading.value = false
   }
@@ -338,8 +338,8 @@ async function loadQuestions() {
   questionLoading.value = true
   try {
     const res: any = await getQuestionList(currentCourseId.value, { page: 1, page_size: 20 })
-    questionList.value = res.data.items
-    questionTotal.value = res.data.total
+    questionList.value = res.items
+    questionTotal.value = res.total
   } finally {
     questionLoading.value = false
   }

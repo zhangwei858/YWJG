@@ -303,7 +303,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
@@ -446,12 +446,16 @@ async function viewStatistics(id: number) {
   }
 }
 
+// 统计弹窗内的饼图实例（卸载/重开时 dispose，防止泄漏）
+let statCharts: echarts.ECharts[] = []
+
 function initPieCharts() {
   const distStats = statData.value.statistics?.filter(s => s.question_type === 'radio' && Object.keys(s.distribution).length > 0) || []
   distStats.forEach((item, i) => {
     const el = pieChartRefs.value[i]
     if (!el) return
     const chart = echarts.init(el)
+    statCharts.push(chart)
     const data = Object.entries(item.distribution).map(([name, value]) => ({ name, value }))
     chart.setOption({
       tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
@@ -470,6 +474,14 @@ function initPieCharts() {
 }
 
 onMounted(loadList)
+
+// 重开统计前清掉旧图表实例；组件卸载时兜底 dispose
+function disposeStatCharts() {
+  statCharts.forEach((c) => c.dispose())
+  statCharts = []
+}
+watch(statVisible, (v) => { if (!v) disposeStatCharts() })
+onUnmounted(disposeStatCharts)
 </script>
 
 <style scoped>

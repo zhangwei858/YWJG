@@ -35,7 +35,7 @@ async def get_stats(
             SUM(CASE WHEN hq.status = '乙级' THEN 1 ELSE 0 END) as grade_b,
             SUM(CASE WHEN hq.status = '丙级' THEN 1 ELSE 0 END) as grade_c,
             SUM(hq.defect_count) as total_defects
-        FROM homepage_qc_records hq
+        FROM t_quota_home_qc hq
         {where}
         """,
         *args,
@@ -52,7 +52,7 @@ async def get_stats(
             ROUND(AVG(hq.score)::numeric, 1) as avg_score,
             SUM(CASE WHEN hq.status = '甲级' THEN 1 ELSE 0 END) as grade_a,
             SUM(hq.defect_count) as defects
-        FROM homepage_qc_records hq
+        FROM t_quota_home_qc hq
         JOIN department d ON d.id = hq.department_id AND d.is_deleted = 0
         {where}
         GROUP BY d.id, d.dept_name
@@ -70,7 +70,7 @@ async def get_stats(
             COUNT(*) as count,
             ROUND(AVG(hq.score)::numeric, 1) as avg_score,
             SUM(hq.defect_count) as defects
-        FROM homepage_qc_records hq
+        FROM t_quota_home_qc hq
         {where}
         GROUP BY hq.qc_type
         ORDER BY count DESC
@@ -127,7 +127,7 @@ async def list_cases(
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM homepage_qc_records hq {where}",
+        f"SELECT COUNT(*) as c FROM t_quota_home_qc hq {where}",
         *args,
     )
     total = int(count_row[0]["c"]) if count_row else 0
@@ -154,7 +154,7 @@ async def list_cases(
             hq.defects,
             su.real_name as checker,
             hq.check_date
-        FROM homepage_qc_records hq
+        FROM t_quota_home_qc hq
         JOIN department d ON d.id = hq.department_id AND d.is_deleted = 0
         LEFT JOIN sys_user su ON su.id = hq.checker_id AND su.is_deleted = 0
         {where}

@@ -248,7 +248,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed, watch, nextTick } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { DocumentChecked, Trophy, DataAnalysis, Warning } from '@element-plus/icons-vue'
 import { getRecordQCStats, getRecordQCCases, type RecordQCStats, type RecordQCCase } from '@/api/recordQc'
@@ -507,6 +507,13 @@ function handleResize() {
 // 监听 stats 变化重新渲染图表
 watch(() => stats.value?.overall?.total, () => {
   nextTick(() => renderCharts())
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  radarChart.value?.dispose(); radarChart.value = null
+  pieChart.value?.dispose(); pieChart.value = null
+  barChart.value?.dispose(); barChart.value = null
 })
 </script>
 

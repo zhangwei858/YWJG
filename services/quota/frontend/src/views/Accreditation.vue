@@ -149,7 +149,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { Trophy } from '@element-plus/icons-vue'
 import { getAccreditationOverview, getAccreditationChapters, type AccreditationChapter } from '@/api/accreditation'
@@ -303,7 +303,14 @@ function renderCharts() {
 
 onMounted(() => loadOverview())
 watch(() => overview.value?.totalIndicators, () => { nextTick(() => renderCharts()) })
-window.addEventListener('resize', () => { pieChart.value?.resize(); barChart.value?.resize(); radarChart.value?.resize() })
+const handleResize = () => { pieChart.value?.resize(); barChart.value?.resize(); radarChart.value?.resize() }
+window.addEventListener('resize', handleResize)
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  pieChart.value?.dispose(); pieChart.value = null
+  barChart.value?.dispose(); barChart.value = null
+  radarChart.value?.dispose(); radarChart.value = null
+})
 </script>
 
 <style scoped>

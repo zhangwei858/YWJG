@@ -1,0 +1,132 @@
+"""共享配置：Settings + 服务参数化工厂。
+
+各服务通过 shim 在 import 期调用 init_settings(app_name="xxx")
+注入服务名，业务代码继续使用 get_settings()，无需感知共享包存在。
+"""
+from __future__ import annotations
+import logging
+import os
+from typing import List, Optional
+
+from pydantic import Field
+from pydantic_settings import BaseSettings
+
+logger = logging.getLogger(__name__)
+
+
+class Settings(BaseSettings):
+    # 修复原版 bug：原 app_* 字段无 alias 且 case_sensitive=True，
+    # env.conf 的 APP_ENV=production 读不到，生产环境判断永远失效
+    app_name: str = Field(default="cooperation-main", alias="APP_NAME")
+    app_env: str = Field(default="development", alias="APP_ENV")
+    app_debug: bool = Field(default=False, alias="APP_DEBUG")
+
+    db_host: str = Field(default="localhost", alias="DB_HOST")
+    db_port: int = Field(default=5432, alias="DB_PORT")
+    db_name: str = Field(default="medical_supervision", alias="DB_NAME")
+    db_user: str = Field(default="med_admin", alias="DB_USER")
+    db_password: str = Field(default="", alias="DB_PASSWORD")
+
+    redis_host: str = Field(default="redis", alias="REDIS_HOST")
+    redis_port: int = Field(default=6379, alias="REDIS_PORT")
+    redis_password: str = Field(default="", alias="REDIS_PASSWORD")
+    redis_enabled: bool = Field(default=False, alias="REDIS_ENABLED")
+
+    jwt_algorithm: str = Field(default="RS256", alias="JWT_ALGORITHM")
+    jwt_access_expire_minutes: int = Field(default=30, alias="JWT_ACCESS_EXPIRE_MINUTES")
+    jwt_refresh_expire_days: int = Field(default=7, alias="JWT_REFRESH_EXPIRE_DAYS")
+    jwt_issuer: str = Field(default="medical-supervision", alias="JWT_ISSUER")
+
+    encryption_key: str = Field(default="", alias="ENCRYPTION_KEY")
+
+    # JWT 密钥路径：优先环境变量（start-dev.sh / Docker 均注入）；
+    # 兜底为工作目录下 secrets/（服务 cwd = backend/，与原 src/../secrets 等价）
+    jwt_private_key_path: str = Field(
+        default_factory=lambda: os.getenv(
+            "JWT_PRIVATE_KEY_PATH",
+            os.path.join(os.getcwd(), "secrets", "jwt-private.pem"),
+        )
+    )
+    jwt_public_key_path: str = Field(
+        default_factory=lambda: os.getenv(
+            "JWT_PUBLIC_KEY_PATH",
+            os.path.join(os.getcwd(), "secrets", "jwt-public.pem"),
+        )
+    )
+
+    @property
+    def jwt_signing_key(self) -> str:
+        with open(self.jwt_private_key_path, "r") as f:
+            return f.read()
+
+    @property
+    def jwt_verify_key(self) -> str:
+        with open(self.jwt_public_key_path, "r") as f:
+            return f.read()
+
+    @property
+    def aes_key_bytes(self) -> bytes:
+        key = self.encryption_key
+        if len(key) < 32:
+            if self.app_env == "production":
+                raise RuntimeError(
+                    "ENCRYPTION_KEY must be configured (>=32 chars) in production"
+                )
+            logger.critical(
+                "ENCRYPTION_KEY missing/too short: using insecure padded key "
+                "(dev-only fallback). Set ENCRYPTION_KEY (32+ chars) for AES-256."
+            )
+            key = key.ljust(32, "0")
+        return key[:32].encode("utf-8")
+
+    cors_origin_list: List[str] = Field(
+        default=[
+            "http://localhost:3001",
+            "http://localhost:3002",
+            "http://localhost:3003",
+            "http://localhost:3004",
+            "http://localhost:3005",
+            "http://localhost:3006",
+        ],
+        alias="CORS_ORIGINS",
+    )
+    login_max_fail: int = Field(default=5, alias="LOGIN_MAX_FAIL")
+    login_lock_minutes: int = Field(default=15, alias="LOGIN_LOCK_MINUTES")
+    log_level: str = Field(default="info", alias="LOG_LEVEL")
+
+    model_config = {
+        # 依次查找：服务 cwd（backend/）下的 env.conf，向上三级到仓库根 env.conf。
+        # pydantic-settings 列表后者覆盖前者；环境变量优先级始终最高（Docker 部署走环境变量）
+        "env_file": ("env.conf", "../../../env.conf"),
+        "env_file_encoding": "utf-8",
+        "case_sensitive": True,
+        "extra": "ignore",
+        # 允许工厂按字段名传参（init_settings(app_name=...) 显式覆盖优先级最高）
+        "populate_by_name": True,
+    }
+
+
+_settings: Optional[Settings] = None
+
+
+def init_settings(app_name: Optional[str] = None, **overrides) -> Settings:
+    """初始化全局配置单例（幂等：仅首次调用生效）。
+
+    各服务 shim 在模块顶层调用，注入服务专属 app_name 等差异项。
+    """
+    global _settings
+    if _settings is None:
+        kwargs: dict = {}
+        if app_name:
+            kwargs["app_name"] = app_name
+        kwargs.update(overrides)
+        _settings = Settings(**kwargs)
+    return _settings
+
+
+def get_settings() -> Settings:
+    """获取全局配置单例（未初始化时以默认值创建，兼容旧行为）。"""
+    global _settings
+    if _settings is None:
+        _settings = Settings()
+    return _settings

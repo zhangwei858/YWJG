@@ -29,14 +29,14 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import { Fold, Expand } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
+import { redirectToPortalLogin } from '@/utils/sso-init'
 
 const route = useRoute()
-const router = useRouter()
 const auth = useAuthStore()
 const userStore = useUserStore()
 
@@ -48,7 +48,8 @@ async function handleCommand(command: string) {
       await ElMessageBox.confirm('确定退出登录吗？', '提示', { type: 'warning' })
       await auth.logout()
       ElMessage.success('已退出登录')
-      router.push('/login')
+      // 子服务无独立登录页，退出后回门户登录页
+      redirectToPortalLogin()
     } catch {
       // 取消
     }

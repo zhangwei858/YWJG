@@ -1,0 +1,114 @@
+name: CI
+
+# 医务监管系统 CI：
+#   frontend-build ：5 个前端 workspace + @ywjg/shared 共享包全量构建（TS 类型检查 + vite 打包）
+#   backend-smoke ：5 个后端依赖安装 + 全量编译 + FastAPI 应用导入冒烟（无需数据库）
+#   qa-tests      ：针对已运行服务栈的 API 测试（手动触发，需 self-hosted runner）
+#
+# qa-tests 说明：qa-tests/api 面向 localhost:8001-8006 的运行栈，
+# 需在装有服务栈的 self-hosted runner（标签 ywjg-dev）上手动触发；
+# GitHub 托管 runner 无数据库与种子数据，故不自动运行。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      run-qa-tests:
+        description: 在已运行的服务栈上执行 qa-tests（需 self-hosted runner）
+        type: boolean
+        default: false
+
+jobs:
+  frontend-build:
+    name: 前端构建（workspaces + 共享包）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装依赖（npm workspaces）
+        run: npm ci
+
+      - name: 构建全部前端（vue-tsc + vite）
+        run: npm run build
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: services/*/frontend/dist/
+          retention-days: 7
+
+  backend-smoke:
+    name: 后端冒烟（${{ matrix.service }}）
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [cooperation-main, uaca-pre, quota, administration, bern-drg]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安装后端共享包（ywjg-common）
+        run: pip install packages/shared-python
+
+      - name: 安装依赖
+        run: pip install -r services/${{ matrix.service }}/backend/requirements.txt
+
+      - name: 全量编译检查
+        run: python -m compileall -q services/${{ matrix.service }}/backend/src
+
+      - name: 应用导入冒烟（无数据库）
+        working-directory: services/${{ matrix.service }}/backend
+        env:
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_NAME: ci_stub
+          DB_USER: ci_stub
+          DB_PASSWORD: ci_stub
+          REDIS_ENABLED: "false"
+        run: |
+          python - <<'PY'
+          from src.main import app
+          assert app.routes, "应用未注册任何路由"
+          print("IMPORT_OK routes:", len(app.routes))
+          PY
+
+  qa-tests:
+    name: qa-tests（API 认证与接口正确性）
+    if: github.event_name == 'workflow_dispatch' && inputs.run-qa-tests
+    runs-on: [self-hosted, ywjg-dev]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装测试依赖
+        run: python3 -m pip install pytest httpx
+
+      - name: API 认证安全测试
+        run: python3 -m pytest qa-tests/api/test_auth_security.py -q
+
+      - name: Refresh Token 轮换测试
+        run: python3 -m pytest qa-tests/api/test_refresh_rotation.py -q
+
+      - name: GET 接口正确性测试
+        run: python3 -m pytest qa-tests/api/test_get_endpoints.py -q
+
+      - name: 上传测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-reports
+          path: qa-tests/reports/
+          retention-days: 14

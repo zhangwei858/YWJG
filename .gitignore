@@ -4,6 +4,10 @@
 .claude/tasks/code/*-trigger.txt
 .claude/tasks/code/*-start-encode.txt
 
+# 启动脚本运行时
+.logs/
+.pids/
+
 # 系统文件
 .DS_Store
 __pycache__/
@@ -25,7 +29,6 @@ build/
 .venv/
 venv/
 env/
-.env
 *.log
 *.sqlite
 *.db
@@ -36,23 +39,32 @@ node_modules/
 # Secrets
 **/secrets/
 *.pem
+.secrets.local/
 
 # Agent pipeline & Claude config
 .agent-pipeline/
 .claude/
 .trae/
 
-# Env examples (keep, but not real env)
-.env.example
-services/.env.example
+# env.conf 是项目公共环境变量（随版本走、Docker 引用），提交；
+# 仅 secrets/ 与 *.pem 等真实密钥文件保持忽略；
+# 服务器端 deploy.sh 生成的 env.conf 备份不入库
+env.conf.bak.*
 
 # Docs & design
 DESIGN.md
 PRODUCT.md
-docs/
+docs/第三方数据对接规范/
+docs/superpowers/
+docs/*.xlsx
+docs/*.png
+docs/*.jpg
+!docs/服务架构全景图.md
+!docs/数据库表说明.md
+!docs/生成对接规范.py
+!docs/服务架构全景图.html
 
-# Scripts & nginx
-scripts/
+# nginx
 nginx/
 
 # Tests
@@ -62,3 +74,6 @@ tests/
 数据导出/
 病案数据/
 质控报表/
+
+# 归档文件（不提交到 git）
+.archive/

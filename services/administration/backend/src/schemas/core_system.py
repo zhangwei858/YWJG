@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 # =====================================================
 class CoreSystemExecCreate(BaseModel):
     """创建核心制度执行记录。"""
-    config_id: int = Field(..., description="core_system_config.id")
+    config_id: int = Field(..., description="t_admin_core_cfg.id")
     dept_id: Optional[int] = None
     exec_date: date = Field(..., description="执行日期")
     executor_id: Optional[int] = None

@@ -21,7 +21,7 @@ async def list_complaints(
     status: int | None = Query(None, ge=0, le=3),
     complaint_type: str | None = None,
     dept_id: int | None = None,
-    user: CurrentUser = Depends(require_permission("complaint:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_complaint:read")),
 ):
     """投诉列表（分页）。"""
     req = ComplaintQuery(
@@ -38,7 +38,7 @@ async def list_complaints(
 @router.post("")
 async def create_complaint(
     req: ComplaintCreate,
-    user: CurrentUser = Depends(require_permission("complaint:create")),
+    user: CurrentUser = Depends(require_permission("t_admin_complaint:create")),
 ):
     """创建投诉记录。"""
     result = await complaint_service.create_complaint(req, user.user_id)
@@ -48,7 +48,7 @@ async def create_complaint(
 @router.get("/{complaint_id}")
 async def get_complaint(
     complaint_id: int,
-    user: CurrentUser = Depends(require_permission("complaint:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_complaint:read")),
 ):
     """投诉详情（含转办记录）。"""
     result = await complaint_service.get_complaint(complaint_id)
@@ -59,7 +59,7 @@ async def get_complaint(
 async def update_complaint(
     complaint_id: int,
     req: ComplaintUpdate,
-    user: CurrentUser = Depends(require_permission("complaint:update")),
+    user: CurrentUser = Depends(require_permission("t_admin_complaint:update")),
 ):
     """更新投诉信息。"""
     result = await complaint_service.update_complaint(complaint_id, req, user.user_id)
@@ -70,7 +70,7 @@ async def update_complaint(
 async def transfer_complaint(
     complaint_id: int,
     req: ComplaintTransfer,
-    user: CurrentUser = Depends(require_permission("complaint:transfer")),
+    user: CurrentUser = Depends(require_permission("t_admin_complaint:transfer")),
 ):
     """转办投诉。"""
     result = await complaint_service.transfer_complaint(complaint_id, req, user.user_id)

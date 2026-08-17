@@ -11,12 +11,6 @@ const routes: RouteRecordRaw[] = [
     path: '/',
     redirect: '/medical-admin',
   },
-  {
-    path: '/login',
-    name: 'Login',
-    component: () => import('@/views/Login.vue'),
-    meta: { public: true, title: '登录' },
-  },
   // ===== 医疗质控与安全预警 =====
   {
     path: '/medical-quality',
@@ -78,6 +72,6 @@ const routes: RouteRecordRaw[] = [
   },
 ]
 
-const router = createRouter({ history: createWebHistory(), routes })
+const router = createRouter({ history: createWebHistory(import.meta.env.BASE_URL), routes })
 setupGuards(router)
 export default router

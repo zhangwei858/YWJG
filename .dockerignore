@@ -1,0 +1,16 @@
+# 根上下文构建（前端 workspaces Dockerfile 使用 context: ../..）
+# 排除与前端构建无关的大目录，加快上下文传输
+node_modules
+**/node_modules
+**/dist
+.git
+.pipeline
+.agent-pipeline
+.claude
+.trae
+qa-tests
+docs
+scripts
+*.log
+*.md
+env.conf

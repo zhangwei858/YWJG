@@ -31,7 +31,7 @@ async def get_overview() -> dict[str, Any]:
             ROUND(AVG(rank_province), 0) AS avg_province_rank,
             COUNT(CASE WHEN rank_national > 0 AND rank_national <= 500 THEN 1 END) AS top500,
             COUNT(CASE WHEN rank_province > 0 AND rank_province <= 20 THEN 1 END) AS top20_province
-        FROM ph_assessment_scores
+        FROM t_quota_ph_score
     """)
     rank_info = dict(rank_row) if rank_row else {}
 

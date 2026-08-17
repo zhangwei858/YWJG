@@ -5,8 +5,8 @@ TECH_LIST = """
 SELECT t.id, t.apply_no, t.title, t.tech_category, t.apply_physician_id,
        t.dept_id, t.status, t.created_at, t.approved_at,
        p.name AS physician_name, d.dept_name
-FROM new_technology_apply t
-LEFT JOIN physician p ON t.apply_physician_id = p.id AND p.is_deleted = 0
+FROM t_admin_new_tech t
+LEFT JOIN t_admin_physician p ON t.apply_physician_id = p.id AND p.is_deleted = 0
 LEFT JOIN department d ON t.dept_id = d.id AND d.is_deleted = 0
 WHERE t.is_deleted = 0
 %(where)s
@@ -15,7 +15,7 @@ LIMIT %(page_size)s OFFSET %(offset)s
 """
 
 TECH_COUNT = """
-SELECT COUNT(*) FROM new_technology_apply t
+SELECT COUNT(*) FROM t_admin_new_tech t
 WHERE t.is_deleted = 0
 %(where)s
 """
@@ -26,8 +26,8 @@ SELECT t.*,
        d.dept_name,
        u.created_by_name,
        u2.real_name AS approved_by_name
-FROM new_technology_apply t
-LEFT JOIN physician p ON t.apply_physician_id = p.id AND p.is_deleted = 0
+FROM t_admin_new_tech t
+LEFT JOIN t_admin_physician p ON t.apply_physician_id = p.id AND p.is_deleted = 0
 LEFT JOIN department d ON t.dept_id = d.id AND d.is_deleted = 0
 LEFT JOIN (
     SELECT id, real_name AS created_by_name FROM sys_user WHERE is_deleted = 0
@@ -37,5 +37,5 @@ WHERE t.id = $1 AND t.is_deleted = 0
 """
 
 TECH_EXISTS_CODE = """
-SELECT COUNT(*) FROM new_technology_apply WHERE apply_no = $1 AND is_deleted = 0
+SELECT COUNT(*) FROM t_admin_new_tech WHERE apply_no = $1 AND is_deleted = 0
 """

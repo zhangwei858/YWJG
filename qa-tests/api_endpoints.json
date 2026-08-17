@@ -1,0 +1,1435 @@
+{
+  "generated_at": "2026-08-16T12:53:55.463465",
+  "services": {
+    "cooperation-main": {
+      "base": "http://localhost:8001",
+      "count": 20,
+      "endpoints": [
+        {
+          "path": "/api/v1/cooperation/auth/login",
+          "method": "POST",
+          "summary": "Login"
+        },
+        {
+          "path": "/api/v1/cooperation/auth/refresh",
+          "method": "POST",
+          "summary": "Refresh"
+        },
+        {
+          "path": "/api/v1/cooperation/auth/logout",
+          "method": "POST",
+          "summary": "Logout"
+        },
+        {
+          "path": "/api/v1/cooperation/auth/me",
+          "method": "GET",
+          "summary": "Me"
+        },
+        {
+          "path": "/api/v1/cooperation/auth/me/org",
+          "method": "GET",
+          "summary": "Get Current Org"
+        },
+        {
+          "path": "/api/v1/cooperation/institutions",
+          "method": "GET",
+          "summary": "List Institutions"
+        },
+        {
+          "path": "/api/v1/cooperation/institutions",
+          "method": "POST",
+          "summary": "Create Institution"
+        },
+        {
+          "path": "/api/v1/cooperation/institutions/{institution_id}",
+          "method": "GET",
+          "summary": "Get Institution"
+        },
+        {
+          "path": "/api/v1/cooperation/institutions/{institution_id}",
+          "method": "PUT",
+          "summary": "Update Institution"
+        },
+        {
+          "path": "/api/v1/cooperation/institutions/{institution_id}",
+          "method": "DELETE",
+          "summary": "Delete Institution"
+        },
+        {
+          "path": "/api/v1/cooperation/dashboard/overview",
+          "method": "GET",
+          "summary": "Get Overview"
+        },
+        {
+          "path": "/api/v1/cooperation/dashboard/pending-tasks",
+          "method": "GET",
+          "summary": "List Pending Tasks"
+        },
+        {
+          "path": "/api/v1/cooperation/dashboard/alerts",
+          "method": "GET",
+          "summary": "List Alerts"
+        },
+        {
+          "path": "/api/v1/cooperation/dashboard/quick-actions",
+          "method": "GET",
+          "summary": "Get Quick Actions"
+        },
+        {
+          "path": "/api/v1/cooperation/dashboard/search",
+          "method": "GET",
+          "summary": "Global Search"
+        },
+        {
+          "path": "/api/v1/cooperation/dashboard/leader",
+          "method": "GET",
+          "summary": "Get Leader Dashboard"
+        },
+        {
+          "path": "/api/v1/cooperation/system/configs",
+          "method": "GET",
+          "summary": "List Configs"
+        },
+        {
+          "path": "/api/v1/cooperation/system/configs/{key}",
+          "method": "PUT",
+          "summary": "Update Config"
+        },
+        {
+          "path": "/api/v1/cooperation/audit-logs",
+          "method": "GET",
+          "summary": "List Audit Logs"
+        },
+        {
+          "path": "/health",
+          "method": "GET",
+          "summary": "Health"
+        }
+      ]
+    },
+    "uaca-pre": {
+      "base": "http://localhost:8002",
+      "count": 28,
+      "endpoints": [
+        {
+          "path": "/api/v1/uaca/auth/login",
+          "method": "POST",
+          "summary": "Login"
+        },
+        {
+          "path": "/api/v1/uaca/auth/refresh",
+          "method": "POST",
+          "summary": "Refresh"
+        },
+        {
+          "path": "/api/v1/uaca/auth/logout",
+          "method": "POST",
+          "summary": "Logout"
+        },
+        {
+          "path": "/api/v1/uaca/auth/me",
+          "method": "GET",
+          "summary": "Me"
+        },
+        {
+          "path": "/api/v1/uaca/users",
+          "method": "GET",
+          "summary": "List Users"
+        },
+        {
+          "path": "/api/v1/uaca/users",
+          "method": "POST",
+          "summary": "Create User"
+        },
+        {
+          "path": "/api/v1/uaca/users/{user_id}",
+          "method": "GET",
+          "summary": "Get User"
+        },
+        {
+          "path": "/api/v1/uaca/users/{user_id}",
+          "method": "PUT",
+          "summary": "Update User"
+        },
+        {
+          "path": "/api/v1/uaca/users/{user_id}",
+          "method": "DELETE",
+          "summary": "Delete User"
+        },
+        {
+          "path": "/api/v1/uaca/users/{user_id}/status",
+          "method": "PATCH",
+          "summary": "Change Status"
+        },
+        {
+          "path": "/api/v1/uaca/users/{user_id}/password",
+          "method": "PUT",
+          "summary": "Change Password"
+        },
+        {
+          "path": "/api/v1/uaca/users/reset-password",
+          "method": "POST",
+          "summary": "Reset Password"
+        },
+        {
+          "path": "/api/v1/uaca/roles",
+          "method": "GET",
+          "summary": "List Roles"
+        },
+        {
+          "path": "/api/v1/uaca/roles",
+          "method": "POST",
+          "summary": "Create Role"
+        },
+        {
+          "path": "/api/v1/uaca/roles/{role_id}",
+          "method": "GET",
+          "summary": "Get Role"
+        },
+        {
+          "path": "/api/v1/uaca/roles/{role_id}",
+          "method": "PUT",
+          "summary": "Update Role"
+        },
+        {
+          "path": "/api/v1/uaca/roles/{role_id}/permissions",
+          "method": "PATCH",
+          "summary": "Update Permissions"
+        },
+        {
+          "path": "/api/v1/uaca/dicts",
+          "method": "GET",
+          "summary": "List Dicts"
+        },
+        {
+          "path": "/api/v1/uaca/dicts",
+          "method": "POST",
+          "summary": "Create Dict Item"
+        },
+        {
+          "path": "/api/v1/uaca/dicts/{code}",
+          "method": "GET",
+          "summary": "List Dict Items"
+        },
+        {
+          "path": "/api/v1/uaca/dicts/{item_id}",
+          "method": "PUT",
+          "summary": "Update Dict Item"
+        },
+        {
+          "path": "/api/v1/uaca/dicts/{item_id}",
+          "method": "DELETE",
+          "summary": "Delete Dict Item"
+        },
+        {
+          "path": "/api/v1/uaca/system/configs",
+          "method": "GET",
+          "summary": "List Configs"
+        },
+        {
+          "path": "/api/v1/uaca/system/configs/{key}",
+          "method": "PUT",
+          "summary": "Update Config"
+        },
+        {
+          "path": "/api/v1/uaca/audit-logs",
+          "method": "GET",
+          "summary": "List Audit Logs"
+        },
+        {
+          "path": "/api/v1/uaca/departments",
+          "method": "GET",
+          "summary": "List Tree"
+        },
+        {
+          "path": "/api/v1/uaca/departments/flat",
+          "method": "GET",
+          "summary": "List Flat"
+        },
+        {
+          "path": "/health",
+          "method": "GET",
+          "summary": "Health"
+        }
+      ]
+    },
+    "quota": {
+      "base": "http://localhost:8003",
+      "count": 58,
+      "endpoints": [
+        {
+          "path": "/api/v1/quota/auth/login",
+          "method": "POST",
+          "summary": "Login"
+        },
+        {
+          "path": "/api/v1/quota/auth/refresh",
+          "method": "POST",
+          "summary": "Refresh"
+        },
+        {
+          "path": "/api/v1/quota/auth/logout",
+          "method": "POST",
+          "summary": "Logout"
+        },
+        {
+          "path": "/api/v1/quota/auth/me",
+          "method": "GET",
+          "summary": "Me"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/overview",
+          "method": "GET",
+          "summary": "Get Overview"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/filters",
+          "method": "GET",
+          "summary": "Get Filters"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/disease-groups",
+          "method": "GET",
+          "summary": "Get Disease Groups"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/disease-groups/{dx_code}",
+          "method": "GET",
+          "summary": "Get Disease Group Detail"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/dept-stats",
+          "method": "GET",
+          "summary": "Get Dept Stats"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/drg-inference",
+          "method": "GET",
+          "summary": "Get Drg Inference"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/guokao",
+          "method": "GET",
+          "summary": "Get Guokao"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/guokao/{indicator_code}",
+          "method": "GET",
+          "summary": "Get Guokao Detail"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/quality/summary",
+          "method": "GET",
+          "summary": "Get Quality Summary"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/quality/alerts",
+          "method": "GET",
+          "summary": "Get Quality Alerts"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/quality/trends",
+          "method": "GET",
+          "summary": "Get Quality Trends"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/single-diseases",
+          "method": "GET",
+          "summary": "Get Single Diseases"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/single-diseases/{disease_code}",
+          "method": "GET",
+          "summary": "Get Single Disease Detail"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/records",
+          "method": "GET",
+          "summary": "Get Medical Records"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/records/export",
+          "method": "GET",
+          "summary": "Export Medical Records"
+        },
+        {
+          "path": "/api/v1/quota/quality/indicators",
+          "method": "GET",
+          "summary": "List Indicators"
+        },
+        {
+          "path": "/api/v1/quota/quality/data",
+          "method": "GET",
+          "summary": "List Quality Data"
+        },
+        {
+          "path": "/api/v1/quota/quality/data",
+          "method": "POST",
+          "summary": "Create Quality Data"
+        },
+        {
+          "path": "/api/v1/quota/quality/trends",
+          "method": "GET",
+          "summary": "Get Trends"
+        },
+        {
+          "path": "/api/v1/quota/quality/dept-summary",
+          "method": "GET",
+          "summary": "Get Dept Summary"
+        },
+        {
+          "path": "/api/v1/quota/record-qc/stats",
+          "method": "GET",
+          "summary": "Get Stats"
+        },
+        {
+          "path": "/api/v1/quota/record-qc/cases",
+          "method": "GET",
+          "summary": "List Cases"
+        },
+        {
+          "path": "/api/v1/quota/record-qc/cases",
+          "method": "POST",
+          "summary": "Create Case"
+        },
+        {
+          "path": "/api/v1/quota/record-qc/cases/{case_id}",
+          "method": "PUT",
+          "summary": "Update Case"
+        },
+        {
+          "path": "/api/v1/quota/record-qc/cases/{case_id}",
+          "method": "DELETE",
+          "summary": "Delete Case"
+        },
+        {
+          "path": "/api/v1/quota/homepage-qc/stats",
+          "method": "GET",
+          "summary": "Get Stats"
+        },
+        {
+          "path": "/api/v1/quota/homepage-qc/cases",
+          "method": "GET",
+          "summary": "List Cases"
+        },
+        {
+          "path": "/api/v1/quota/accreditation/overview",
+          "method": "GET",
+          "summary": "Get Overview"
+        },
+        {
+          "path": "/api/v1/quota/accreditation/chapters",
+          "method": "GET",
+          "summary": "Get Chapters"
+        },
+        {
+          "path": "/api/v1/quota/accreditation/section/{section_id}",
+          "method": "GET",
+          "summary": "Get Section"
+        },
+        {
+          "path": "/api/v1/quota/accreditation/scores/{indicator_id}",
+          "method": "PUT",
+          "summary": "Update Score"
+        },
+        {
+          "path": "/api/v1/quota/ph-assessment/overview",
+          "method": "GET",
+          "summary": "Get Overview"
+        },
+        {
+          "path": "/api/v1/quota/ph-assessment/indicators",
+          "method": "GET",
+          "summary": "Get Indicators"
+        },
+        {
+          "path": "/api/v1/quota/ph-assessment/indicator/{indicator_id}",
+          "method": "GET",
+          "summary": "Get Indicator"
+        },
+        {
+          "path": "/api/v1/quota/departments",
+          "method": "GET",
+          "summary": "List Tree"
+        },
+        {
+          "path": "/api/v1/quota/departments",
+          "method": "POST",
+          "summary": "Create"
+        },
+        {
+          "path": "/api/v1/quota/departments/flat",
+          "method": "GET",
+          "summary": "List Flat"
+        },
+        {
+          "path": "/api/v1/quota/departments/summary",
+          "method": "GET",
+          "summary": "Summary"
+        },
+        {
+          "path": "/api/v1/quota/departments/{dept_id}",
+          "method": "GET",
+          "summary": "Get"
+        },
+        {
+          "path": "/api/v1/quota/departments/{dept_id}",
+          "method": "PUT",
+          "summary": "Update"
+        },
+        {
+          "path": "/api/v1/quota/departments/{dept_id}",
+          "method": "DELETE",
+          "summary": "Delete"
+        },
+        {
+          "path": "/api/v1/quota/departments/{dept_id}/physicians",
+          "method": "GET",
+          "summary": "List Physicians"
+        },
+        {
+          "path": "/api/v1/quota/metrics/config",
+          "method": "GET",
+          "summary": "List Config"
+        },
+        {
+          "path": "/api/v1/quota/metrics/config",
+          "method": "POST",
+          "summary": "Create Config"
+        },
+        {
+          "path": "/api/v1/quota/metrics/config/{code}",
+          "method": "PUT",
+          "summary": "Update Config"
+        },
+        {
+          "path": "/api/v1/quota/metrics/data",
+          "method": "GET",
+          "summary": "List Data"
+        },
+        {
+          "path": "/api/v1/quota/metrics/data",
+          "method": "POST",
+          "summary": "Create Data"
+        },
+        {
+          "path": "/api/v1/quota/metrics/data/{data_id}",
+          "method": "DELETE",
+          "summary": "Delete Data"
+        },
+        {
+          "path": "/api/v1/quota/metrics/targets",
+          "method": "GET",
+          "summary": "List Targets"
+        },
+        {
+          "path": "/api/v1/quota/metrics/targets",
+          "method": "POST",
+          "summary": "Create Target"
+        },
+        {
+          "path": "/api/v1/quota/metrics/targets/{target_id}",
+          "method": "PUT",
+          "summary": "Update Target"
+        },
+        {
+          "path": "/api/v1/quota/metrics/targets/{target_id}",
+          "method": "DELETE",
+          "summary": "Delete Target"
+        },
+        {
+          "path": "/api/v1/quota/metrics/dashboard",
+          "method": "GET",
+          "summary": "Get Dashboard"
+        },
+        {
+          "path": "/health",
+          "method": "GET",
+          "summary": "Health"
+        }
+      ]
+    },
+    "administration": {
+      "base": "http://localhost:8004",
+      "count": 154,
+      "endpoints": [
+        {
+          "path": "/api/v1/admin/auth/login",
+          "method": "POST",
+          "summary": "Login"
+        },
+        {
+          "path": "/api/v1/admin/auth/refresh",
+          "method": "POST",
+          "summary": "Refresh"
+        },
+        {
+          "path": "/api/v1/admin/auth/logout",
+          "method": "POST",
+          "summary": "Logout"
+        },
+        {
+          "path": "/api/v1/admin/auth/me",
+          "method": "GET",
+          "summary": "Me"
+        },
+        {
+          "path": "/api/v1/admin/physicians",
+          "method": "GET",
+          "summary": "List Physicians"
+        },
+        {
+          "path": "/api/v1/admin/physicians",
+          "method": "POST",
+          "summary": "Create Physician"
+        },
+        {
+          "path": "/api/v1/admin/physicians/import",
+          "method": "POST",
+          "summary": "Import Physicians"
+        },
+        {
+          "path": "/api/v1/admin/physicians/export",
+          "method": "GET",
+          "summary": "Export Physicians"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}",
+          "method": "GET",
+          "summary": "Get Physician"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}",
+          "method": "PUT",
+          "summary": "Update Physician"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}",
+          "method": "DELETE",
+          "summary": "Delete Physician"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}/status",
+          "method": "PATCH",
+          "summary": "Change Status"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}/title-change",
+          "method": "POST",
+          "summary": "Create Title Change"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}/education",
+          "method": "GET",
+          "summary": "List Education"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}/education",
+          "method": "POST",
+          "summary": "Add Education"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}/education/{edu_id}",
+          "method": "PUT",
+          "summary": "Update Education"
+        },
+        {
+          "path": "/api/v1/admin/physicians/{physician_id}/education/{edu_id}",
+          "method": "DELETE",
+          "summary": "Delete Education"
+        },
+        {
+          "path": "/api/v1/admin/departments",
+          "method": "GET",
+          "summary": "List Tree"
+        },
+        {
+          "path": "/api/v1/admin/departments",
+          "method": "POST",
+          "summary": "Create"
+        },
+        {
+          "path": "/api/v1/admin/departments/flat",
+          "method": "GET",
+          "summary": "List Flat"
+        },
+        {
+          "path": "/api/v1/admin/departments/summary",
+          "method": "GET",
+          "summary": "Summary"
+        },
+        {
+          "path": "/api/v1/admin/departments/{dept_id}",
+          "method": "GET",
+          "summary": "Get"
+        },
+        {
+          "path": "/api/v1/admin/departments/{dept_id}",
+          "method": "PUT",
+          "summary": "Update"
+        },
+        {
+          "path": "/api/v1/admin/departments/{dept_id}",
+          "method": "DELETE",
+          "summary": "Delete"
+        },
+        {
+          "path": "/api/v1/admin/departments/{dept_id}/physicians",
+          "method": "GET",
+          "summary": "List Physicians"
+        },
+        {
+          "path": "/api/v1/admin/credentials/types",
+          "method": "GET",
+          "summary": "List Types"
+        },
+        {
+          "path": "/api/v1/admin/credentials/types",
+          "method": "POST",
+          "summary": "Create Type"
+        },
+        {
+          "path": "/api/v1/admin/credentials/types/{type_code}",
+          "method": "PUT",
+          "summary": "Update Type"
+        },
+        {
+          "path": "/api/v1/admin/credentials",
+          "method": "GET",
+          "summary": "List Credentials"
+        },
+        {
+          "path": "/api/v1/admin/credentials/apply",
+          "method": "POST",
+          "summary": "Apply Credential"
+        },
+        {
+          "path": "/api/v1/admin/credentials/my-applications",
+          "method": "GET",
+          "summary": "My Applications"
+        },
+        {
+          "path": "/api/v1/admin/credentials/my-tasks",
+          "method": "GET",
+          "summary": "My Tasks"
+        },
+        {
+          "path": "/api/v1/admin/credentials/approve",
+          "method": "POST",
+          "summary": "Approve Credential"
+        },
+        {
+          "path": "/api/v1/admin/credentials/expiry-alerts",
+          "method": "GET",
+          "summary": "Expiry Alerts"
+        },
+        {
+          "path": "/api/v1/admin/credentials/statistics",
+          "method": "GET",
+          "summary": "Statistics"
+        },
+        {
+          "path": "/api/v1/admin/credentials/batch-revoke",
+          "method": "POST",
+          "summary": "Batch Revoke"
+        },
+        {
+          "path": "/api/v1/admin/credentials/{credential_id}/revoke",
+          "method": "PATCH",
+          "summary": "Revoke Credential"
+        },
+        {
+          "path": "/api/v1/admin/residency-totals",
+          "method": "GET",
+          "summary": "List Residency"
+        },
+        {
+          "path": "/api/v1/admin/residency-totals",
+          "method": "POST",
+          "summary": "Apply Residency"
+        },
+        {
+          "path": "/api/v1/admin/residency-totals/{residency_id}/approve",
+          "method": "POST",
+          "summary": "Approve Residency"
+        },
+        {
+          "path": "/api/v1/admin/schedules",
+          "method": "GET",
+          "summary": "List Schedules"
+        },
+        {
+          "path": "/api/v1/admin/schedules",
+          "method": "POST",
+          "summary": "Create Schedule"
+        },
+        {
+          "path": "/api/v1/admin/schedules/my-t_admin_schedule",
+          "method": "GET",
+          "summary": "My Schedule"
+        },
+        {
+          "path": "/api/v1/admin/schedules/{schedule_id}",
+          "method": "PUT",
+          "summary": "Update Schedule"
+        },
+        {
+          "path": "/api/v1/admin/schedules/{schedule_id}",
+          "method": "DELETE",
+          "summary": "Delete Schedule"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/plans",
+          "method": "GET",
+          "summary": "List Plans"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/plans",
+          "method": "POST",
+          "summary": "Create Plan"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/plans/{plan_id}/toggle",
+          "method": "PATCH",
+          "summary": "Toggle Plan"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/records",
+          "method": "GET",
+          "summary": "List Records"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/records/{record_id}/execute",
+          "method": "POST",
+          "summary": "Execute Record"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/records/{record_id}/rectification",
+          "method": "POST",
+          "summary": "Submit Rectification"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/records/{record_id}/verify",
+          "method": "POST",
+          "summary": "Verify Rectification"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/my-tasks",
+          "method": "GET",
+          "summary": "My Tasks"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/pending",
+          "method": "GET",
+          "summary": "Pending Rectifications"
+        },
+        {
+          "path": "/api/v1/admin/supervisions/statistics",
+          "method": "GET",
+          "summary": "Get Statistics"
+        },
+        {
+          "path": "/api/v1/admin/virtues",
+          "method": "GET",
+          "summary": "List Virtues"
+        },
+        {
+          "path": "/api/v1/admin/virtues",
+          "method": "POST",
+          "summary": "Create Virtue"
+        },
+        {
+          "path": "/api/v1/admin/virtues/{virtue_id}",
+          "method": "GET",
+          "summary": "Get Virtue"
+        },
+        {
+          "path": "/api/v1/admin/virtues/{virtue_id}",
+          "method": "DELETE",
+          "summary": "Delete Virtue"
+        },
+        {
+          "path": "/api/v1/admin/notices",
+          "method": "GET",
+          "summary": "List Notices"
+        },
+        {
+          "path": "/api/v1/admin/notices",
+          "method": "POST",
+          "summary": "Create Notice"
+        },
+        {
+          "path": "/api/v1/admin/notices/{notice_id}",
+          "method": "GET",
+          "summary": "Get Notice"
+        },
+        {
+          "path": "/api/v1/admin/notices/{notice_id}",
+          "method": "DELETE",
+          "summary": "Revoke Notice"
+        },
+        {
+          "path": "/api/v1/admin/notices/{notice_id}/read",
+          "method": "POST",
+          "summary": "Mark Read"
+        },
+        {
+          "path": "/api/v1/admin/notices/{notice_id}/read-stats",
+          "method": "GET",
+          "summary": "Get Read Stats"
+        },
+        {
+          "path": "/api/v1/admin/policies",
+          "method": "GET",
+          "summary": "List Policies"
+        },
+        {
+          "path": "/api/v1/admin/policies",
+          "method": "POST",
+          "summary": "Create Policy"
+        },
+        {
+          "path": "/api/v1/admin/policies/{policy_id}",
+          "method": "GET",
+          "summary": "Get Policy"
+        },
+        {
+          "path": "/api/v1/admin/policies/{policy_id}",
+          "method": "PUT",
+          "summary": "Update Policy"
+        },
+        {
+          "path": "/api/v1/admin/policies/{policy_id}",
+          "method": "DELETE",
+          "summary": "Revoke Policy"
+        },
+        {
+          "path": "/api/v1/admin/consultations",
+          "method": "GET",
+          "summary": "List Consultations"
+        },
+        {
+          "path": "/api/v1/admin/consultations",
+          "method": "POST",
+          "summary": "Apply Consultation"
+        },
+        {
+          "path": "/api/v1/admin/consultations/my-apply",
+          "method": "GET",
+          "summary": "My Apply"
+        },
+        {
+          "path": "/api/v1/admin/consultations/{consult_id}",
+          "method": "GET",
+          "summary": "Get Consultation"
+        },
+        {
+          "path": "/api/v1/admin/consultations/{consult_id}/approve",
+          "method": "POST",
+          "summary": "Approve Consultation"
+        },
+        {
+          "path": "/api/v1/admin/consultations/{consult_id}/complete",
+          "method": "POST",
+          "summary": "Complete Consultation"
+        },
+        {
+          "path": "/api/v1/admin/ward-rounds/stats",
+          "method": "GET",
+          "summary": "Get Stats"
+        },
+        {
+          "path": "/api/v1/admin/ward-rounds/cases",
+          "method": "GET",
+          "summary": "List Cases"
+        },
+        {
+          "path": "/api/v1/admin/drug-usage/stats",
+          "method": "GET",
+          "summary": "Get Stats"
+        },
+        {
+          "path": "/api/v1/admin/drug-usage/cases",
+          "method": "GET",
+          "summary": "List Cases"
+        },
+        {
+          "path": "/api/v1/admin/qc-alerts/alerts",
+          "method": "GET",
+          "summary": "List Alerts"
+        },
+        {
+          "path": "/api/v1/admin/qc-alerts/alerts/{alert_id}/handle",
+          "method": "PUT",
+          "summary": "Handle Alert"
+        },
+        {
+          "path": "/api/v1/admin/incidents",
+          "method": "GET",
+          "summary": "List Incidents"
+        },
+        {
+          "path": "/api/v1/admin/incidents/report",
+          "method": "POST",
+          "summary": "Report Incident"
+        },
+        {
+          "path": "/api/v1/admin/incidents/statistics",
+          "method": "GET",
+          "summary": "Get Statistics"
+        },
+        {
+          "path": "/api/v1/admin/incidents/my-reports",
+          "method": "GET",
+          "summary": "My Reports"
+        },
+        {
+          "path": "/api/v1/admin/incidents/{incident_id}",
+          "method": "GET",
+          "summary": "Get Incident"
+        },
+        {
+          "path": "/api/v1/admin/incidents/{incident_id}/investigate",
+          "method": "POST",
+          "summary": "Investigate"
+        },
+        {
+          "path": "/api/v1/admin/incidents/{incident_id}/rectify",
+          "method": "POST",
+          "summary": "Rectify"
+        },
+        {
+          "path": "/api/v1/admin/surgery-reports",
+          "method": "GET",
+          "summary": "List Surgery Reports"
+        },
+        {
+          "path": "/api/v1/admin/surgery-reports",
+          "method": "POST",
+          "summary": "Apply Surgery Report"
+        },
+        {
+          "path": "/api/v1/admin/surgery-reports/{report_id}",
+          "method": "GET",
+          "summary": "Get Surgery Report"
+        },
+        {
+          "path": "/api/v1/admin/surgery-reports/{report_id}/approve",
+          "method": "POST",
+          "summary": "Approve Surgery Report"
+        },
+        {
+          "path": "/api/v1/admin/medical-admin",
+          "method": "GET",
+          "summary": "Get Modules"
+        },
+        {
+          "path": "/api/v1/admin/medical-admin/module/{module_index}/activities",
+          "method": "GET",
+          "summary": "Get Module Activities"
+        },
+        {
+          "path": "/api/v1/admin/users",
+          "method": "GET",
+          "summary": "List Users"
+        },
+        {
+          "path": "/api/v1/admin/users/{user_id}",
+          "method": "GET",
+          "summary": "Get User"
+        },
+        {
+          "path": "/api/v1/admin/mdt",
+          "method": "GET",
+          "summary": "List Mdts"
+        },
+        {
+          "path": "/api/v1/admin/mdt",
+          "method": "POST",
+          "summary": "Create Mdt"
+        },
+        {
+          "path": "/api/v1/admin/mdt/{mdt_id}",
+          "method": "GET",
+          "summary": "Get Mdt"
+        },
+        {
+          "path": "/api/v1/admin/mdt/{mdt_id}/approve",
+          "method": "POST",
+          "summary": "Approve Mdt"
+        },
+        {
+          "path": "/api/v1/admin/mdt/{mdt_id}/members",
+          "method": "POST",
+          "summary": "Add Member"
+        },
+        {
+          "path": "/api/v1/admin/mdt/{mdt_id}/complete",
+          "method": "POST",
+          "summary": "Complete Mdt"
+        },
+        {
+          "path": "/api/v1/admin/complaints",
+          "method": "GET",
+          "summary": "List Complaints"
+        },
+        {
+          "path": "/api/v1/admin/complaints",
+          "method": "POST",
+          "summary": "Create Complaint"
+        },
+        {
+          "path": "/api/v1/admin/complaints/{complaint_id}",
+          "method": "GET",
+          "summary": "Get Complaint"
+        },
+        {
+          "path": "/api/v1/admin/complaints/{complaint_id}",
+          "method": "PUT",
+          "summary": "Update Complaint"
+        },
+        {
+          "path": "/api/v1/admin/complaints/{complaint_id}/transfer",
+          "method": "POST",
+          "summary": "Transfer Complaint"
+        },
+        {
+          "path": "/api/v1/admin/core-systems",
+          "method": "GET",
+          "summary": "List Core Systems"
+        },
+        {
+          "path": "/api/v1/admin/core-systems/{config_id}",
+          "method": "PUT",
+          "summary": "Update Core System"
+        },
+        {
+          "path": "/api/v1/admin/core-systems/stats",
+          "method": "GET",
+          "summary": "Get Core System Stats"
+        },
+        {
+          "path": "/api/v1/admin/core-systems/executions",
+          "method": "GET",
+          "summary": "List Executions"
+        },
+        {
+          "path": "/api/v1/admin/core-systems/executions",
+          "method": "POST",
+          "summary": "Create Execution"
+        },
+        {
+          "path": "/api/v1/admin/training/courses",
+          "method": "GET",
+          "summary": "List Courses"
+        },
+        {
+          "path": "/api/v1/admin/training/courses",
+          "method": "POST",
+          "summary": "Create Course"
+        },
+        {
+          "path": "/api/v1/admin/training/courses/{course_id}",
+          "method": "GET",
+          "summary": "Get Course"
+        },
+        {
+          "path": "/api/v1/admin/training/courses/{course_id}",
+          "method": "PUT",
+          "summary": "Update Course"
+        },
+        {
+          "path": "/api/v1/admin/training/courses/{course_id}",
+          "method": "DELETE",
+          "summary": "Delete Course"
+        },
+        {
+          "path": "/api/v1/admin/training/courses/{course_id}/questions",
+          "method": "GET",
+          "summary": "List Questions"
+        },
+        {
+          "path": "/api/v1/admin/training/courses/{course_id}/questions",
+          "method": "POST",
+          "summary": "Create Question"
+        },
+        {
+          "path": "/api/v1/admin/training/questions/{question_id}",
+          "method": "GET",
+          "summary": "Get Question"
+        },
+        {
+          "path": "/api/v1/admin/training/questions/{question_id}",
+          "method": "PUT",
+          "summary": "Update Question"
+        },
+        {
+          "path": "/api/v1/admin/training/questions/{question_id}",
+          "method": "DELETE",
+          "summary": "Delete Question"
+        },
+        {
+          "path": "/api/v1/admin/training/enroll",
+          "method": "POST",
+          "summary": "Enroll Course"
+        },
+        {
+          "path": "/api/v1/admin/training/exams/{enrollment_id}/start",
+          "method": "POST",
+          "summary": "Start Exam"
+        },
+        {
+          "path": "/api/v1/admin/training/exams/{enrollment_id}/submit",
+          "method": "POST",
+          "summary": "Submit Exam"
+        },
+        {
+          "path": "/api/v1/admin/training/results",
+          "method": "GET",
+          "summary": "List Scores"
+        },
+        {
+          "path": "/api/v1/admin/training/results/statistics",
+          "method": "GET",
+          "summary": "Get Score Statistics"
+        },
+        {
+          "path": "/api/v1/admin/risks/rules",
+          "method": "GET",
+          "summary": "List Rules"
+        },
+        {
+          "path": "/api/v1/admin/risks/rules",
+          "method": "POST",
+          "summary": "Create Rule"
+        },
+        {
+          "path": "/api/v1/admin/risks/rules/{rule_id}",
+          "method": "PUT",
+          "summary": "Update Rule"
+        },
+        {
+          "path": "/api/v1/admin/risks/rules/{rule_id}",
+          "method": "DELETE",
+          "summary": "Delete Rule"
+        },
+        {
+          "path": "/api/v1/admin/risks/alerts",
+          "method": "GET",
+          "summary": "List Alerts"
+        },
+        {
+          "path": "/api/v1/admin/risks/alerts/{alert_id}/handle",
+          "method": "POST",
+          "summary": "Handle Alert"
+        },
+        {
+          "path": "/api/v1/admin/assessments",
+          "method": "GET",
+          "summary": "List Assessments"
+        },
+        {
+          "path": "/api/v1/admin/assessments",
+          "method": "POST",
+          "summary": "Create Assessment"
+        },
+        {
+          "path": "/api/v1/admin/assessments/{assessment_id}",
+          "method": "GET",
+          "summary": "Get Assessment"
+        },
+        {
+          "path": "/api/v1/admin/assessments/t_admin_physician/{physician_id}",
+          "method": "GET",
+          "summary": "Get By Physician"
+        },
+        {
+          "path": "/api/v1/admin/surveys",
+          "method": "GET",
+          "summary": "List Surveys"
+        },
+        {
+          "path": "/api/v1/admin/surveys",
+          "method": "POST",
+          "summary": "Create Survey"
+        },
+        {
+          "path": "/api/v1/admin/surveys/{survey_id}",
+          "method": "GET",
+          "summary": "Get Survey"
+        },
+        {
+          "path": "/api/v1/admin/surveys/{survey_id}",
+          "method": "DELETE",
+          "summary": "Delete Survey"
+        },
+        {
+          "path": "/api/v1/admin/surveys/{survey_id}/submit",
+          "method": "POST",
+          "summary": "Submit Response"
+        },
+        {
+          "path": "/api/v1/admin/surveys/{survey_id}/statistics",
+          "method": "GET",
+          "summary": "Get Statistics"
+        },
+        {
+          "path": "/api/v1/admin/new-tech",
+          "method": "GET",
+          "summary": "List New Techs"
+        },
+        {
+          "path": "/api/v1/admin/new-tech",
+          "method": "POST",
+          "summary": "Create New Tech"
+        },
+        {
+          "path": "/api/v1/admin/new-tech/{tech_id}",
+          "method": "GET",
+          "summary": "Get New Tech"
+        },
+        {
+          "path": "/api/v1/admin/new-tech/{tech_id}",
+          "method": "PUT",
+          "summary": "Update New Tech"
+        },
+        {
+          "path": "/api/v1/admin/committees",
+          "method": "GET",
+          "summary": "List Committees"
+        },
+        {
+          "path": "/api/v1/admin/committees",
+          "method": "POST",
+          "summary": "Create Committee"
+        },
+        {
+          "path": "/api/v1/admin/committees/{committee_id}",
+          "method": "GET",
+          "summary": "Get Committee"
+        },
+        {
+          "path": "/api/v1/admin/committees/{committee_id}/meetings",
+          "method": "GET",
+          "summary": "List Meetings"
+        },
+        {
+          "path": "/api/v1/admin/committees/{committee_id}/meetings",
+          "method": "POST",
+          "summary": "Create Meeting"
+        },
+        {
+          "path": "/health",
+          "method": "GET",
+          "summary": "Health"
+        }
+      ]
+    },
+    "bern-drg": {
+      "base": "http://localhost:8006",
+      "count": 20,
+      "endpoints": [
+        {
+          "path": "/api/v1/drg/auth/login",
+          "method": "POST",
+          "summary": "Login"
+        },
+        {
+          "path": "/api/v1/drg/auth/refresh",
+          "method": "POST",
+          "summary": "Refresh"
+        },
+        {
+          "path": "/api/v1/drg/auth/logout",
+          "method": "POST",
+          "summary": "Logout"
+        },
+        {
+          "path": "/api/v1/drg/auth/me",
+          "method": "GET",
+          "summary": "Me"
+        },
+        {
+          "path": "/api/v1/drg/inference",
+          "method": "GET",
+          "summary": "Drg Inference"
+        },
+        {
+          "path": "/api/v1/drg/query",
+          "method": "GET",
+          "summary": "Query Drg"
+        },
+        {
+          "path": "/api/v1/drg/statistics",
+          "method": "GET",
+          "summary": "Get Statistics"
+        },
+        {
+          "path": "/api/v1/drg/surgery-level-query",
+          "method": "GET",
+          "summary": "Get Surgery Level Query"
+        },
+        {
+          "path": "/api/v1/drg/anomalies",
+          "method": "GET",
+          "summary": "Get Anomalies"
+        },
+        {
+          "path": "/api/v1/drg/anomalies/{anomaly_id}",
+          "method": "GET",
+          "summary": "Get Anomaly"
+        },
+        {
+          "path": "/api/v1/drg/anomalies/{anomaly_id}/handle",
+          "method": "POST",
+          "summary": "Post Handle Anomaly"
+        },
+        {
+          "path": "/api/v1/drg/groups/analysis",
+          "method": "GET",
+          "summary": "Get Group Analyses"
+        },
+        {
+          "path": "/api/v1/drg/groups/analysis/{drg_code}",
+          "method": "GET",
+          "summary": "Get Group Analysis Detail"
+        },
+        {
+          "path": "/api/v1/drg/departments",
+          "method": "GET",
+          "summary": "List Departments"
+        },
+        {
+          "path": "/api/v1/drg/departments/tree",
+          "method": "GET",
+          "summary": "List Departments Tree"
+        },
+        {
+          "path": "/api/v1/drg/quality/indicators",
+          "method": "GET",
+          "summary": "List Indicators"
+        },
+        {
+          "path": "/api/v1/drg/quality/data",
+          "method": "GET",
+          "summary": "List Data"
+        },
+        {
+          "path": "/api/v1/drg/quality/trends",
+          "method": "GET",
+          "summary": "Get Trends"
+        },
+        {
+          "path": "/api/v1/drg/quality/dept-summary",
+          "method": "GET",
+          "summary": "Get Dept Summary"
+        },
+        {
+          "path": "/health",
+          "method": "GET",
+          "summary": "Health"
+        }
+      ]
+    }
+  }
+}

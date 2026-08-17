@@ -1,0 +1,19 @@
+{
+  "name": "ywjg",
+  "version": "1.0.0",
+  "private": true,
+  "description": "医院医务监管系统 — 前端 monorepo（npm workspaces）",
+  "workspaces": [
+    "packages/*",
+    "services/*/frontend"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "build:portal": "npm run build --workspace services/cooperation-main/frontend",
+    "build:uaca": "npm run build --workspace services/uaca-pre/frontend",
+    "build:quota": "npm run build --workspace services/quota/frontend",
+    "build:admin": "npm run build --workspace services/administration/frontend",
+    "build:drg": "npm run build --workspace services/bern-drg/frontend",
+    "build:local": "npm run build:local --workspaces --if-present"
+  }
+}

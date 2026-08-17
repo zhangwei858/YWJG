@@ -21,8 +21,8 @@ SELECT
     COUNT(e.id) FILTER (WHERE e.is_deleted = 0) AS exec_count,
     ROUND(AVG(CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END)
           FILTER (WHERE e.is_deleted = 0), 1) AS avg_completion
-FROM core_system_config c
-LEFT JOIN core_system_execution e ON e.system_config_id = c.id AND e.is_deleted = 0
+FROM t_admin_core_cfg c
+LEFT JOIN t_admin_core_exec e ON e.system_config_id = c.id AND e.is_deleted = 0
 WHERE c.is_deleted = 0
 GROUP BY c.id
 ORDER BY c.sort_order, c.id
@@ -37,8 +37,8 @@ SELECT
     COUNT(c.id) AS system_count,
     ROUND(AVG(CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END)
           FILTER (WHERE e.is_deleted = 0), 1) AS avg_completion
-FROM core_system_config c
-LEFT JOIN core_system_execution e ON e.system_config_id = c.id AND e.is_deleted = 0
+FROM t_admin_core_cfg c
+LEFT JOIN t_admin_core_exec e ON e.system_config_id = c.id AND e.is_deleted = 0
 WHERE c.is_deleted = 0
 GROUP BY c.category
 ORDER BY c.category
@@ -54,7 +54,7 @@ SELECT
     COALESCE(check_items->>'requirement', '') AS requirement,
     sort_order, is_active,
     created_at, updated_at
-FROM core_system_config
+FROM t_admin_core_cfg
 WHERE id = $1 AND is_deleted = 0
 """
 
@@ -79,14 +79,14 @@ SELECT
     e.check_comment,
     e.check_date,
     e.created_at
-FROM core_system_execution e
-JOIN core_system_config c ON c.id = e.system_config_id AND c.is_deleted = 0
+FROM t_admin_core_exec e
+JOIN t_admin_core_cfg c ON c.id = e.system_config_id AND c.is_deleted = 0
 LEFT JOIN department d ON e.exec_dept_id = d.id AND d.is_deleted = 0
 LEFT JOIN sys_user u ON e.exec_physician_id = u.id
 WHERE e.is_deleted = 0
 """
 
-CORE_SYSTEM_EXEC_COUNT = "SELECT COUNT(*) FROM core_system_execution e WHERE e.is_deleted = 0"
+CORE_SYSTEM_EXEC_COUNT = "SELECT COUNT(*) FROM t_admin_core_exec e WHERE e.is_deleted = 0"
 
 CORE_SYSTEM_EXEC_FILTER_CONFIG = " AND e.system_config_id = $%d "
 CORE_SYSTEM_EXEC_FILTER_DEPT = " AND e.exec_dept_id = $%d "
@@ -99,7 +99,7 @@ CORE_SYSTEM_EXEC_LIMIT = " LIMIT $%d OFFSET $%d "
 # 执行记录写入
 # =====================================================
 CORE_SYSTEM_EXEC_INSERT = """
-INSERT INTO core_system_execution (
+INSERT INTO t_admin_core_exec (
     system_config_id,
     exec_dept_id,
     exec_physician_id,
@@ -116,7 +116,7 @@ RETURNING id, system_config_id, exec_date, check_result, created_at
 # 唯一性校验：同一制度同一天同一科室不重复执行记录
 # =====================================================
 CORE_SYSTEM_EXEC_DUPLICATE_CHECK = """
-SELECT id FROM core_system_execution
+SELECT id FROM t_admin_core_exec
 WHERE system_config_id = $1
   AND exec_dept_id = $2
   AND exec_date = $3

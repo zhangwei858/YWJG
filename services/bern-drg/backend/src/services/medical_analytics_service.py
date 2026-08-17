@@ -13,6 +13,112 @@ from ..database import db
 
 logger = logging.getLogger(__name__)
 
+# ============================================================
+# 视图迁移：原 MEDICAL_RECORD_FACT / DEPT_MONTHLY_STATS / DISEASE_GROUP_STATS
+# 已移入后端 SQL，以下常量供后续查询引用
+# ============================================================
+MEDICAL_RECORD_FACT = """SELECT mr.id,
+           mr."出院科别" AS dept_code,
+           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
+           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
+           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
+           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
+           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
+           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
+           mr."离院方式" AS discharge_way,
+           (mr."离院方式" = '5') AS is_death,
+           (mr."离院方式" = '4') AS is_noncompliant,
+           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
+           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
+           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
+           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
+           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
+           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
+           NULLIF(mr."医疗付费方式", '') AS pay_way,
+           NULLIF(mr."入院途径", '') AS admission_way,
+           NULLIF(mr."年龄（岁）", '') AS age,
+           NULLIF(mr."性别", '') AS gender,
+           NULLIF(mr."病案质量", '') AS record_quality,
+           NULLIF(mr."是否为日间手术", '') AS day_surgery
+    FROM t_drg_mr mr
+    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
+    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$'"""
+
+DEPT_MONTHLY_STATS = """SELECT dept_code, dept_name, month_key,
+           COUNT(*) AS discharges,
+           COUNT(*) FILTER (WHERE has_surgery) AS surgeries,
+           COUNT(*) FILTER (WHERE surgery_level = '4') AS level4_surgeries,
+           ROUND(AVG(los_days), 1) AS avg_los,
+           ROUND(AVG(total_cost), 0) AS avg_cost,
+           COUNT(*) FILTER (WHERE is_death) AS deaths,
+           COUNT(*) FILTER (WHERE is_noncompliant) AS noncompliant
+    FROM (
+    SELECT mr.id,
+           mr."出院科别" AS dept_code,
+           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
+           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
+           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
+           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
+           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
+           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
+           mr."离院方式" AS discharge_way,
+           (mr."离院方式" = '5') AS is_death,
+           (mr."离院方式" = '4') AS is_noncompliant,
+           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
+           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
+           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
+           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
+           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
+           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
+           NULLIF(mr."医疗付费方式", '') AS pay_way,
+           NULLIF(mr."入院途径", '') AS admission_way,
+           NULLIF(mr."年龄（岁）", '') AS age,
+           NULLIF(mr."性别", '') AS gender,
+           NULLIF(mr."病案质量", '') AS record_quality,
+           NULLIF(mr."是否为日间手术", '') AS day_surgery
+    FROM t_drg_mr mr
+    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
+    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
+    GROUP BY dept_code, dept_name, month_key"""
+
+DISEASE_GROUP_STATS = """SELECT dx_code, dx_name,
+           COUNT(*) AS case_count,
+           ROUND(AVG(los_days), 1) AS avg_los,
+           ROUND(AVG(total_cost), 0) AS avg_cost,
+           COUNT(*) FILTER (WHERE is_death) AS death_count,
+           COUNT(*) FILTER (WHERE has_surgery) AS surgery_count,
+           COUNT(DISTINCT dept_code) AS dept_count
+    FROM (
+    SELECT mr.id,
+           mr."出院科别" AS dept_code,
+           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
+           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
+           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
+           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
+           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
+           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
+           mr."离院方式" AS discharge_way,
+           (mr."离院方式" = '5') AS is_death,
+           (mr."离院方式" = '4') AS is_noncompliant,
+           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
+           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
+           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
+           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
+           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
+           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
+           NULLIF(mr."医疗付费方式", '') AS pay_way,
+           NULLIF(mr."入院途径", '') AS admission_way,
+           NULLIF(mr."年龄（岁）", '') AS age,
+           NULLIF(mr."性别", '') AS gender,
+           NULLIF(mr."病案质量", '') AS record_quality,
+           NULLIF(mr."是否为日间手术", '') AS day_surgery
+    FROM t_drg_mr mr
+    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
+    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
+    WHERE dx_code IS NOT NULL
+    GROUP BY dx_code, dx_name"""
+
+
 # 医疗付费方式编码 → 名称
 PAY_WAY_MAP = {
     "1": "城镇职工",
@@ -110,14 +216,14 @@ async def get_overview(
                    los_days, total_cost, has_surgery, surgery_level,
                    is_death, is_noncompliant, dx_name,
                    surgery_name, surgery_code
-            FROM v_medical_record_fact
+            FROM medical_record_fact f
             WHERE 1 = 1 {where}
         ),
         mvi AS (
             SELECT f.id,
                    COUNT(DISTINCT s.id) AS is_minimal
             FROM filtered f
-            LEFT JOIN surgery_level_catalog s
+            LEFT JOIN t_drg_surgery_catalog s
                 ON s.is_minimally_invasive = 1 AND s.is_deleted = 0
                 AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
             GROUP BY f.id
@@ -242,7 +348,7 @@ async def get_overview(
         FROM (
             SELECT gender,
                    CASE WHEN age ~ '^[0-9]+(\\.[0-9]+)?$' THEN age::NUMERIC ELSE NULL END AS age_num
-            FROM v_medical_record_fact
+            FROM medical_record_fact
             WHERE 1 = 1 {gender_age_where}
         ) a
         WHERE a.age_num IS NOT NULL
@@ -286,8 +392,8 @@ async def get_filters(
     dept_rows = await db.fetch(
         f"""
         SELECT d.dept_code, d.dept_name, COUNT(*) AS discharges
-        FROM v_medical_record_fact f
-        JOIN medical_dept_dict d ON d.dept_code = f.dept_code AND d.is_deleted = 0
+        FROM medical_record_fact f
+        JOIN t_drg_dept_dict d ON d.dept_code = f.dept_code AND d.is_deleted = 0
         WHERE 1 = 1 {where}
         GROUP BY d.dept_code, d.dept_name
         ORDER BY discharges DESC
@@ -296,7 +402,7 @@ async def get_filters(
     )
     month_rows = await db.fetch(
         f"""
-        SELECT DISTINCT month_key FROM v_medical_record_fact
+        SELECT DISTINCT month_key FROM medical_record_fact
         WHERE 1 = 1 {where}
         ORDER BY month_key
         """,
@@ -376,7 +482,7 @@ async def get_disease_groups(
 ) -> dict:
     """病组/病种列表（分页 + 排序 + 筛选 + 关键词）。
 
-    数据源 v_medical_record_fact（与 v_disease_group_stats 同口径聚合），
+    数据源 MEDICAL_RECORD_FACT（与 DISEASE_GROUP_STATS 同口径聚合），
     支持按月份/科室筛选；排序字段走白名单防注入。
     """
     where = ""
@@ -399,7 +505,7 @@ async def get_disease_groups(
     total = await db.fetchval(
         f"""
         SELECT COUNT(*) FROM (
-            SELECT 1 FROM v_medical_record_fact f
+            SELECT 1 FROM medical_record_fact f
             WHERE f.dx_code IS NOT NULL AND f.dx_name IS NOT NULL AND f.dx_name <> '-'
             {where}
             GROUP BY f.dx_code, f.dx_name
@@ -421,7 +527,7 @@ async def get_disease_groups(
             COUNT(*) FILTER (WHERE f.is_death) AS death_count,
             COUNT(*) FILTER (WHERE f.has_surgery) AS surgery_count,
             COUNT(DISTINCT f.dept_code) AS dept_count
-        FROM v_medical_record_fact f
+        FROM medical_record_fact f
         WHERE f.dx_code IS NOT NULL AND f.dx_name IS NOT NULL AND f.dx_name <> '-'
         {where}
         GROUP BY f.dx_code, f.dx_name
@@ -455,7 +561,44 @@ async def get_disease_group_detail(dx_code: str) -> dict:
         """
         SELECT dx_code, dx_name, case_count, avg_los, avg_cost,
                death_count, surgery_count, dept_count
-        FROM v_disease_group_stats
+        FROM (
+LECT dx_code, dx_name,
+           COUNT(*) AS case_count,
+           ROUND(AVG(los_days), 1) AS avg_los,
+           ROUND(AVG(total_cost), 0) AS avg_cost,
+           COUNT(*) FILTER (WHERE is_death) AS death_count,
+           COUNT(*) FILTER (WHERE has_surgery) AS surgery_count,
+           COUNT(DISTINCT dept_code) AS dept_count
+    FROM (
+    SELECT mr.id,
+           mr."出院科别" AS dept_code,
+           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
+           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
+           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
+           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
+           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
+           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
+           mr."离院方式" AS discharge_way,
+           (mr."离院方式" = '5') AS is_death,
+           (mr."离院方式" = '4') AS is_noncompliant,
+           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
+           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
+           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
+           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
+           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
+           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
+           NULLIF(mr."医疗付费方式", '') AS pay_way,
+           NULLIF(mr."入院途径", '') AS admission_way,
+           NULLIF(mr."年龄（岁）", '') AS age,
+           NULLIF(mr."性别", '') AS gender,
+           NULLIF(mr."病案质量", '') AS record_quality,
+           NULLIF(mr."是否为日间手术", '') AS day_surgery
+    FROM t_drg_mr mr
+    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
+    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
+    WHERE dx_code IS NOT NULL
+    GROUP BY dx_code, dx_name
+) disease_stats
         WHERE dx_code = $1
         """,
         dx_code,
@@ -471,7 +614,7 @@ async def get_disease_group_detail(dx_code: str) -> dict:
                ROUND(AVG(los_days)::numeric, 1) AS avg_los,
                ROUND(AVG(total_cost)::numeric, 0) AS avg_cost,
                COUNT(*) FILTER (WHERE is_death) AS death_count
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE dx_code = $1 AND dx_name IS NOT NULL AND dx_name <> '-'
         GROUP BY month_key
         ORDER BY month_key
@@ -493,7 +636,7 @@ async def get_disease_group_detail(dx_code: str) -> dict:
     dept_rows = await db.fetch(
         """
         SELECT dept_code, dept_name, COUNT(*) AS case_count
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE dx_code = $1 AND dx_name IS NOT NULL AND dx_name <> '-'
         GROUP BY dept_code, dept_name
         ORDER BY case_count DESC
@@ -513,7 +656,7 @@ async def get_disease_group_detail(dx_code: str) -> dict:
     cost_row = await db.fetchrow(
         f"""
         SELECT {", ".join(select_parts)}
-        FROM medical_record
+        FROM t_drg_mr
         WHERE "出院主要诊断编码" = $1
         """,
         dx_code,
@@ -549,8 +692,8 @@ async def get_dept_stats(
 ) -> dict:
     """科室对比：出院量/手术/四级/微创/住院日/费用/死亡/非医嘱离院。
 
-    主数据来自 v_dept_monthly_stats 按科室聚合（住院日/费用按出院量加权平均），
-    微创手术数从 v_medical_record_fact join 微创目录单独统计。
+    主数据来自 DEPT_MONTHLY_STATS 按科室聚合（住院日/费用按出院量加权平均），
+    微创手术数从 MEDICAL_RECORD_FACT join 微创目录单独统计。
     """
     where = ""
     args: list[str] = []
@@ -570,7 +713,44 @@ async def get_dept_stats(
             SUM(noncompliant) AS noncompliant,
             ROUND(SUM(avg_los * discharges) / NULLIF(SUM(discharges), 0), 1) AS avg_los,
             ROUND(SUM(avg_cost * discharges) / NULLIF(SUM(discharges), 0), 0) AS avg_cost
-        FROM v_dept_monthly_stats
+        FROM (
+SELECT dept_code, dept_name, month_key,
+           COUNT(*) AS discharges,
+           COUNT(*) FILTER (WHERE has_surgery) AS surgeries,
+           COUNT(*) FILTER (WHERE surgery_level = '4') AS level4_surgeries,
+           ROUND(AVG(los_days), 1) AS avg_los,
+           ROUND(AVG(total_cost), 0) AS avg_cost,
+           COUNT(*) FILTER (WHERE is_death) AS deaths,
+           COUNT(*) FILTER (WHERE is_noncompliant) AS noncompliant
+    FROM (
+    SELECT mr.id,
+           mr."出院科别" AS dept_code,
+           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
+           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
+           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
+           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
+           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
+           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
+           mr."离院方式" AS discharge_way,
+           (mr."离院方式" = '5') AS is_death,
+           (mr."离院方式" = '4') AS is_noncompliant,
+           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
+           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
+           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
+           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
+           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
+           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
+           NULLIF(mr."医疗付费方式", '') AS pay_way,
+           NULLIF(mr."入院途径", '') AS admission_way,
+           NULLIF(mr."年龄（岁）", '') AS age,
+           NULLIF(mr."性别", '') AS gender,
+           NULLIF(mr."病案质量", '') AS record_quality,
+           NULLIF(mr."是否为日间手术", '') AS day_surgery
+    FROM t_drg_mr mr
+    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
+    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
+    GROUP BY dept_code, dept_name, month_key
+) dept_stats
         WHERE 1 = 1 {where}
         GROUP BY dept_code, dept_name
         """,
@@ -587,9 +767,9 @@ async def get_dept_stats(
     mvi_rows = await db.fetch(
         f"""
         SELECT f.dept_code, COUNT(*) AS minimal
-        FROM v_medical_record_fact f
+        FROM medical_record_fact f
         WHERE EXISTS (
-            SELECT 1 FROM surgery_level_catalog s
+            SELECT 1 FROM t_drg_surgery_catalog s
             WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
               AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
         ){mvi_where}
@@ -634,7 +814,7 @@ async def get_drg_inference(
     diagnosis_name: Optional[str] = None,
     limit: int = 10,
 ) -> dict:
-    """DRG 入组推理：按诊断名称关键词在 cn_drg_catalog 中模糊匹配候选组。
+    """DRG 入组推理：按诊断名称关键词在 t_drg_cn_catalog 中模糊匹配候选组。
 
     匹配策略：① 诊断名子串命中 drg/adrg/mdc 名称；② 语义映射（诊断关键词 → MDC）兜底。
     属于"入组推理/建议"而非精确分组器，前端需加提示。
@@ -650,7 +830,44 @@ async def get_drg_inference(
     if not name and diagnosis_code:
         row = await db.fetchrow(
             """
-            SELECT dx_name FROM v_disease_group_stats
+            SELECT dx_name FROM (
+LECT dx_code, dx_name,
+           COUNT(*) AS case_count,
+           ROUND(AVG(los_days), 1) AS avg_los,
+           ROUND(AVG(total_cost), 0) AS avg_cost,
+           COUNT(*) FILTER (WHERE is_death) AS death_count,
+           COUNT(*) FILTER (WHERE has_surgery) AS surgery_count,
+           COUNT(DISTINCT dept_code) AS dept_count
+    FROM (
+    SELECT mr.id,
+           mr."出院科别" AS dept_code,
+           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
+           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
+           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
+           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
+           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
+           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
+           mr."离院方式" AS discharge_way,
+           (mr."离院方式" = '5') AS is_death,
+           (mr."离院方式" = '4') AS is_noncompliant,
+           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
+           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
+           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
+           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
+           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
+           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
+           NULLIF(mr."医疗付费方式", '') AS pay_way,
+           NULLIF(mr."入院途径", '') AS admission_way,
+           NULLIF(mr."年龄（岁）", '') AS age,
+           NULLIF(mr."性别", '') AS gender,
+           NULLIF(mr."病案质量", '') AS record_quality,
+           NULLIF(mr."是否为日间手术", '') AS day_surgery
+    FROM t_drg_mr mr
+    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
+    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
+    WHERE dx_code IS NOT NULL
+    GROUP BY dx_code, dx_name
+) disease_stats
             WHERE dx_code = $1 LIMIT 1
             """,
             diagnosis_code,
@@ -690,7 +907,7 @@ async def get_drg_inference(
         rows = await db.fetch(
             """
             SELECT drg_code, drg_name, adrg_code, adrg_name, mdc_code, mdc_name, specialty
-            FROM cn_drg_catalog
+            FROM t_drg_cn_catalog
             WHERE is_active = 1 AND is_deleted = 0
               AND (drg_name ILIKE $1 OR adrg_name ILIKE $1 OR mdc_name ILIKE $1)
             ORDER BY drg_code
@@ -708,7 +925,7 @@ async def get_drg_inference(
             rows = await db.fetch(
                 """
                 SELECT drg_code, drg_name, adrg_code, adrg_name, mdc_code, mdc_name, specialty
-                FROM cn_drg_catalog
+                FROM t_drg_cn_catalog
                 WHERE is_active = 1 AND is_deleted = 0 AND mdc_code = $1
                 ORDER BY drg_code
                 LIMIT $2
@@ -758,14 +975,14 @@ COMPUTABLE_INDICATORS: dict[str, str] = {
 
 
 async def get_guokao(month_key: Optional[str] = None) -> dict:
-    """国考指标总览：从 performance_indicator 读取定义，对可计算指标实时计算。"""
+    """国考指标总览：从 t_drg_perf_ind 读取定义，对可计算指标实时计算。"""
     # 1. 读取所有指标定义
     rows = await db.fetch(
         """
         SELECT indicator_code, indicator_name, indicator_type,
                is_national, unit, formula, data_source, notes,
                orientation, sort_order
-        FROM performance_indicator
+        FROM t_drg_perf_ind
         WHERE is_deleted = 0
         ORDER BY sort_order
         """
@@ -787,7 +1004,7 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
             COUNT(*) FILTER (WHERE surgery_level = '4') AS level4,
             COUNT(*) FILTER (WHERE day_surgery = '1') AS day_surgery,
             ROUND(AVG(los_days)::numeric, 1) AS avg_los
-        FROM v_medical_record_fact
+        FROM medical_record_fact f
         WHERE 1=1 {where}
         """,
         *args,
@@ -803,10 +1020,10 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
     mvi_row = await db.fetchrow(
         f"""
         SELECT COUNT(*) AS minimal
-        FROM v_medical_record_fact f
+        FROM medical_record_fact f
         WHERE 1=1 {where}
           AND EXISTS (
-            SELECT 1 FROM surgery_level_catalog s
+            SELECT 1 FROM t_drg_surgery_catalog s
             WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
               AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
           )
@@ -821,7 +1038,7 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
         SELECT
             COUNT(*) FILTER (WHERE dx_name ~ $1) AS low_risk_total,
             COUNT(*) FILTER (WHERE is_death AND dx_name ~ $1) AS low_risk_deaths
-        FROM v_medical_record_fact
+        FROM medical_record_fact f
         WHERE 1=1 {where}
         """,
         LOW_RISK_KEYWORDS,
@@ -837,10 +1054,10 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
         SELECT
             COUNT(*) AS total_sd,
             COUNT(*) FILTER (WHERE is_death) AS sd_deaths
-        FROM v_medical_record_fact f
+        FROM medical_record_fact f
         WHERE 1=1 {where}
           AND EXISTS (
-            SELECT 1 FROM single_disease_catalog sd
+            SELECT 1 FROM t_drg_single_disease sd
             WHERE sd.is_deleted = 0
               AND (f.dx_name ILIKE '%' || sd.keywords || '%')
           )
@@ -938,7 +1155,7 @@ async def get_guokao_detail(indicator_code: str) -> dict:
         SELECT indicator_code, indicator_name, indicator_type,
                is_national, unit, formula, data_source, notes,
                orientation, sort_order
-        FROM performance_indicator
+        FROM t_drg_perf_ind
         WHERE indicator_code = $1 AND is_deleted = 0
         """,
         indicator_code,
@@ -974,7 +1191,7 @@ async def get_guokao_detail(indicator_code: str) -> dict:
                    COUNT(*) FILTER (WHERE surgery_level = '4') AS level4,
                    COUNT(*) FILTER (WHERE day_surgery = '1') AS day_surgery,
                    ROUND(AVG(los_days)::numeric, 1) AS avg_los
-            FROM v_medical_record_fact
+            FROM medical_record_fact
             GROUP BY month_key
             ORDER BY month_key
             """
@@ -1007,7 +1224,7 @@ async def get_guokao_detail(indicator_code: str) -> dict:
         dept_rows = await db.fetch(
             """
             SELECT dept_code, dept_name, COUNT(*) AS cnt
-            FROM v_medical_record_fact
+            FROM medical_record_fact
             GROUP BY dept_code, dept_name
             ORDER BY cnt DESC
             LIMIT 10
@@ -1055,7 +1272,7 @@ async def get_single_diseases(
     order: str = "desc",
     only_with_cases: bool = False,
 ) -> dict:
-    """单病种列表：基于 single_disease_catalog join v_medical_record_fact 聚合。"""
+    """单病种列表：基于 t_drg_single_disease join MEDICAL_RECORD_FACT 聚合。"""
     # 排序白名单
     sort_col = sort if sort in SINGLE_DISEASE_SORTS else "case_count"
     order_dir = "ASC" if order == "asc" else "DESC"
@@ -1083,7 +1300,7 @@ async def get_single_diseases(
     system_rows = await db.fetch(
         """
         SELECT system_name, COUNT(*) AS disease_count
-        FROM single_disease_catalog
+        FROM t_drg_single_disease
         WHERE is_deleted = 0
         GROUP BY system_name
         ORDER BY system_name
@@ -1095,7 +1312,7 @@ async def get_single_diseases(
     # 用 LATERAL 子查询聚合每个病种的病例数
     total = await db.fetchval(
         f"""
-        SELECT COUNT(*) FROM single_disease_catalog sd
+        SELECT COUNT(*) FROM t_drg_single_disease sd
         WHERE sd.is_deleted = 0
           AND {" AND ".join(where_conditions)}
         """,
@@ -1126,10 +1343,10 @@ async def get_single_diseases(
         # 重新计算总数（仅含有病例的病种）
         total = await db.fetchval(
             f"""
-            SELECT COUNT(*) FROM single_disease_catalog sd
+            SELECT COUNT(*) FROM t_drg_single_disease sd
             WHERE sd.is_deleted = 0
               AND EXISTS (
-                SELECT 1 FROM v_medical_record_fact f
+                SELECT 1 FROM medical_record_fact f
                 WHERE f.dx_name ILIKE '%' || sd.keywords || '%'
                   AND {combined_filter}
               )
@@ -1150,8 +1367,8 @@ async def get_single_diseases(
             ROUND(AVG(f.los_days)::numeric, 1) AS avg_los,
             ROUND(AVG(f.total_cost)::numeric, 0) AS avg_cost,
             COUNT(f.id) FILTER (WHERE f.is_death) AS death_count
-        FROM single_disease_catalog sd
-        LEFT JOIN v_medical_record_fact f ON f.dx_name ILIKE '%' || sd.keywords || '%'
+        FROM t_drg_single_disease sd
+        LEFT JOIN medical_record_fact f ON f.dx_name ILIKE '%' || sd.keywords || '%'
             AND {" AND ".join(where_conditions)}
         WHERE sd.is_deleted = 0
         GROUP BY sd.disease_code, sd.disease_name, sd.system_name, sd.keywords
@@ -1266,7 +1483,7 @@ async def get_records(
     order_dir = "ASC" if order == "asc" else "DESC"
 
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM v_medical_record_fact WHERE 1=1 {where}",
+        f"SELECT COUNT(*) FROM medical_record_fact WHERE 1=1 {where}",
         *args,
     )
     total = int(total or 0)
@@ -1278,7 +1495,7 @@ async def get_records(
                surgery_name, surgery_level, los_days, total_cost, self_pay,
                discharge_way, discharge_date, gender, age, pay_way, admission_way,
                record_quality
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE 1=1 {where}
         ORDER BY {sort_col} {order_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -1376,7 +1593,7 @@ async def get_records_export(
                surgery_name, surgery_level, los_days, total_cost, self_pay,
                discharge_way, discharge_date, gender, age, pay_way, admission_way,
                record_quality
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE 1=1 {where}
         ORDER BY discharge_date DESC
         LIMIT ${idx}
@@ -1438,7 +1655,7 @@ async def get_quality_summary(month_key: Optional[str] = None, dept_code: Option
     p90_row = await db.fetchrow(
         f"""
         SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_cost) AS p90
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE total_cost IS NOT NULL{where}
         """,
         *args,
@@ -1455,14 +1672,14 @@ async def get_quality_summary(month_key: Optional[str] = None, dept_code: Option
             COUNT(*) FILTER (WHERE los_days >= 60) AS long_stay_count,
             COUNT(*) FILTER (WHERE total_cost > (
                 SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_cost)
-                FROM v_medical_record_fact WHERE total_cost IS NOT NULL{where}
+                FROM medical_record_fact WHERE total_cost IS NOT NULL{where}
             )) AS high_cost_count,
             COUNT(*) FILTER (WHERE is_death OR is_noncompliant) AS replan_count,
             COUNT(*) FILTER (WHERE record_quality = '甲') AS quality_jia,
             COUNT(*) FILTER (WHERE record_quality = '乙') AS quality_yi,
             COUNT(*) FILTER (WHERE record_quality = '丙') AS quality_bing,
             COUNT(*) FILTER (WHERE record_quality IS NULL OR record_quality = '') AS quality_unrated
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE 1=1 {where}
         """,
         *args,
@@ -1525,7 +1742,7 @@ async def get_quality_alerts(
     where = " AND ".join(where_clauses)
     
     # 计算总数
-    count_sql = f"SELECT COUNT(*) AS cnt FROM v_medical_record_fact WHERE {where}"
+    count_sql = f"SELECT COUNT(*) AS cnt FROM medical_record_fact WHERE {where}"
     total_row = await db.fetchrow(count_sql, *args)
     total = int(total_row["cnt"]) if total_row["cnt"] else 0
 
@@ -1533,7 +1750,7 @@ async def get_quality_alerts(
     p90_row = await db.fetchrow(
         """
         SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_cost) AS p90
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE total_cost IS NOT NULL
         """
     )
@@ -1547,7 +1764,7 @@ async def get_quality_alerts(
         SELECT id, id AS patient_no, dept_name, dx_name, los_days, total_cost,
                discharge_way, discharge_date, gender, age,
                is_death, is_noncompliant
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE {where}
         ORDER BY discharge_date DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -1611,7 +1828,7 @@ async def get_quality_trends(months: int = 6) -> dict:
     p90_row = await db.fetchrow(
         """
         SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY total_cost) AS p90
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE total_cost IS NOT NULL
         """
     )
@@ -1626,7 +1843,7 @@ async def get_quality_trends(months: int = 6) -> dict:
                COUNT(*) FILTER (WHERE los_days >= 60) AS long_stay,
                COUNT(*) FILTER (WHERE total_cost > $1) AS high_cost,
             COUNT(*) FILTER (WHERE is_death OR is_noncompliant) AS replan
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         GROUP BY month_key
         ORDER BY month_key DESC
         LIMIT ${2}
@@ -1685,8 +1902,8 @@ async def get_single_diseases(
                ROUND(AVG(f.los_days)::numeric, 1) AS avg_los,
                ROUND(AVG(f.total_cost)::numeric, 0) AS avg_cost,
                COUNT(*) FILTER (WHERE f.is_death) AS death_count
-        FROM single_disease_catalog sd
-        LEFT JOIN v_medical_record_fact f ON f.dx_name IS NOT NULL
+        FROM t_drg_single_disease sd
+        LEFT JOIN medical_record_fact f ON f.dx_name IS NOT NULL
             AND EXISTS (
                 SELECT 1 FROM unnest(string_to_array(sd.keywords, ',')) AS kw
                 WHERE f.dx_name ILIKE '%' || trim(kw) || '%'
@@ -1697,7 +1914,7 @@ async def get_single_diseases(
     """
     
     # 总数（含无病例的）
-    total_sql = f"SELECT COUNT(*) AS cnt FROM single_disease_catalog WHERE is_deleted = 0"
+    total_sql = f"SELECT COUNT(*) AS cnt FROM t_drg_single_disease WHERE is_deleted = 0"
     if system_name:
         total_sql += f" AND system_name = ${idx}"
         args.append(system_name)
@@ -1728,7 +1945,7 @@ async def get_single_diseases(
     
     # 系统分类统计
     sys_rows = await db.fetch(
-        "SELECT system_name, COUNT(*) AS cnt FROM single_disease_catalog WHERE is_deleted = 0 GROUP BY system_name ORDER BY cnt DESC"
+        "SELECT system_name, COUNT(*) AS cnt FROM t_drg_single_disease WHERE is_deleted = 0 GROUP BY system_name ORDER BY cnt DESC"
     )
     systems = [{"system_name": r["system_name"] or "其他", "disease_count": int(r["cnt"])} for r in sys_rows]
     
@@ -1742,7 +1959,7 @@ async def get_single_diseases(
 async def get_single_disease_detail(disease_code: str) -> dict:
     """单病种详情。"""
     row = await db.fetchrow(
-        "SELECT disease_code, disease_name, system_name, keywords FROM single_disease_catalog WHERE disease_code = $1 AND is_deleted = 0",
+        "SELECT disease_code, disease_name, system_name, keywords FROM t_drg_single_disease WHERE disease_code = $1 AND is_deleted = 0",
         disease_code,
     )
     if not row:
@@ -1755,7 +1972,7 @@ async def get_single_disease_detail(disease_code: str) -> dict:
                ROUND(AVG(f.los_days)::numeric, 1) AS avg_los,
                ROUND(AVG(f.total_cost)::numeric, 0) AS avg_cost,
                COUNT(*) FILTER (WHERE f.is_death) AS death_count
-        FROM v_medical_record_fact f
+        FROM medical_record_fact f
         WHERE EXISTS (
             SELECT 1 FROM unnest(string_to_array($1, ',')) AS kw
             WHERE f.dx_name ILIKE '%' || trim(kw) || '%'
@@ -1780,7 +1997,7 @@ async def get_single_disease_detail(disease_code: str) -> dict:
     dept_rows = await db.fetch(
         """
         SELECT dept_code, dept_name, COUNT(*) AS case_count
-        FROM v_medical_record_fact f
+        FROM medical_record_fact f
         WHERE EXISTS (
             SELECT 1 FROM unnest(string_to_array($1, ',')) AS kw
             WHERE f.dx_name ILIKE '%' || trim(kw) || '%'
@@ -1800,7 +2017,7 @@ async def get_single_disease_detail(disease_code: str) -> dict:
     top_rows = await db.fetch(
         """
         SELECT id, dept_name, los_days, total_cost, is_death
-        FROM v_medical_record_fact f
+        FROM medical_record_fact f
         WHERE EXISTS (
             SELECT 1 FROM unnest(string_to_array($1, ',')) AS kw
             WHERE f.dx_name ILIKE '%' || trim(kw) || '%'
@@ -1902,7 +2119,7 @@ async def get_medical_records(
     where = " AND ".join(where_clauses)
     
     # 总数
-    count_sql = f"SELECT COUNT(*) AS cnt FROM v_medical_record_fact WHERE {where}"
+    count_sql = f"SELECT COUNT(*) AS cnt FROM medical_record_fact WHERE {where}"
     total_row = await db.fetchrow(count_sql, *args)
     total = int(total_row["cnt"]) if total_row["cnt"] else 0
     
@@ -1913,7 +2130,7 @@ async def get_medical_records(
         SELECT id, id AS patient_no, dept_name, dx_code, dx_name,
                surgery_name, surgery_level, los_days, total_cost, self_pay,
                discharge_way, discharge_date, gender, age, pay_way, admission_way, record_quality
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE {where}
         ORDER BY {sort_col} {order_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -1980,7 +2197,7 @@ async def get_drg_statistics(
     year: Optional[int] = None,
     dept_code: Optional[str] = None,
 ) -> dict:
-    """DRG 运行统计（DRG-03）：基于 v_medical_record_fact 全量聚合。
+    """DRG 运行统计（DRG-03）：基于 MEDICAL_RECORD_FACT 全量聚合。
 
     year 为出院年份；dept_code 为科室编码；均可选，缺省统计全院全量。
     """
@@ -1993,7 +2210,7 @@ async def get_drg_statistics(
                COUNT(*) FILTER (WHERE is_death) AS death_count,
                COUNT(*) FILTER (WHERE has_surgery) AS surgery_count,
                COUNT(*) FILTER (WHERE day_surgery::text = '1') AS day_surgery_count
-        FROM v_medical_record_fact
+        FROM medical_record_fact
         WHERE ($1::int IS NULL OR EXTRACT(YEAR FROM discharge_date)::int = $1)
           AND ($2::text IS NULL OR dept_code = $2)
         """,
@@ -2028,8 +2245,8 @@ async def query_drg_records(
     total_row = await db.fetchrow(
         f"""
         SELECT COUNT(*) AS total
-        FROM v_medical_record_fact f
-        JOIN medical_record m ON m.id = f.id AND m.is_deleted = 0
+        FROM medical_record_fact f
+        JOIN t_drg_mr m ON m.id = f.id AND m.is_deleted = 0
         {where}
         """,
         patient_id,
@@ -2049,8 +2266,8 @@ async def query_drg_records(
                f.dx_name,
                f.surgery_name,
                f.is_death
-        FROM v_medical_record_fact f
-        JOIN medical_record m ON m.id = f.id AND m.is_deleted = 0
+        FROM medical_record_fact f
+        JOIN t_drg_mr m ON m.id = f.id AND m.is_deleted = 0
         {where}
         ORDER BY f.discharge_date DESC NULLS LAST, f.id DESC
         LIMIT $3 OFFSET $4

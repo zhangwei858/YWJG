@@ -44,5 +44,6 @@ class RefreshRequest(BaseModel):
 
 class RefreshResponse(BaseModel):
     access_token: str
+    refresh_token: str = Field(..., description="轮换后的新刷新令牌（旧 token 立即作废）")
     token_type: str = "Bearer"
     expires_in: int

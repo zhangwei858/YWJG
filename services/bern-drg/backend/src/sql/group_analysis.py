@@ -31,8 +31,8 @@ async def list_analyses(
         args.append(period)
         idx += 1
     if dept_id:
-        # 通过 medical_record 关联查询有病例的 DRG 编码
-        dept_subq = f"(SELECT DISTINCT drg_code FROM drg_group_analysis g2 JOIN medical_record m ON m.\"出院科别\" IS NOT NULL WHERE g2.drg_code = g.drg_code AND m.id = ANY (SELECT id FROM medical_record WHERE \"出院科别\" = (SELECT dept_code FROM department WHERE id = ${idx} LIMIT 1) AND is_deleted = 0))"
+        # 通过 t_drg_mr 关联查询有病例的 DRG 编码
+        dept_subq = f"(SELECT DISTINCT drg_code FROM t_drg_group g2 JOIN t_drg_mr m ON m.\"出院科别\" IS NOT NULL WHERE g2.drg_code = g.drg_code AND m.id = ANY (SELECT id FROM t_drg_mr WHERE \"出院科别\" = (SELECT dept_code FROM department WHERE id = ${idx} LIMIT 1) AND is_deleted = 0))"
         # 简化：直接按分析周期内病例最多的 DRG 匹配
         # 使用 subquery 方式获取该科室参与的 DRG
         dept_sub = await _db.fetchval(
@@ -42,7 +42,7 @@ async def list_analyses(
         if dept_sub:
             drg_codes = await _db.fetch(
                 """
-                SELECT DISTINCT drg_code FROM medical_record m
+                SELECT DISTINCT drg_code FROM t_drg_mr m
                 WHERE m.\"出院科别\" = $1 AND m.is_deleted = 0 AND m.drg_code IS NOT NULL
                 """,
                 dept_sub,
@@ -61,7 +61,7 @@ async def list_analyses(
 
     # 总数
     total = await _db.fetchval(
-        f"SELECT COUNT(*) FROM drg_group_analysis g WHERE {where}",
+        f"SELECT COUNT(*) FROM t_drg_group g WHERE {where}",
         *args,
     )
     total = int(total or 0)
@@ -87,7 +87,7 @@ async def list_analyses(
             g.weight_total,
             g.points_total,
             g.risk_level
-        FROM drg_group_analysis g
+        FROM t_drg_group g
         WHERE {where}
         ORDER BY g.case_count DESC, g.drg_code
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -142,7 +142,7 @@ async def get_detail(drg_code: str) -> dict:
             g.mortality_count, g.readmission_count, g.complication_count,
             g.weight_total, g.points_total, g.risk_level,
             g.created_at, g.updated_at
-        FROM drg_group_analysis g
+        FROM t_drg_group g
         WHERE g.drg_code = $1 AND g.is_deleted = 0
         ORDER BY g.analysis_period DESC
         LIMIT 1
@@ -157,7 +157,7 @@ async def get_detail(drg_code: str) -> dict:
         """
         SELECT analysis_period, case_count, avg_length_of_stay, avg_cost,
                mortality_count, weight_total
-        FROM drg_group_analysis
+        FROM t_drg_group
         WHERE drg_code = $1 AND is_deleted = 0
         ORDER BY analysis_period DESC
         LIMIT 12

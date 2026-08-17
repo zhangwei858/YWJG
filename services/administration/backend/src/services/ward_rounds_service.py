@@ -32,7 +32,7 @@ async def get_stats(
             COUNT(*) as count,
             ROUND(AVG(record_quality)::numeric, 1) as avg_quality,
             SUM(CASE WHEN issues IS NOT NULL AND issues != '' THEN 1 ELSE 0 END) as issue_count
-        FROM ward_rounds
+        FROM t_admin_ward_round
         {where}
         GROUP BY round_level
         ORDER BY
@@ -76,7 +76,7 @@ async def list_cases(
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM ward_rounds wr {where}",
+        f"SELECT COUNT(*) as c FROM t_admin_ward_round wr {where}",
         *args,
     )
     total = int(count_row[0]["c"]) if count_row else 0
@@ -101,7 +101,7 @@ async def list_cases(
             wr.issues,
             wr.status,
             d.dept_name
-        FROM ward_rounds wr
+        FROM t_admin_ward_round wr
         JOIN department d ON d.id = wr.department_id AND d.is_deleted = 0
         {where}
         ORDER BY wr."{sort_field}" {sort_dir}

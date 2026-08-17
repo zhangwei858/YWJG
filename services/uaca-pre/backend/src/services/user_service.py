@@ -7,10 +7,20 @@ from typing import Any, Optional
 from ..core.exceptions import ConflictError, NotFoundError, ValidationError
 from ..core.security import get_aes, hash_password, verify_password
 from ..database import db
+from ..redis_client import redis_client
 from ..schemas.login import UserInfo
 from ..schemas.user import UserCreate, UserOut, UserUpdate
 
 logger = logging.getLogger(__name__)
+
+
+async def _revoke_refresh_tokens(user_id: int) -> None:
+    """吊销该用户全部 refresh token：bump 令牌世代（rt-epoch:{uid}）。
+
+    所有服务的 auth_service 在 refresh 时校验世代，不一致即拒绝。
+    """
+    current = await redis_client.get(f"rt-epoch:{user_id}")
+    await redis_client.set(f"rt-epoch:{user_id}", str(int(current or 0) + 1))
 
 
 async def build_user_info(row: Any, perms: list[str]) -> UserInfo:
@@ -241,6 +251,8 @@ async def change_password(user_id: int, old_password: str, new_password: str, op
         """,
         new_hash, operator_id, user_id,
     )
+    # 改密后吊销该用户全部已签发 refresh token
+    await _revoke_refresh_tokens(user_id)
     logger.info("用户修改密码: user_id=%s", user_id)
 
 
@@ -260,6 +272,8 @@ async def reset_password(user_id: int, new_password: str, operator_id: int) -> U
         )
     if result == "UPDATE 0":
         raise NotFoundError("用户不存在")
+    # 重置密码后吊销该用户全部已签发 refresh token
+    await _revoke_refresh_tokens(user_id)
     logger.info("管理员重置密码: target=%s operator=%s", user_id, operator_id)
     return await get_user(user_id)
 

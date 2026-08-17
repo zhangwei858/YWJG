@@ -48,7 +48,7 @@ async def get_assessment(
     return success(result)
 
 
-@router.get("/physician/{physician_id}")
+@router.get("/t_admin_physician/{physician_id}")
 async def get_by_physician(
     physician_id: int,
     user: CurrentUser = Depends(require_permission("assessment:read")),

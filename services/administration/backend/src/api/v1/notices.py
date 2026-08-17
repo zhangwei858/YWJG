@@ -22,7 +22,7 @@ async def list_notices(
     notice_type: str | None = None,
     status: int | None = Query(None, ge=1, le=3),
     keyword: str | None = None,
-    user: CurrentUser = Depends(require_permission("notice:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_notice:read")),
 ):
     """通知列表。"""
     req = NoticeQuery(
@@ -36,7 +36,7 @@ async def list_notices(
 @router.post("")
 async def create_notice(
     req: NoticeCreate,
-    user: CurrentUser = Depends(require_permission("notice:write")),
+    user: CurrentUser = Depends(require_permission("t_admin_notice:write")),
 ):
     """创建通知（支持立即发布或保存草稿）。"""
     result = await notice_service.create_notice(req, user.user_id)
@@ -46,7 +46,7 @@ async def create_notice(
 @router.get("/{notice_id}")
 async def get_notice(
     notice_id: int,
-    user: CurrentUser = Depends(require_permission("notice:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_notice:read")),
 ):
     """通知详情。"""
     result = await notice_service.get_notice(notice_id)
@@ -56,7 +56,7 @@ async def get_notice(
 @router.post("/{notice_id}/read")
 async def mark_read(
     notice_id: int,
-    user: CurrentUser = Depends(require_permission("notice:read")),
+    user: CurrentUser = Depends(require_permission("t_admin_notice:read")),
 ):
     """标记通知已阅（幂等）。"""
     result = await notice_service.mark_read(notice_id, user.user_id)
@@ -66,7 +66,7 @@ async def mark_read(
 @router.get("/{notice_id}/read-stats")
 async def get_read_stats(
     notice_id: int,
-    user: CurrentUser = Depends(require_permission("notice:write")),
+    user: CurrentUser = Depends(require_permission("t_admin_notice:write")),
 ):
     """已阅统计。"""
     result = await notice_service.get_read_stats(notice_id)
@@ -76,7 +76,7 @@ async def get_read_stats(
 @router.delete("/{notice_id}")
 async def revoke_notice(
     notice_id: int,
-    user: CurrentUser = Depends(require_permission("notice:write")),
+    user: CurrentUser = Depends(require_permission("t_admin_notice:write")),
 ):
     """撤回通知。"""
     result = await notice_service.revoke_notice(notice_id, user.user_id)

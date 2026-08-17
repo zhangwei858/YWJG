@@ -1,3 +1,6 @@
+# 本地构建覆盖（Vite 优先级高于 .env.production，仅本机 dist 使用）
+.env.*.local
+
 # impeccable-live-ignore-start
 .impeccable/hook.cache.json
 .impeccable/hook.pending.json

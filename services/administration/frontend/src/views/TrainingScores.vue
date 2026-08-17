@@ -92,7 +92,7 @@ let barChart: echarts.ECharts | null = null
 
 async function loadCourses() {
   const res: any = await getCourseList({ page_size: 100 })
-  courseList.value = res.data.items
+  courseList.value = res.items
 }
 
 async function loadData() {
@@ -102,9 +102,9 @@ async function loadData() {
       getScoreList(filter),
       getScoreStatistics(filter.course_id),
     ])
-    list.value = scoreRes.data.items
-    total.value = scoreRes.data.total
-    Object.assign(statistics, statRes.data)
+    list.value = scoreRes.items
+    total.value = scoreRes.total
+    Object.assign(statistics, statRes)
     updateCharts()
   } finally {
     loading.value = false
