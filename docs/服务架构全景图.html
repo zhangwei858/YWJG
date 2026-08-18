@@ -786,6 +786,204 @@
     </div>
   </div>
 
+  <!-- Migration Runner -->
+  <div class="section">
+    <div class="section-title">
+      数据库结构变更管理
+      <span class="count">Migration Runner · 自研</span>
+    </div>
+
+    <div class="arch-grid">
+      <div class="arch-node purple animate-in">
+        <div class="node-icon">🚀</div>
+        <div class="node-title">启动自动执行</div>
+        <div class="node-subtitle">5 服务 lifespan 自动调用 migration.run()</div>
+      </div>
+      <div class="arch-node cyan animate-in">
+        <div class="node-icon">📂</div>
+        <div class="node-title">脚本发现</div>
+        <div class="node-subtitle">services/*/db/migration/V{n}__*.sql</div>
+      </div>
+      <div class="arch-node amber animate-in">
+        <div class="node-icon">🗂️</div>
+        <div class="node-title">历史表隔离</div>
+        <div class="node-subtitle">schema_migrations_{service} 版本/sha256/耗时</div>
+      </div>
+      <div class="arch-node green animate-in">
+        <div class="node-icon">🔒</div>
+        <div class="node-title">校验和锁定</div>
+        <div class="node-subtitle">脚本被篡改 → 启动即报错拒绝</div>
+      </div>
+      <div class="arch-node blue animate-in">
+        <div class="node-icon">⚡</div>
+        <div class="node-title">pg_advisory_lock 全局串行</div>
+        <div class="node-subtitle">多服务同时启动排队，避免 DDL 并发冲突</div>
+      </div>
+      <div class="arch-node cyan animate-in">
+        <div class="node-icon">♻️</div>
+        <div class="node-title">幂等 & Baseline</div>
+        <div class="node-subtitle">MIGRATION_BASELINE=1 存量接入；空库从零全量</div>
+      </div>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-top:20px;">
+      <div style="font-size:14px;font-weight:600;margin-bottom:12px;color:var(--accent-cyan);">🔑 选型结论</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+        <div style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:8px;padding:12px;">
+          <div style="color:#fca5a5;font-weight:600;font-size:12px;">Flyway 独立容器</div>
+          <div style="color:var(--text-muted);font-size:11px;margin-top:4px;">❌ 否决：需新增 Java 依赖，单历史表无法表达 schema 归属</div>
+        </div>
+        <div style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:8px;padding:12px;">
+          <div style="color:#fca5a5;font-weight:600;font-size:12px;">Alembic 等 ORM 迁移</div>
+          <div style="color:var(--text-muted);font-size:11px;margin-top:4px;">❌ 否决：与"禁 ORM、原生 SQL"技术栈冲突</div>
+        </div>
+        <div style="background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);border-radius:8px;padding:12px;">
+          <div style="color:#6ee7b7;font-weight:600;font-size:12px;">自研 Runner (采用)</div>
+          <div style="color:var(--text-muted);font-size:11px;margin-top:4px;">✅ 零新增依赖，~200 行代码，对齐 schema 所有权</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-top:20px;">
+      <div style="font-size:14px;font-weight:600;margin-bottom:12px;color:var(--accent-amber);">📊 各服务 V1 基线内容</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
+        <div>• <strong style="color:var(--accent-blue);">uaca-pre</strong>：sys_* / dict_item / department / institution / audit_log 分区</div>
+        <div>• <strong style="color:var(--accent-rose);">administration</strong>：admin 域 42 张表 + 触发器/函数/视图</div>
+        <div>• <strong style="color:var(--accent-green);">quota</strong>：quota 域 15 张表</div>
+        <div>• <strong style="color:var(--accent-purple);">bern-drg</strong>：drg 域 11 张表</div>
+        <div>• <strong style="color:var(--accent-cyan);">cooperation-main</strong>：institution 等 owned 对象</div>
+        <div>• <strong style="color:var(--accent-amber);">全部 V2</strong>：fn_generate_survey_code 序列限定修复</div>
+      </div>
+      <div style="margin-top:12px;padding:10px;background:rgba(245,158,11,0.1);border-radius:6px;font-size:11px;color:var(--accent-amber);">
+        ⚠️ V1 一经登记即锁定（校验和监控），任何修复走 V2+ 新版本
+      </div>
+    </div>
+  </div>
+
+  <!-- AI Governance -->
+  <div class="section">
+    <div class="section-title">
+      AI 协作治理
+      <span class="count">Governance</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;border-left:3px solid var(--accent-blue);">
+        <div style="font-size:24px;margin-bottom:8px;">📋</div>
+        <div style="font-weight:600;font-size:14px;margin-bottom:8px;">规则声明</div>
+        <div style="font-size:12px;color:var(--text-muted);line-height:1.6;">
+          <code>.trae/rules/project_rules.md</code><br>
+          最小改动原则：只修与当前缺陷直接相关的代码。<br>
+          保护清单（shared 包、env、部署配置、V1 基线等）触碰前必须征得用户同意。
+        </div>
+      </div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;border-left:3px solid var(--accent-amber);">
+        <div style="font-size:24px;margin-bottom:8px;">📝</div>
+        <div style="font-weight:600;font-size:14px;margin-bottom:8px;">强制日志</div>
+        <div style="font-size:12px;color:var(--text-muted);line-height:1.6;">
+          <code>CHANGELOG-AI.md</code><br>
+          每次改动登记：<br>
+          · 原因<br>
+          · 改动文件<br>
+          · 验证证据<br>
+          · <strong style="color:var(--accent-amber);">未动声明</strong>（明确写出没碰什么）
+        </div>
+      </div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;border-left:3px solid var(--accent-rose);">
+        <div style="font-size:24px;margin-bottom:8px;">🚧</div>
+        <div style="font-weight:600;font-size:14px;margin-bottom:8px;">硬门槛</div>
+        <div style="font-size:12px;color:var(--text-muted);line-height:1.6;">
+          git pre-commit 钩子<br>
+          改动未登记 = <span style="color:#fca5a5;font-weight:600;">拒绝提交</span><br>
+          已登记但未新增条目（空白符蒙混）同样拒绝。
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:16px;padding:12px;background:rgba(59,130,246,0.1);border-radius:8px;font-size:12px;color:var(--text-muted);">
+      💡 配套门槛：凡改动前端构建/配置/认证/shared 包，收尾必须跑 <code>qa-tests/e2e/run_e2e.py</code>（5 前端 × 主路由 + SSO 链路）并记录结果。
+    </div>
+  </div>
+
+  <!-- Auth & Session -->
+  <div class="section">
+    <div class="section-title">
+      认证与会话管理
+      <span class="count">401 三层递进处理</span>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px;">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;text-align:center;">
+        <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">Access Token</div>
+        <div style="font-size:28px;font-weight:700;color:var(--accent-green);">30<span style="font-size:14px;color:var(--text-muted);"> 分钟</span></div>
+        <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">短命，减少被盗用窗口</div>
+      </div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;text-align:center;">
+        <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">Refresh Token</div>
+        <div style="font-size:28px;font-weight:700;color:var(--accent-amber);">7<span style="font-size:14px;color:var(--text-muted);"> 天</span></div>
+        <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">每次刷新即轮换，旧 RT 立即作废</div>
+      </div>
+    </div>
+
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;">
+      <div style="background:linear-gradient(135deg,rgba(59,130,246,0.15),rgba(6,182,212,0.15));padding:16px 20px;border-bottom:1px solid var(--border);font-weight:600;font-size:14px;">
+        🔄 401 三层递进机制
+      </div>
+      <div style="padding:20px;display:flex;flex-direction:column;gap:16px;">
+
+        <div style="display:flex;gap:12px;align-items:flex-start;">
+          <div style="flex-shrink:0;width:32px;height:32px;background:var(--accent-green);border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;">1</div>
+          <div style="flex:1;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:8px;padding:12px;">
+            <div style="font-weight:600;font-size:13px;color:var(--accent-green);margin-bottom:6px;">第一层：静默刷新（无感续期，覆盖 99% 日常场景）</div>
+            <div style="font-size:12px;color:var(--text-muted);line-height:1.6;">
+              · 用 refresh_token 调 <code>/auth/refresh</code>（裸 axios 直调，防递归）<br>
+              · 单飞锁：并发 401 共享同一次刷新；他请求已刷新则直接重放<br>
+              · 成功 → 保存新 token（RT 轮换）→ 自动重放原请求 → 数据直接上屏
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:12px;align-items:flex-start;">
+          <div style="flex-shrink:0;width:32px;height:32px;background:var(--accent-amber);border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;">2</div>
+          <div style="flex:1;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:8px;padding:12px;">
+            <div style="font-weight:600;font-size:13px;color:var(--accent-amber);margin-bottom:6px;">第二层：刷新失败（RT 7 天到期 / 被轮换吊销）→ 会话真死</div>
+            <div style="font-size:12px;color:var(--text-muted);line-height:1.6;">
+              · <code>markTokenRejected</code>（死 token）← 阻断门户 500ms 重发同值死 token（防闪屏循环）<br>
+              · 清空本地令牌 → 跳门户登录页 <code>3001/login?redirect=原页面</code>（登录后自动跳回）<br>
+              · 生产网关部署自动切同源根路径，不硬编码 3001
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:12px;align-items:flex-start;">
+          <div style="flex-shrink:0;width:32px;height:32px;background:var(--accent-rose);border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;">3</div>
+          <div style="flex:1;background:rgba(244,63,94,0.08);border:1px solid rgba(244,63,94,0.3);border-radius:8px;padding:12px;">
+            <div style="font-weight:600;font-size:13px;color:var(--accent-rose);margin-bottom:6px;">第三层：门户子窗口救援（仅 window.opener 存在时）</div>
+            <div style="font-size:12px;color:var(--text-muted);line-height:1.6;">
+              · 门户可能已自行轮换出新 token 并持续重发 → 短暂等待新值到达<br>
+              · SSO 监听器忽略已否决旧值，只接受新值<br>
+              · 等到 → 用新 token 重放；等不到 → 跳门户登录页
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div style="margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.3);border-radius:8px;padding:12px;font-size:12px;">
+        <strong style="color:var(--accent-blue);">🛡️ 特殊路径</strong>
+        <div style="color:var(--text-muted);margin-top:4px;line-height:1.5;">
+          <code>/auth/login</code>、<code>/auth/refresh</code> 自身 401 不参与刷新重放（防递归）；透出后端 message。
+        </div>
+      </div>
+      <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:8px;padding:12px;font-size:12px;">
+        <strong style="color:var(--accent-green);">✅ 已重放仍 401</strong>
+        <div style="color:var(--text-muted);margin-top:4px;line-height:1.5;">
+          不再二次刷新（<code>_retried</code> 标记），走清理+跳转，杜绝循环。
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Technical Constraints -->
   <div class="section">
     <div class="section-title">
@@ -825,11 +1023,27 @@
         <div class="c-icon">🔗</div>
         <div><div class="c-label">API 前缀</div><div class="c-value">/api/v1/admin · /api/v1/uaca · /api/v1/quota · /api/v1/drg · /api/v1/cooperation</div></div>
       </div>
+      <div class="constraint-card">
+        <div class="c-icon">🗺️</div>
+        <div><div class="c-label">结构迁移</div><div class="c-value">自研 Migration Runner，启动时自动执行</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">🤖</div>
+        <div><div class="c-label">AI 协作</div><div class="c-value">强制登记 CHANGELOG-AI.md，pre-commit 硬校验</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">🔄</div>
+        <div><div class="c-label">会话管理</div><div class="c-value">Access 30min / Refresh 7d，三层递进处理</div></div>
+      </div>
+      <div class="constraint-card">
+        <div class="c-icon">📊</div>
+        <div><div class="c-label">Schema 检查</div><div class="c-value">qa-tests/schema_check.py 跨 schema 写操作 ERROR</div></div>
+      </div>
     </div>
   </div>
 
   <div class="footer">
-    医院医务监管系统 · 服务架构全景图 · 更新于 2026-08-15
+    医院医务监管系统 · 服务架构全景图 · 更新于 2026-08-18
   </div>
 </div>
 </body>
