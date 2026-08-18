@@ -32,6 +32,21 @@
 
 ---
 
+## 2026-08-18 09:35 | 清理 | 磁盘垃圾与 git 索引规整：删 358M 重复浏览器 / 测试产物出库
+- 原因：用户要求清理垃圾文件并规整 git 管理（测试产物/本地环境不入库），并质疑测试期间下载的多份 Chrome for Testing 是否都在使用
+- 摸底结论（"三个 Chrome"真相）：
+  - 全局缓存 ~/Library/Caches/ms-playwright 下 3 项（chromium-1234 356M / chromium_headless_shell-1234 196M / ffmpeg-1011 2.5M）是 Playwright 1.62 一次安装的正常组成，E2E 实际在用 → **保留**
+  - qa-tests/.playwright-browsers/（356M chromium + 2.5M ffmpeg）为历史误装的项目内副本，全库零引用 PLAYWRIGHT_BROWSERS_PATH，实际运行始终走全局缓存 → **纯垃圾，已删除**（qa-tests 538M→179M）
+- 改动：
+  - 删除 qa-tests/.playwright-browsers/（磁盘清理，本就在 .gitignore，未涉及 git）
+  - git rm --cached（仅出索引，本地保留）：qa-tests/e2e/screenshots 54 张 PNG（9.5M）、qa-tests/reports/screenshots 3 张 PNG、qa-tests/reports/*.json 8 个扫描输出、.vite/ 2 个文件——共 67 个测试运行产物/缓存移出 git 跟踪
+  - .gitignore 新增 4 条：qa-tests/e2e/screenshots/、qa-tests/reports/screenshots/、qa-tests/reports/*.json、.vite/
+- 保留跟踪的边界（未一刀切）：qa-tests 脚本 *.py（CI 资产）、qa-tests/api_endpoints.json（conftest.py/discover.py 的测试输入）、qa-tests/reports/*.md（人工沉淀的测试记录，被 CHANGELOG 引用为证据）
+- 验证：git ls-files 复核 screenshots/.vite/reports JSON 归零；本地文件完好（54 截图、8 JSON 仍在磁盘）；qa-tests 目录 538M→179M；E2E 无需重跑（零代码改动，且今晨 59/59 基线即使用全局缓存浏览器）
+- 未动：市场调研/（11 个 html，用户调研资料）、资料库/、归档文件/ 的历史 status 变更（48 条未提交变更属用户既有工作区状态，未触碰）；全局 Playwright 缓存（在用）；node_modules/.venv/dist（.gitignore 已覆盖且未跟踪）
+
+---
+
 ## 2026-08-17 22:10 | 修复 | 认证 401 三层递进：静默刷新+重放 / 死会话跳登录 / 门户轮换传播
 - 原因：用户实测 5 接口打开即 401（access 30 分钟过期），旧逻辑只静默清 token——页面空白干等，须手动关闭重开才恢复（refresh 通道存在但页面数据请求的 401 不走它）。用户提出"失效应直接跳 3001/login 重新登录"；评估后采用三层递进方案（30 分钟过期无感续期，7 天真到期才跳登录），**用户已确认采用并授权触碰保护清单 packages/shared/**。顺带暴露并修复"错误密码登录无任何提示"原有缺陷（Login.vue 依赖拦截器提示，而拦截器 401 对登录页从不弹消息）
 - 改动：
