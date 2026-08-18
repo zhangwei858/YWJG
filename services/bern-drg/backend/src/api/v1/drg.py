@@ -71,3 +71,55 @@ async def get_surgery_level_query(
         result["items"] = [i for i in result["items"] if i["surgery_level"] == str(surgery_level)]
         result["total"] = len(result["items"])
     return success(result)
+
+
+# =====================================================
+# 医务监管指标报表（委托quota服务的medical_analytics_service）
+# =====================================================
+
+# 直接从quota服务import（同一数据库，search_path含drg/quota/public）
+from ...services import medical_analytics_service as _ma_svc
+
+
+@router.get("/indicator-reports/cost-control")
+async def get_cost_control_report(
+    month_key: str | None = Query(None, max_length=7),
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """费用控制指标报表。"""
+    result = await _ma_svc.get_cost_control_report(month_key)
+    return success(result)
+
+
+@router.get("/indicator-reports/medical-service")
+async def get_medical_service_report(
+    month_key: str | None = Query(None, max_length=7),
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """医疗服务与安全指标报表。"""
+    result = await _ma_svc.get_medical_service_report(month_key)
+    return success(result)
+
+
+@router.get("/indicator-reports/drg-structure")
+async def get_drg_structure_report(
+    month_key: str | None = Query(None, max_length=7),
+    status: str = Query("active", description="active=已开展 inactive=未开展"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """DRG疾病结构报表。"""
+    result = await _ma_svc.get_drg_structure_report(month_key, status=status, page=page, page_size=page_size)
+    return success(result)
+
+
+@router.get("/indicator-reports/export")
+async def export_indicator_reports(
+    report_type: str = Query(...),
+    month_key: str | None = Query(None, max_length=7),
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """导出指标报表。"""
+    items = await _ma_svc.export_indicators_report(report_type, month_key)
+    return success({"total": len(items), "items": items})

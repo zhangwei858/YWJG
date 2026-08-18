@@ -1,0 +1,80 @@
+"""data-front 服务入口（数据接入 + 跑批调度中心，端口 8007）。"""
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from ywjg_common import migration
+
+from .api.v1 import router as v1_router
+from .config import get_settings
+from .core.exceptions import register_exception_handlers
+from .database import db
+from .redis_client import redis_client
+from .scheduler import start_scheduler, stop_scheduler
+
+_settings = get_settings()
+_log_level = getattr(logging, str(_settings.log_level).upper(), logging.INFO)
+logging.basicConfig(
+    level=_log_level,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+_MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("=== 启动 %s ===", get_settings().app_name)
+    # datafront schema 元数据表 + ods 贴源表（自研 runner，纪律见数据库Schema所有权约定）
+    await migration.run(
+        "data-front",
+        _MIGRATION_DIR,
+        baseline_version=migration.baseline_from_env(),
+    )
+    await db.connect()
+    await redis_client.connect()
+    start_scheduler()
+    yield
+    await stop_scheduler()
+    await redis_client.disconnect()
+    await db.disconnect()
+    logger.info("=== 应用已停止 ===")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title=settings.app_name,
+        version="0.1.0",
+        description="data-front 数据接入服务 - 连接管理/视图映射/跑批调度/运行监控",
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    register_exception_handlers(app)
+    app.include_router(v1_router)
+
+    @app.get("/health", tags=["系统"])
+    async def health():
+        return {"status": "ok", "app": settings.app_name, "env": settings.app_env}
+
+    return app
+
+
+app = create_app()

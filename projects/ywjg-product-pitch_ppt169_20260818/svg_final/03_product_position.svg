@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="40%" r="55%">
+      <stop offset="0%" stop-color="#0D47A1" stop-opacity="0.1" />
+      <stop offset="100%" stop-color="#0A1628" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="720" fill="#0A1628" />
+  <rect width="1280" height="720" fill="url(#bgGlow)" />
+  
+  <text x="60" y="60" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="32" font-weight="800" fill="#E8EDF5">一站式医疗监管解决方案</text>
+  <text x="60" y="88" font-family="Arial, sans-serif" font-size="14" font-weight="600" fill="#607D8B" letter-spacing="2">PRODUCT POSITIONING · 以"驾驶舱+服务门户"为核心模式</text>
+  
+  <g transform="translate(490, 160)">
+    <path fill="#122035" stroke="#0D47A1" stroke-width="2" d="M16,0 H284 A16,16 0 0 1 300,16 V104 A16,16 0 0 1 284,120 H16 A16,16 0 0 1 0,104 V16 A16,16 0 0 1 16,0 Z" />
+    <text x="150" y="55" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="22" font-weight="800" fill="#00E5FF" text-anchor="middle">统一监管平台</text>
+    <text x="150" y="85" font-family="Arial, sans-serif" font-size="14" font-weight="400" fill="#90A4AE" text-anchor="middle">Unified Supervision Platform</text>
+  </g>
+  
+  <line x1="490" y1="220" x2="200" y2="120" stroke="#1E3A5F" stroke-width="2" opacity="0.6" />
+  <line x1="790" y1="220" x2="1080" y2="120" stroke="#1E3A5F" stroke-width="2" opacity="0.6" />
+  <line x1="490" y1="280" x2="200" y2="380" stroke="#1E3A5F" stroke-width="2" opacity="0.6" />
+  <line x1="790" y1="280" x2="1080" y2="380" stroke="#1E3A5F" stroke-width="2" opacity="0.6" />
+  <line x1="560" y1="280" x2="560" y2="500" stroke="#1E3A5F" stroke-width="2" opacity="0.6" />
+  <line x1="720" y1="280" x2="720" y2="500" stroke="#1E3A5F" stroke-width="2" opacity="0.6" />
+  
+  
+  <g transform="translate(60, 60)">
+    <path fill="#122035" stroke="#1E3A5F" stroke-width="1" d="M16,0 H324 A16,16 0 0 1 340,16 V104 A16,16 0 0 1 324,120 H16 A16,16 0 0 1 0,104 V16 A16,16 0 0 1 16,0 Z" />
+    <path fill="#0D47A1" d="M3,0 H3 A3,3 0 0 1 6,3 V117 A3,3 0 0 1 3,120 H3 A3,3 0 0 1 0,117 V3 A3,3 0 0 1 3,0 Z" />
+    <text x="40" y="50" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="20" font-weight="700" fill="#E8EDF5">领导驾驶舱</text>
+    <text x="40" y="78" font-family="Arial, sans-serif" font-size="13" font-weight="400" fill="#90A4AE">Dashboard</text>
+    <text x="40" y="100" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="14" font-weight="400" fill="#607D8B">实时KPI + 预警 + 趋势</text>
+  </g>
+  
+  <g transform="translate(880, 60)">
+    <path fill="#122035" stroke="#1E3A5F" stroke-width="1" d="M16,0 H324 A16,16 0 0 1 340,16 V104 A16,16 0 0 1 324,120 H16 A16,16 0 0 1 0,104 V16 A16,16 0 0 1 16,0 Z" />
+    <path fill="#4DD0E1" d="M3,0 H3 A3,3 0 0 1 6,3 V117 A3,3 0 0 1 3,120 H3 A3,3 0 0 1 0,117 V3 A3,3 0 0 1 3,0 Z" />
+    <text x="40" y="50" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="20" font-weight="700" fill="#E8EDF5">统一服务门户</text>
+    <text x="40" y="78" font-family="Arial, sans-serif" font-size="13" font-weight="400" fill="#90A4AE">Service Portal</text>
+    <text x="40" y="100" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="14" font-weight="400" fill="#607D8B">SSO单点登录 · 权限驱动</text>
+  </g>
+  
+  <g transform="translate(60, 380)">
+    <path fill="#122035" stroke="#1E3A5F" stroke-width="1" d="M16,0 H324 A16,16 0 0 1 340,16 V104 A16,16 0 0 1 324,120 H16 A16,16 0 0 1 0,104 V16 A16,16 0 0 1 16,0 Z" />
+    <path fill="#4CAF50" d="M3,0 H3 A3,3 0 0 1 6,3 V117 A3,3 0 0 1 3,120 H3 A3,3 0 0 1 0,117 V3 A3,3 0 0 1 3,0 Z" />
+    <text x="40" y="50" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="20" font-weight="700" fill="#E8EDF5">医政管理</text>
+    <text x="40" y="78" font-family="Arial, sans-serif" font-size="13" font-weight="400" fill="#90A4AE">Administration</text>
+    <text x="40" y="100" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="14" font-weight="400" fill="#607D8B">医师全生命周期 + 核心业务</text>
+  </g>
+  
+  <g transform="translate(880, 380)">
+    <path fill="#122035" stroke="#1E3A5F" stroke-width="1" d="M16,0 H324 A16,16 0 0 1 340,16 V104 A16,16 0 0 1 324,120 H16 A16,16 0 0 1 0,104 V16 A16,16 0 0 1 16,0 Z" />
+    <path fill="#FF9800" d="M3,0 H3 A3,3 0 0 1 6,3 V117 A3,3 0 0 1 3,120 H3 A3,3 0 0 1 0,117 V3 A3,3 0 0 1 3,0 Z" />
+    <text x="40" y="50" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="20" font-weight="700" fill="#E8EDF5">智能质控</text>
+    <text x="40" y="78" font-family="Arial, sans-serif" font-size="13" font-weight="400" fill="#90A4AE">Quality Control</text>
+    <text x="40" y="100" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="14" font-weight="400" fill="#607D8B">病历质控 · 等级评审 · 绩效</text>
+  </g>
+  
+  <g transform="translate(455, 500)">
+    <path fill="#122035" stroke="#1E3A5F" stroke-width="1" d="M16,0 H354 A16,16 0 0 1 370,16 V104 A16,16 0 0 1 354,120 H16 A16,16 0 0 1 0,104 V16 A16,16 0 0 1 16,0 Z" />
+    <path fill="#9C27B0" d="M3,0 H3 A3,3 0 0 1 6,3 V117 A3,3 0 0 1 3,120 H3 A3,3 0 0 1 0,117 V3 A3,3 0 0 1 3,0 Z" />
+    <text x="40" y="50" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="20" font-weight="700" fill="#E8EDF5">DRG/DIP分组分析</text>
+    <text x="40" y="78" font-family="Arial, sans-serif" font-size="13" font-weight="400" fill="#90A4AE">DRG Analysis</text>
+    <text x="40" y="100" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="14" font-weight="400" fill="#607D8B">精准分组 · 入组异常 · 病组成本</text>
+  </g>
+  
+  <text x="640" y="670" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="16" font-weight="400" fill="#607D8B" text-anchor="middle">五大功能模块协同运作，构建完整的医疗监管闭环</text>
+  <text x="1220" y="695" font-family="Arial, sans-serif" font-size="12" font-weight="400" fill="#607D8B" text-anchor="end">03 / 13</text>
+</svg>

@@ -36,8 +36,7 @@
           <span>绩效考核与评审</span>
         </template>
         <el-menu-item index="/analytics/assessment-overview" v-if="auth.hasPerm('accreditation:read')">考核概览</el-menu-item>
-        <el-menu-item index="/analytics/guokao" v-if="auth.hasPerm('analytics')">国考指标</el-menu-item>
-        <el-menu-item index="/analytics/accreditation" v-if="auth.hasPerm('accreditation:read')">评审概览</el-menu-item>
+        <el-menu-item index="/analytics/guokao" v-if="auth.hasPerm('analytics')">国考指标</el-menu-item>        <el-menu-item index="/analytics/accreditation" v-if="auth.hasPerm('accreditation:read')">评审概览</el-menu-item>
         <el-menu-item index="/analytics/accreditation/indicators" v-if="auth.hasPerm('accreditation:read')">评审指标</el-menu-item>
       </el-sub-menu>
     </el-menu>

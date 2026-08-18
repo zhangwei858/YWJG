@@ -14,6 +14,7 @@
     "build:quota": "npm run build --workspace services/quota/frontend",
     "build:admin": "npm run build --workspace services/administration/frontend",
     "build:drg": "npm run build --workspace services/bern-drg/frontend",
+    "build:datafront": "npm run build --workspace services/data-front/frontend",
     "build:local": "npm run build:local --workspaces --if-present"
   }
 }

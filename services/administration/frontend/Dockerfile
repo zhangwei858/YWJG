@@ -12,6 +12,7 @@ COPY services/uaca-pre/frontend/package.json services/uaca-pre/frontend/
 COPY services/quota/frontend/package.json services/quota/frontend/
 COPY services/administration/frontend/package.json services/administration/frontend/
 COPY services/bern-drg/frontend/package.json services/bern-drg/frontend/
+COPY services/data-front/frontend/package.json services/data-front/frontend/
 
 # 2) 只安装本 workspace 的依赖（含 @ywjg/shared 链接）
 RUN npm ci --workspace services/administration/frontend

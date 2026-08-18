@@ -255,3 +255,54 @@ async def export_medical_records(
         min_los, max_los, min_cost, max_cost,
     )
     return success({"total": len(items), "items": items})
+
+
+# =====================================================
+# 医务监管指标报表（费用控制/医疗服务/DRG结构）
+# =====================================================
+
+
+@router.get("/indicator-reports/cost-control")
+async def get_cost_control_report(
+    month_key: str | None = Query(None, max_length=7, description="月份，如 2023-06"),
+    user: CurrentUser = Depends(require_permission("analytics")),
+):
+    """费用控制指标报表：次均费用/药费/耗材费/占比 + 环比。"""
+    result = await medical_analytics_service.get_cost_control_report(month_key)
+    return success(result)
+
+
+@router.get("/indicator-reports/medical-service")
+async def get_medical_service_report(
+    month_key: str | None = Query(None, max_length=7, description="月份，如 2023-06"),
+    user: CurrentUser = Depends(require_permission("analytics")),
+):
+    """医疗服务与安全指标报表：病例数/微创占比/四级占比/I类切口感染率。"""
+    result = await medical_analytics_service.get_medical_service_report(month_key)
+    return success(result)
+
+
+@router.get("/indicator-reports/drg-structure")
+async def get_drg_structure_report(
+    month_key: str | None = Query(None, max_length=7, description="月份，如 2023-06"),
+    status: str = Query("active", description="active=已开展 inactive=未开展"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
+    user: CurrentUser = Depends(require_permission("analytics")),
+):
+    """DRG疾病结构报表：已开展/未开展DRG列表。"""
+    result = await medical_analytics_service.get_drg_structure_report(
+        month_key, status=status, page=page, page_size=page_size,
+    )
+    return success(result)
+
+
+@router.get("/indicator-reports/export")
+async def export_indicator_reports(
+    report_type: str = Query(..., description="cost_control|medical_service|drg_active|drg_inactive"),
+    month_key: str | None = Query(None, max_length=7),
+    user: CurrentUser = Depends(require_permission("analytics")),
+):
+    """导出指标报表数据（JSON格式）。"""
+    items = await medical_analytics_service.export_indicators_report(report_type, month_key)
+    return success({"total": len(items), "items": items})

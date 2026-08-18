@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="endGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A1628"/>
+      <stop offset="50%" stop-color="#0D2A5C"/>
+      <stop offset="100%" stop-color="#0A1628"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="30%" cy="30%" r="50%">
+      <stop offset="0%" stop-color="#0D47A1" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#0D47A1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="75%" cy="75%" r="45%">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#00E5FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0D47A1"/>
+      <stop offset="100%" stop-color="#00E5FF"/>
+    </linearGradient>
+  </defs>
+  <!-- Background -->
+  <rect width="1280" height="720" fill="url(#endGrad)"/>
+  <rect width="1280" height="720" fill="url(#glow1)"/>
+  <rect width="1280" height="720" fill="url(#glow2)"/>
+  <!-- Decorative grid -->
+  <line x1="0" y1="180" x2="1280" y2="180" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.05"/>
+  <line x1="0" y1="360" x2="1280" y2="360" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.05"/>
+  <line x1="0" y1="540" x2="1280" y2="540" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.05"/>
+  <line x1="320" y1="0" x2="320" y2="720" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.05"/>
+  <line x1="640" y1="0" x2="640" y2="720" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.05"/>
+  <line x1="960" y1="0" x2="960" y2="720" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.05"/>
+  <!-- Decorative circles -->
+  <circle cx="200" cy="120" r="80" fill="none" stroke="#0D47A1" stroke-width="1" opacity="0.2"/>
+  <circle cx="200" cy="120" r="50" fill="none" stroke="#00E5FF" stroke-width="1" opacity="0.15"/>
+  <circle cx="1080" cy="600" r="60" fill="none" stroke="#00E5FF" stroke-width="1" opacity="0.12"/>
+  <!-- Stethoscope icon -->
+  <g transform="translate(640, 140)">
+    <use data-icon="tabler-outline/stethoscope" x="-32" y="-32" width="64" height="64" fill="#00E5FF" fill-opacity="0.8"/>
+  </g>
+  <!-- Main title -->
+  <text x="640" y="310" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="52" font-weight="800" fill="#E8EDF5" text-anchor="middle" letter-spacing="6">让医疗监管更智慧</text>
+  <!-- Accent line -->
+  <line x1="440" y1="345" x2="840" y2="345" stroke="url(#titleGrad)" stroke-width="3" opacity="0.8"/>
+  <!-- Subtitle -->
+  <text x="640" y="400" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="22" font-weight="400" fill="#90A4AE" text-anchor="middle" letter-spacing="4">Hospital Medical Supervision System — YWJG</text>
+  <!-- Key stats -->
+  <g transform="translate(290, 450)">
+    <rect width="160" height="80" rx="10" fill="#122035" stroke="#1E3A5F" stroke-width="1"/>
+    <text x="80" y="38" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="28" font-weight="800" fill="#00E5FF" text-anchor="middle">5</text>
+    <text x="80" y="62" font-family="Arial, sans-serif" font-size="12" font-weight="600" fill="#607D8B" text-anchor="middle">Microservices</text>
+  </g>
+  <g transform="translate(470, 450)">
+    <rect width="160" height="80" rx="10" fill="#122035" stroke="#1E3A5F" stroke-width="1"/>
+    <text x="80" y="38" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="28" font-weight="800" fill="#4CAF50" text-anchor="middle">98%+</text>
+    <text x="80" y="62" font-family="Arial, sans-serif" font-size="12" font-weight="600" fill="#607D8B" text-anchor="middle">DRG Accuracy</text>
+  </g>
+  <g transform="translate(650, 450)">
+    <rect width="160" height="80" rx="10" fill="#122035" stroke="#1E3A5F" stroke-width="1"/>
+    <text x="80" y="38" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="28" font-weight="800" fill="#FF9800" text-anchor="middle">100%</text>
+    <text x="80" y="62" font-family="Arial, sans-serif" font-size="12" font-weight="600" fill="#607D8B" text-anchor="middle">Audit Coverage</text>
+  </g>
+  <g transform="translate(830, 450)">
+    <rect width="160" height="80" rx="10" fill="#122035" stroke="#1E3A5F" stroke-width="1"/>
+    <text x="80" y="38" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="28" font-weight="800" fill="#9C27B0" text-anchor="middle">26</text>
+    <text x="80" y="62" font-family="Arial, sans-serif" font-size="12" font-weight="600" fill="#607D8B" text-anchor="middle">Tasks Completed</text>
+  </g>
+  <!-- Thank you -->
+  <text x="640" y="600" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="20" font-weight="400" fill="#E8EDF5" text-anchor="middle">感谢聆听</text>
+  <text x="640" y="640" font-family="Arial, sans-serif" font-size="14" font-weight="400" fill="#607D8B" text-anchor="middle">Thank You for Your Attention</text>
+  <!-- Contact -->
+  <text x="640" y="690" font-family="Arial, sans-serif" font-size="12" font-weight="400" fill="#607D8B" text-anchor="middle" letter-spacing="2">github.com/zhangwei858/YWJG  |  医院医务监管系统 V1.0</text>
+</svg>

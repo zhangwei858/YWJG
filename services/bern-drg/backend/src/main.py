@@ -11,6 +11,7 @@ from .core.exceptions import register_exception_handlers
 from .database import db
 from .redis_client import redis_client
 from .api.v1 import router as v1_router
+from .consume import start_consume_scheduler, stop_consume_scheduler
 
 _settings = get_settings()
 _log_level = getattr(logging, str(_settings.log_level).upper(), logging.INFO)
@@ -35,7 +36,9 @@ async def lifespan(app: FastAPI):
     )
     await db.connect()
     await redis_client.connect()
+    await start_consume_scheduler()
     yield
+    await stop_consume_scheduler()
     await redis_client.disconnect()
     await db.disconnect()
     logger.info("=== 应用已停止 ===")

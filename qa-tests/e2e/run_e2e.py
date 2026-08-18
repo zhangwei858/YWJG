@@ -62,7 +62,19 @@ FRONTENDS = {
         "base": "http://localhost:3006",
         "backend": "http://localhost:8006/api/v1/drg",
         "routes": ["/", "/drg-query", "/surgery-level-query", "/quality-dashboard",
-                   "/anomalies", "/groups/analysis"],
+                   "/anomalies", "/groups/analysis",
+                   "/indicator-reports/cost-control", "/indicator-reports/medical-service",
+                   "/indicator-reports/drg-structure",
+                   "/excel-reports/physician-capability", "/excel-reports/medical-safety",
+                   "/excel-reports/medical-quality", "/excel-reports/single-disease",
+                   "/excel-reports/surgery-analysis"],
+    },
+    "data-front": {
+        "base": "http://localhost:3007",
+        # data-front 无独立登录接口（SSO 子服务），token 由 uaca 签发全局有效
+        "backend": "http://localhost:8002/api/v1/uaca",
+        "routes": ["/", "/connections", "/views", "/views/mapping/1",
+                   "/tasks", "/batches", "/preview", "/imports"],
     },
 }
 
@@ -81,6 +93,26 @@ def api_login(backend_base):
     with urllib.request.urlopen(req, timeout=10) as r:
         data = json.loads(r.read())
     return data["data"]["access_token"], data["data"]["refresh_token"]
+
+
+def resolve_df_mapping_route():
+    """动态解析 data-front 映射页真实视图 ID（df_view_def 种子 ID 不保证从 1 开始）。"""
+    try:
+        access, _ = api_login(FRONTENDS["data-front"]["backend"])
+        req = urllib.request.Request(
+            "http://localhost:8007/api/v1/df/views",
+            headers={"Authorization": f"Bearer {access}"}, method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            views = json.loads(r.read())["data"]
+        first = views[0]["id"]
+        FRONTENDS["data-front"]["routes"] = [
+            f"/views/mapping/{first}" if r.startswith("/views/mapping/") else r
+            for r in FRONTENDS["data-front"]["routes"]
+        ]
+        print(f"[INIT ] data-front 映射页使用视图 ID={first}")
+    except Exception as e:
+        print(f"[INIT ] data-front 视图列表获取失败，保留静态路由: {e}")
 
 
 def scan_page(page, name, base, route, results):
@@ -143,6 +175,7 @@ def test_portal_cards(browser, results):
         ("宏观决策与绩效评审", "http://localhost:3003/analytics"),
         ("医疗质控与指标运维", "http://localhost:3003/qc"),
         ("用户中心", "http://localhost:3002"),
+        ("数据集成和公共计算", "http://localhost:3007"),
     ]
     try:
         access, refresh = api_login(FRONTENDS["cooperation-main"]["backend"])
@@ -185,6 +218,7 @@ def test_portal_cards(browser, results):
 
 def main():
     results = []
+    resolve_df_mapping_route()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, channel="chromium")
         for name, cfg in FRONTENDS.items():
