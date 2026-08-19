@@ -20,6 +20,14 @@
 
 ---
 
+## 2026-08-20 02:20 | 清理 | 移除 excel/ 报表样张（功能已落地，样张使命完成）
+- 原因：excel/ 下 5 张报表样张（医师服务能力分析/医疗安全指标/医疗质量/单病种质量/手术分析）是开发"病案分析报表五页"时的输入参照，功能已于 8-19 全部落地并通过 76/76 E2E 回测，样张保留属冗余文件，用户已手动删除，此处入库确认
+- 改动：git rm excel/ 5 张 xlsx（目录随之移除）；对应功能代码（bern-drg excel-reports 前后端）不受影响
+- 验证：excel-reports 五接口冒烟全 200（此前回测已覆盖）；git status 干净
+- 未动：报表功能全部代码、资料库/（正式参考资料）、外部对接文档/（交付物）
+
+---
+
 ## 2026-08-20 02:00 | 整改 | 清退 projects/ PPT 工作区 + 全景图 MD 归位 docs（纠正冗余文件违规）
 - 原因：用户指出 projects/ 违反"项目内不留冗余文件"规矩。核查确认两处违规：①8-18 做产品讲解 PPT 时的工作目录 projects/ywjg-product-pitch_ppt169_20260818/（svg_output/svg_final/backup 三套 SVG、notes、icons、design_spec 等中间产物）被整目录提交进仓库；②上轮更新全景图时把正式文档 docs/服务架构全景图.md 错误挪入 projects/sources 当"PPT 素材"，README 链接也随之改指 HTML——正式文档应留在 docs/
 - 改动：
