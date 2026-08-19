@@ -11,6 +11,7 @@
       text-color="rgba(199,210,254,0.75)"
       active-text-color="#c7d2fe"
       :collapse-transition="false"
+      :default-openeds="['/excel-reports']"
       @select="handleSelect"
       class="sidebar-menu"
     >
@@ -29,18 +30,6 @@
       <el-menu-item index="/anomalies" v-if="auth.hasPerm('drg:read')">
         <el-icon><CircleClose /></el-icon>
         <template #title>入组异常</template>
-      </el-menu-item>
-      <el-menu-item index="/surgery-level-query" v-if="auth.hasPerm('surgery:read')">
-        <el-icon><Files /></el-icon>
-        <template #title>手术级别查询</template>
-      </el-menu-item>
-      <el-menu-item index="/indicator-reports/cost-control">
-        <el-icon><Money /></el-icon>
-        <template #title>费用控制报表</template>
-      </el-menu-item>
-      <el-menu-item index="/indicator-reports/medical-service">
-        <el-icon><FirstAidKit /></el-icon>
-        <template #title>医疗服务与安全</template>
       </el-menu-item>
       <el-menu-item index="/indicator-reports/drg-structure">
         <el-icon><DataBoard /></el-icon>
@@ -65,13 +54,17 @@
         </el-menu-item>
         <el-menu-item index="/excel-reports/single-disease" v-if="auth.hasPerm('drg:read')">
           <el-icon><Collection /></el-icon>
-          <template #title>单病种质量</template>
+          <template #title>单病种(术中)质量</template>
         </el-menu-item>
         <el-menu-item index="/excel-reports/surgery-analysis" v-if="auth.hasPerm('drg:read')">
           <el-icon><Scissor /></el-icon>
           <template #title>手术分析</template>
         </el-menu-item>
       </el-sub-menu>
+      <el-menu-item index="/tools/drg2-vs-drg3" v-if="auth.hasPerm('drg:read')">
+        <el-icon><Switch /></el-icon>
+        <template #title>DRG2 VS DRG3</template>
+      </el-menu-item>
     </el-menu>
   </div>
 </template>
@@ -81,7 +74,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
-import { DataAnalysis, Files, TrendCharts, CircleClose, PieChart, Money, FirstAidKit, DataBoard, Tickets, User, Warning, Histogram, Collection, Scissor } from '@element-plus/icons-vue'
+import { DataAnalysis, TrendCharts, CircleClose, PieChart, DataBoard, Tickets, User, Warning, Histogram, Collection, Scissor, Switch } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()

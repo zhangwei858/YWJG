@@ -60,19 +60,6 @@ async def get_disease_groups(
     return success(result)
 
 
-@router.get("/disease-groups/{dx_code}")
-async def get_disease_group_detail(
-    dx_code: str,
-    user: CurrentUser = Depends(require_permission("analytics")),
-):
-    """病组详情：基本信息 + 月度趋势 + 科室分布 + 费用构成。"""
-    try:
-        result = await medical_analytics_service.get_disease_group_detail(dx_code)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return success(result)
-
-
 @router.get("/dept-stats")
 async def get_dept_stats(
     month_key: str | None = Query(None, max_length=7, description="月份，如 2023-01"),
@@ -82,20 +69,6 @@ async def get_dept_stats(
 ):
     """科室对比。"""
     result = await medical_analytics_service.get_dept_stats(month_key, sort, order)
-    return success(result)
-
-
-@router.get("/drg-inference")
-async def get_drg_inference(
-    diagnosis_code: str | None = Query(None, max_length=32, description="诊断编码"),
-    diagnosis_name: str | None = Query(None, max_length=128, description="诊断名称"),
-    limit: int = Query(10, ge=1, le=50),
-    user: CurrentUser = Depends(require_permission("analytics")),
-):
-    """DRG 入组推理（建议，非精确分组器）。"""
-    result = await medical_analytics_service.get_drg_inference(
-        diagnosis_code, diagnosis_name, limit,
-    )
     return success(result)
 
 
@@ -262,6 +235,33 @@ async def export_medical_records(
 # =====================================================
 
 
+@router.get("/surgery-level-query")
+async def get_surgery_level_query(
+    keyword: str | None = Query(None, description="搜索关键词"),
+    surgery_level: int | None = Query(None, ge=1, le=4, description="手术级别"),
+    dept_code: str | None = Query(None, max_length=32, description="科室编码"),
+    month_key: str | None = Query(None, max_length=8, description="月份 YYYY-MM"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    user: CurrentUser = Depends(require_permission("analytics")),
+):
+    """手术级别查询（医疗服务分析子界面）。"""
+    result = await medical_analytics_service.get_records(
+        month_key=month_key,
+        dept_code=dept_code,
+        keyword=keyword,
+        has_surgery=1,
+        page=page,
+        page_size=page_size,
+        sort="surgery_level",
+        order="asc",
+    )
+    if surgery_level is not None:
+        result["items"] = [i for i in result["items"] if i["surgery_level"] == str(surgery_level)]
+        result["total"] = len(result["items"])
+    return success(result)
+
+
 @router.get("/indicator-reports/cost-control")
 async def get_cost_control_report(
     month_key: str | None = Query(None, max_length=7, description="月份，如 2023-06"),
@@ -299,10 +299,20 @@ async def get_drg_structure_report(
 
 @router.get("/indicator-reports/export")
 async def export_indicator_reports(
-    report_type: str = Query(..., description="cost_control|medical_service|drg_active|drg_inactive"),
+    report_type: str = Query(..., description="cost_control|medical_service|drg_active|drg_inactive|hqms_single_disease"),
     month_key: str | None = Query(None, max_length=7),
     user: CurrentUser = Depends(require_permission("analytics")),
 ):
     """导出指标报表数据（JSON格式）。"""
     items = await medical_analytics_service.export_indicators_report(report_type, month_key)
     return success({"total": len(items), "items": items})
+
+
+@router.get("/hqms-single-disease")
+async def get_hqms_single_disease_report(
+    month_key: str | None = Query(None, max_length=7, description="月份，如 2023-06"),
+    user: CurrentUser = Depends(require_permission("analytics")),
+):
+    """HQMS单病种质量报表：按 drg.t_drg_hqms_single_disease 目录规则计算。"""
+    result = await medical_analytics_service.get_hqms_single_disease_report(month_key)
+    return success(result)

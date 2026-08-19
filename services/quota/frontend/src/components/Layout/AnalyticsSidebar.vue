@@ -26,7 +26,8 @@
         <el-menu-item index="/analytics/overview" v-if="auth.hasPerm('analytics')">监测总览</el-menu-item>
         <el-menu-item index="/analytics/metrics/trend" v-if="auth.hasPerm('metrics:read')">趋势分析</el-menu-item>
         <el-menu-item index="/analytics/dept" v-if="auth.hasPerm('analytics')">科室分析</el-menu-item>
-        <el-menu-item index="/analytics/disease" v-if="auth.hasPerm('analytics')">DRG病组分析</el-menu-item>
+        <el-menu-item index="/analytics/medical-service" v-if="auth.hasPerm('analytics')">医疗服务分析</el-menu-item>
+        <el-menu-item index="/analytics/hqms-single-disease" v-if="auth.hasPerm('analytics')">HQMS单病种质量</el-menu-item>
       </el-sub-menu>
 
       <!-- 3. 绩效考核与评审 -->

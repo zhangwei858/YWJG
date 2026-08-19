@@ -94,28 +94,6 @@ export interface DiseaseGroupItem {
   dept_count: number
 }
 
-/** 病组详情（月度 + 科室分布 + 费用构成） */
-export interface DiseaseGroupDetail {
-  dx_code: string
-  dx_name: string
-  case_count: number
-  avg_los: number | null
-  avg_cost: number | null
-  death_count: number
-  death_rate: number
-  surgery_count: number
-  dept_count: number
-  monthly: Array<{
-    month: string
-    case_count: number
-    avg_los: number | null
-    avg_cost: number | null
-    death_count: number
-  }>
-  dept_distribution: Array<{ dept_code: string; dept_name: string; case_count: number }>
-  cost_breakdown: Array<{ name: string; value: number | null }>
-}
-
 /** 科室对比项 */
 export interface DeptStatItem {
   dept_code: string
@@ -133,18 +111,6 @@ export interface DeptStatItem {
   noncompliant_rate: number
 }
 
-/** 入组推理候选组 */
-export interface DrgMatchItem {
-  drg_code: string
-  drg_name: string
-  adrg_code: string
-  adrg_name: string
-  mdc_code: string
-  mdc_name: string
-  specialty: string | null
-  match_reason: string
-}
-
 /** 获取病组/病种列表（分页排序筛选） */
 export function getDiseaseGroups(params?: {
   month_key?: string
@@ -158,19 +124,9 @@ export function getDiseaseGroups(params?: {
   return request.get<{ total: number; items: DiseaseGroupItem[] }>('/medical-analytics/disease-groups', { params })
 }
 
-/** 获取病组详情 */
-export function getDiseaseGroupDetail(dx_code: string) {
-  return request.get<DiseaseGroupDetail>(`/medical-analytics/disease-groups/${encodeURIComponent(dx_code)}`)
-}
-
 /** 获取科室对比 */
 export function getDeptStats(params?: { month_key?: string; sort?: string; order?: string }) {
   return request.get<{ total: number; items: DeptStatItem[] }>('/medical-analytics/dept-stats', { params })
-}
-
-/** DRG 入组推理 */
-export function getDrgInference(params?: { diagnosis_code?: string; diagnosis_name?: string; limit?: number }) {
-  return request.get<{ matched: DrgMatchItem[]; message: string }>('/medical-analytics/drg-inference', { params })
 }
 
 // =====================================================
@@ -479,4 +435,71 @@ export function getDrgStructureReport(params: { month_key?: string; status: 'act
 /** 导出指标报表 */
 export function exportIndicatorReport(params: { report_type: string; month_key?: string }) {
   return request.get<{ total: number; items: Record<string, any>[] }>('/medical-analytics/indicator-reports/export', { params })
+}
+
+// =====================================================
+// 手术级别查询（医疗服务分析子界面）
+// =====================================================
+
+/** 手术级别查询记录项 */
+export interface SurgeryRecord {
+  id: number
+  patient_no: string
+  dept_name: string
+  dx_code: string
+  dx_name: string
+  surgery_name: string
+  surgery_level: string
+  los_days: number | null
+  total_cost: number | null
+  self_pay: number | null
+  discharge_way: string
+  discharge_date: string | null
+  gender: string
+  age: string
+  pay_way: string
+  admission_way: string
+  record_quality: string
+}
+
+/** 手术级别查询 */
+export function getSurgeryLevelRecords(params?: {
+  keyword?: string
+  surgery_level?: number
+  dept_code?: string
+  month_key?: string
+  page: number
+  page_size: number
+}) {
+  return request.get<{ items: SurgeryRecord[]; total: number }>('/medical-analytics/surgery-level-query', { params })
+}
+
+// =====================================================
+// HQMS 单病种质量报表（规则表 drg.t_drg_hqms_single_disease）
+// =====================================================
+
+/** HQMS 单病种质量行 */
+export interface HqmsSingleDiseaseRow {
+  disease_code: string
+  disease: string
+  system: string
+  total: number
+  deaths: number
+  mortality_ratio: number | null
+  avg_los: number | null
+  avg_cost: number | null
+  avg_drug: number | null
+  avg_material: number | null
+  drug_ratio: number | null
+  material_ratio: number | null
+  antibiotic_used: number
+  antibiotic_ratio: number | null
+}
+
+/** HQMS 单病种质量报表 */
+export function getHqmsSingleDiseaseReport(params?: { month_key?: string }) {
+  return request.get<{ month_key: string | null; total_cases: number; items: HqmsSingleDiseaseRow[] }>(
+    '/medical-analytics/hqms-single-disease',
+    { params },
+  )
 }

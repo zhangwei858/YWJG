@@ -1,6 +1,6 @@
 """DRG API 路由。"""
 from __future__ import annotations
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
 from ...services import medical_analytics_service
@@ -19,6 +19,48 @@ async def drg_inference(
     result = await medical_analytics_service.get_drg_inference(
         diagnosis_code, diagnosis_name, limit,
     )
+    return success(result)
+
+
+@router.get("/analytics-filters")
+async def get_analytics_filters(
+    month_start: str | None = Query(None, max_length=7, description="月份范围起始，如 2023-01"),
+    month_end: str | None = Query(None, max_length=7, description="月份范围结束，如 2023-06"),
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """筛选字典：科室列表 + 月份列表（诊断分析 tab 使用）。"""
+    result = await medical_analytics_service.get_filters(month_start, month_end)
+    return success(result)
+
+
+@router.get("/disease-groups")
+async def get_disease_groups(
+    month_key: str | None = Query(None, max_length=7, description="月份，如 2023-01"),
+    dept_code: str | None = Query(None, max_length=16, description="科室编码"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
+    sort: str = Query("case_count", description="排序字段：case_count|avg_los|avg_cost|death_count"),
+    order: str = Query("desc", description="排序方向：desc|asc"),
+    keyword: str | None = Query(None, max_length=64, description="诊断名称模糊搜索"),
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """诊断分析：病组/病种列表（分页 + 排序 + 筛选 + 关键词）。"""
+    result = await medical_analytics_service.get_disease_groups(
+        month_key, dept_code, page, page_size, sort, order, keyword,
+    )
+    return success(result)
+
+
+@router.get("/disease-groups/{dx_code}")
+async def get_disease_group_detail(
+    dx_code: str,
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """诊断分析：病组详情（基本信息 + 月度趋势 + 科室分布 + 费用构成）。"""
+    try:
+        result = await medical_analytics_service.get_disease_group_detail(dx_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return success(result)
 
 
@@ -46,59 +88,13 @@ async def get_statistics(
     return success({"statistics": statistics})
 
 
-@router.get("/surgery-level-query")
-async def get_surgery_level_query(
-    keyword: str | None = Query(None, description="搜索关键词"),
-    surgery_level: int | None = Query(None, ge=1, le=4, description="手术级别"),
-    dept_code: str | None = Query(None, max_length=32, description="科室编码"),
-    month_key: str | None = Query(None, max_length=8, description="月份 YYYY-MM"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
-    user: CurrentUser = Depends(require_permission("drg:read")),
-):
-    """手术级别查询。"""
-    result = await medical_analytics_service.get_records(
-        month_key=month_key,
-        dept_code=dept_code,
-        keyword=keyword,
-        has_surgery=1,
-        page=page,
-        page_size=page_size,
-        sort="surgery_level",
-        order="asc",
-    )
-    if surgery_level is not None:
-        result["items"] = [i for i in result["items"] if i["surgery_level"] == str(surgery_level)]
-        result["total"] = len(result["items"])
-    return success(result)
-
-
 # =====================================================
 # 医务监管指标报表（委托quota服务的medical_analytics_service）
 # =====================================================
 
 # 直接从quota服务import（同一数据库，search_path含drg/quota/public）
+# 注：费用控制/医疗服务/手术级别查询已整体迁移至 quota 服务（医疗服务分析）。
 from ...services import medical_analytics_service as _ma_svc
-
-
-@router.get("/indicator-reports/cost-control")
-async def get_cost_control_report(
-    month_key: str | None = Query(None, max_length=7),
-    user: CurrentUser = Depends(require_permission("drg:read")),
-):
-    """费用控制指标报表。"""
-    result = await _ma_svc.get_cost_control_report(month_key)
-    return success(result)
-
-
-@router.get("/indicator-reports/medical-service")
-async def get_medical_service_report(
-    month_key: str | None = Query(None, max_length=7),
-    user: CurrentUser = Depends(require_permission("drg:read")),
-):
-    """医疗服务与安全指标报表。"""
-    result = await _ma_svc.get_medical_service_report(month_key)
-    return success(result)
 
 
 @router.get("/indicator-reports/drg-structure")

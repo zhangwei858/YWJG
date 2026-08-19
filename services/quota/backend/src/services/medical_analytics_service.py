@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any, Optional
 
 from ..database import db
@@ -432,35 +431,6 @@ DEPT_STATS_SORTS = {
     "discharges", "surgeries", "surgery_rate", "level4_rate", "minimal_rate",
     "avg_los", "avg_cost", "deaths", "death_rate", "noncompliant_rate",
 }
-# 费用构成列映射：显示名 -> medical_record 中文列名
-COST_BREAKDOWN_COLS = [
-    ("一般医疗服务费", "1.一般医疗服务费"),
-    ("一般治疗操作费", "2.一般治疗操作费"),
-    ("护理费", "3.护理费"),
-    ("病理诊断费", "5.病理诊断费"),
-    ("实验室诊断费", "6.实验室诊断费"),
-    ("影像学诊断费", "7.影像学诊断费"),
-    ("手术治疗费", "10.手术治疗费"),
-    ("西药费", "13.西药费"),
-    ("中成药费", "14.中成药费"),
-    ("中草药费", "15.中草药费"),
-    ("康复费", "11.康复费"),
-    ("其他费", "24.其他费："),
-]
-
-# DRG 入组推理语义映射：诊断关键词 → MDC（启发式，非精确分组）
-DIAGNOSIS_MDC_MAP: list[tuple[list[str], str]] = [
-    (["脑梗死", "脑出血", "脑卒中", "卒中", "癫痫", "脑血管", "帕金森", "脑炎", "神经"], "MDCB"),
-    (["心肌梗死", "心绞痛", "冠心病", "心衰", "心力衰竭", "心律失常", "高血压", "房颤"], "MDCF"),
-    (["肺炎", "哮喘", "支气管", "肺", "呼吸"], "MDCE"),
-    (["骨折", "关节", "腰椎", "脊柱", "椎", "骨"], "MDCI"),
-    (["白内障", "青光眼", "视网膜", "眼"], "MDCC"),
-    (["阑尾炎", "胆囊", "胰腺", "胃", "肠", "肝", "胆", "消化"], "MDCG"),
-    (["糖尿病", "甲状腺", "内分泌"], "MDCK"),
-    (["肾", "输尿管", "膀胱", "前列腺", "尿路"], "MDCL"),
-    (["妊娠", "分娩", "剖宫产", "产科"], "MDCO"),
-    (["新生儿", "早产儿"], "MDCP"),
-]
 
 
 def _to_float(value: Any) -> float | None:
@@ -553,136 +523,6 @@ async def get_disease_groups(
             "dept_count": int(r["dept_count"]),
         })
     return {"total": total, "items": items}
-
-
-async def get_disease_group_detail(dx_code: str) -> dict:
-    """病组详情：基本信息 + 月度趋势 + 科室分布 + 费用构成。"""
-    base = await db.fetchrow(
-        """
-        SELECT dx_code, dx_name, case_count, avg_los, avg_cost,
-               death_count, surgery_count, dept_count
-        FROM (
-    SELECT dx_code, dx_name,
-           COUNT(*) AS case_count,
-           ROUND(AVG(los_days), 1) AS avg_los,
-           ROUND(AVG(total_cost), 0) AS avg_cost,
-           COUNT(*) FILTER (WHERE is_death) AS death_count,
-           COUNT(*) FILTER (WHERE has_surgery) AS surgery_count,
-           COUNT(DISTINCT dept_code) AS dept_count
-    FROM (
-    SELECT mr.id,
-           mr."出院科别" AS dept_code,
-           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
-           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
-           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
-           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
-           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
-           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
-           mr."离院方式" AS discharge_way,
-           (mr."离院方式" = '5') AS is_death,
-           (mr."离院方式" = '4') AS is_noncompliant,
-           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
-           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
-           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
-           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
-           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
-           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
-           NULLIF(mr."医疗付费方式", '') AS pay_way,
-           NULLIF(mr."入院途径", '') AS admission_way,
-           NULLIF(mr."年龄（岁）", '') AS age,
-           NULLIF(mr."性别", '') AS gender,
-           NULLIF(mr."病案质量", '') AS record_quality,
-           NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM v_drg_mr_wide mr
-    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
-    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
-    WHERE dx_code IS NOT NULL
-    GROUP BY dx_code, dx_name
-) disease_stats
-        WHERE dx_code = $1
-        """,
-        dx_code,
-    )
-    if base is None:
-        raise ValueError(f"病组不存在: {dx_code}")
-
-    # 月度趋势（该病组按月聚合，与列表页口径一致：排除 dx_name IS NOT NULL AND dx_name <> '-' 行）
-    monthly_rows = await db.fetch(
-        """
-        SELECT month_key,
-               COUNT(*) AS case_count,
-               ROUND(AVG(los_days)::numeric, 1) AS avg_los,
-               ROUND(AVG(total_cost)::numeric, 0) AS avg_cost,
-               COUNT(*) FILTER (WHERE is_death) AS death_count
-        FROM medical_record_fact
-        WHERE dx_code = $1 AND dx_name IS NOT NULL AND dx_name <> '-'
-        GROUP BY month_key
-        ORDER BY month_key
-        """,
-        dx_code,
-    )
-    monthly = [
-        {
-            "month": r["month_key"],
-            "case_count": int(r["case_count"]),
-            "avg_los": _to_float(r["avg_los"]),
-            "avg_cost": _to_float(r["avg_cost"]),
-            "death_count": int(r["death_count"]),
-        }
-        for r in monthly_rows
-    ]
-
-    # 科室分布（排除 dx_name='-' 行，与列表口径一致）
-    dept_rows = await db.fetch(
-        """
-        SELECT dept_code, dept_name, COUNT(*) AS case_count
-        FROM medical_record_fact
-        WHERE dx_code = $1 AND dx_name IS NOT NULL AND dx_name <> '-'
-        GROUP BY dept_code, dept_name
-        ORDER BY case_count DESC
-        """,
-        dx_code,
-    )
-    dept_distribution = [
-        {"dept_code": r["dept_code"], "dept_name": r["dept_name"], "case_count": int(r["case_count"])}
-        for r in dept_rows
-    ]
-
-    # 费用构成（medical_record 宽表，均值，CASE 正则保护脏数据）
-    select_parts = [
-        f"ROUND(AVG(CASE WHEN \"{col}\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN \"{col}\"::NUMERIC END), 2) AS \"c{i}\""
-        for i, (_, col) in enumerate(COST_BREAKDOWN_COLS)
-    ]
-    cost_row = await db.fetchrow(
-        f"""
-        SELECT {", ".join(select_parts)}
-        FROM v_drg_mr_wide
-        WHERE "出院主要诊断编码" = $1
-        """,
-        dx_code,
-    )
-    cost_breakdown = [
-        {
-            "name": name,
-            "value": _to_float(cost_row[f"c{i}"]),
-        }
-        for i, (name, _) in enumerate(COST_BREAKDOWN_COLS)
-    ]
-
-    return {
-        "dx_code": base["dx_code"],
-        "dx_name": base["dx_name"],
-        "case_count": int(base["case_count"]),
-        "avg_los": _to_float(base["avg_los"]),
-        "avg_cost": _to_float(base["avg_cost"]),
-        "death_count": int(base["death_count"]),
-        "death_rate": _pct(base["death_count"], base["case_count"]),
-        "surgery_count": int(base["surgery_count"]),
-        "dept_count": int(base["dept_count"]),
-        "monthly": monthly,
-        "dept_distribution": dept_distribution,
-        "cost_breakdown": cost_breakdown,
-    }
 
 
 async def get_dept_stats(
@@ -807,135 +647,6 @@ SELECT dept_code, dept_name, month_key,
         reverse=(order != "asc"),
     )
     return {"total": len(items), "items": items}
-
-
-async def get_drg_inference(
-    diagnosis_code: Optional[str] = None,
-    diagnosis_name: Optional[str] = None,
-    limit: int = 10,
-) -> dict:
-    """DRG 入组推理：按诊断名称关键词在 t_drg_cn_catalog 中模糊匹配候选组。
-
-    匹配策略：① 诊断名子串命中 drg/adrg/mdc 名称；② 语义映射（诊断关键词 → MDC）兜底。
-    属于"入组推理/建议"而非精确分组器，前端需加提示。
-    """
-    if not diagnosis_code and not diagnosis_name:
-        return {
-            "matched": [],
-            "message": "请输入诊断编码或名称进行推理",
-        }
-
-    # 取诊断名称（优先入参名称，否则按编码查病案主要诊断）
-    name = (diagnosis_name or "").strip()
-    if not name and diagnosis_code:
-        row = await db.fetchrow(
-            """
-            SELECT dx_name FROM (
-    SELECT dx_code, dx_name,
-           COUNT(*) AS case_count,
-           ROUND(AVG(los_days), 1) AS avg_los,
-           ROUND(AVG(total_cost), 0) AS avg_cost,
-           COUNT(*) FILTER (WHERE is_death) AS death_count,
-           COUNT(*) FILTER (WHERE has_surgery) AS surgery_count,
-           COUNT(DISTINCT dept_code) AS dept_count
-    FROM (
-    SELECT mr.id,
-           mr."出院科别" AS dept_code,
-           COALESCE(d.dept_name, ('科室' || mr."出院科别"))::VARCHAR(128) AS dept_name,
-           to_date(mr."出院时间", 'YYYY/MM/DD') AS discharge_date,
-           to_char(to_date(mr."出院时间", 'YYYY/MM/DD'), 'YYYY-MM') AS month_key,
-           CASE WHEN mr."实际住院（天）" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."实际住院（天）"::NUMERIC ELSE NULL END AS los_days,
-           CASE WHEN mr."住院总费用" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用"::NUMERIC ELSE NULL END AS total_cost,
-           CASE WHEN mr."住院总费用其中自付金额" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr."住院总费用其中自付金额"::NUMERIC ELSE NULL END AS self_pay,
-           mr."离院方式" AS discharge_way,
-           (mr."离院方式" = '5') AS is_death,
-           (mr."离院方式" = '4') AS is_noncompliant,
-           NULLIF(mr."出院主要诊断编码", '') AS dx_code,
-           NULLIF(mr."出院主要诊断名称", '') AS dx_name,
-           NULLIF(mr."主要手术操作名称", '') AS surgery_name,
-           NULLIF(mr."主要手术操作编码", '') AS surgery_code,
-           NULLIF(mr."主要手术操作级别", '-') AS surgery_level,
-           (COALESCE(mr."主要手术操作级别", '-') <> '-') AS has_surgery,
-           NULLIF(mr."医疗付费方式", '') AS pay_way,
-           NULLIF(mr."入院途径", '') AS admission_way,
-           NULLIF(mr."年龄（岁）", '') AS age,
-           NULLIF(mr."性别", '') AS gender,
-           NULLIF(mr."病案质量", '') AS record_quality,
-           NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM v_drg_mr_wide mr
-    LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
-    WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
-    WHERE dx_code IS NOT NULL
-    GROUP BY dx_code, dx_name
-) disease_stats
-            WHERE dx_code = $1 LIMIT 1
-            """,
-            diagnosis_code,
-        )
-        name = row["dx_name"] if row else ""
-
-    if not name:
-        return {"matched": [], "message": f"未找到诊断编码 {diagnosis_code} 对应的诊断名称"}
-
-    matches: list[dict] = []
-    seen: set[tuple[str, str]] = set()
-
-    def _collect(rows: list[Any], reason: str) -> None:
-        for r in rows:
-            key = (r["drg_code"], r["adrg_code"])
-            if key in seen:
-                continue
-            seen.add(key)
-            matches.append({
-                "drg_code": r["drg_code"],
-                "drg_name": r["drg_name"],
-                "adrg_code": r["adrg_code"],
-                "adrg_name": r["adrg_name"],
-                "mdc_code": r["mdc_code"],
-                "mdc_name": r["mdc_name"],
-                "specialty": r["specialty"],
-                "match_reason": reason,
-            })
-            if len(matches) >= limit:
-                return
-
-    # ① 诊断名子串命中目录名称（拆词提升命中率）
-    terms = [t.strip() for t in re.split(r"[,，、\s]+", name) if t.strip()][:3] or [name[:8]]
-    for term in terms:
-        if len(matches) >= limit:
-            break
-        rows = await db.fetch(
-            """
-            SELECT drg_code, drg_name, adrg_code, adrg_name, mdc_code, mdc_name, specialty
-            FROM t_drg_cn_catalog
-            WHERE is_active = 1 AND is_deleted = 0
-              AND (drg_name ILIKE $1 OR adrg_name ILIKE $1 OR mdc_name ILIKE $1)
-            ORDER BY drg_code
-            LIMIT $2
-            """,
-            f"%{term}%",
-            limit - len(matches),
-        )
-        _collect(rows, f"目录名称含诊断关键词「{term}」")
-
-    # ② 语义映射兜底：诊断关键词 → MDC
-    if len(matches) < limit:
-        mdc_hits = [mdc for keywords, mdc in DIAGNOSIS_MDC_MAP if any(kw in name for kw in keywords)]
-        if mdc_hits:
-            rows = await db.fetch(
-                """
-                SELECT drg_code, drg_name, adrg_code, adrg_name, mdc_code, mdc_name, specialty
-                FROM t_drg_cn_catalog
-                WHERE is_active = 1 AND is_deleted = 0 AND mdc_code = $1
-                ORDER BY drg_code
-                LIMIT $2
-                """,
-                mdc_hits[0],
-                limit - len(matches),
-            )
-            _collect(rows, f"语义映射：诊断归入 {rows[0]['mdc_name'] if rows else mdc_hits[0]}")
-
-    return {"matched": matches[:limit], "message": "" if matches else "未匹配到候选 DRG 组，请调整诊断名称"}
 
 
 # =====================================================
@@ -1455,7 +1166,7 @@ async def get_records(
         idx += 1
     if has_surgery is not None:
         where += f" AND has_surgery = ${idx}"
-        args.append(str(has_surgery))
+        args.append(bool(has_surgery))
         idx += 1
     if discharge_way:
         where += f" AND discharge_way = ${idx}"
@@ -1564,7 +1275,7 @@ async def get_records_export(
         idx += 1
     if has_surgery is not None:
         where += f" AND has_surgery = ${idx}"
-        args.append(str(has_surgery))
+        args.append(bool(has_surgery))
         idx += 1
     if discharge_way:
         where += f" AND discharge_way = ${idx}"
@@ -2523,4 +2234,149 @@ async def export_indicators_report(report_type: str, month_key: Optional[str] = 
             }
             for it in result["items"]
         ]
+    elif report_type == "hqms_single_disease":
+        result = await get_hqms_single_disease_report(month_key)
+        return [
+            {
+                "病种编码": it["disease_code"],
+                "病种": it["disease"],
+                "例数": it["total"],
+                "死亡数": it["deaths"],
+                "死亡率(%)": it["mortality_ratio"],
+                "平均住院日": it["avg_los"],
+                "次均费用(元)": it["avg_cost"],
+                "次均药费(元)": it["avg_drug"],
+                "次均耗材费(元)": it["avg_material"],
+                "药占比(%)": it["drug_ratio"],
+                "耗材占比(%)": it["material_ratio"],
+                "抗菌药物使用例数": it["antibiotic_used"],
+                "抗菌药物使用率(%)": it["antibiotic_ratio"],
+            }
+            for it in result["items"]
+        ]
     return []
+
+
+# ============================================================
+# HQMS 单病种质量报表（规则表 drg.t_drg_hqms_single_disease）
+# ============================================================
+
+# 数值列清洗：脏数据（非数字）置 NULL 后参与聚合
+_HQMS_NUM = lambda col: (
+    f"CASE WHEN mr.\"{col}\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr.\"{col}\"::NUMERIC ELSE NULL END"
+)
+
+
+def _hqms_pct(num: Any, den: Any) -> Optional[float]:
+    """百分比：分母为 0/NULL 时返回 None。"""
+    if num is None or den is None or int(den) == 0:
+        return None
+    return round(int(num) / int(den) * 100, 2)
+
+
+async def get_hqms_single_disease_report(month_key: Optional[str] = None) -> dict:
+    """HQMS 单病种质量：按 HQMS 单病种目录表（drg.t_drg_hqms_single_disease）
+    做 ICD 编码前缀精确匹配，字段口径与 bern-drg「单病种(术中)质量」一致。
+
+    匹配规则（与 HQMS 目录 seed 数据配套）：
+    - icd_dx 非空：出院主要诊断编码 LIKE '前缀%'
+    - icd_oper 非空：主要手术操作编码 LIKE '前缀%'
+    - exclude_dx 非空：出院主要诊断编码 NOT LIKE '排除前缀%'
+    - age_from/age_to：年龄（岁）区间约束
+    """
+    where = ""
+    args: list = []
+    if month_key:
+        where = " AND to_char(to_date(mr.\"出院时间\", 'YYYY/MM/DD'), 'YYYY-MM') = $1"
+        args.append(month_key)
+
+    rules_cte = """
+        SELECT disease_code, disease_name, 'HQMS' AS system_name,
+               icd_dx, icd_oper, exclude_dx, age_from, age_to
+        FROM drg.t_drg_hqms_single_disease WHERE is_deleted = 0
+          AND (icd_dx IS NOT NULL OR icd_oper IS NOT NULL)
+    """
+
+    rows = await db.fetch(f"""
+        WITH rules AS ({rules_cte}),
+        matched AS (
+            SELECT mr.id AS mr_id, r.disease_code
+            FROM v_drg_mr_wide mr
+            JOIN rules r ON TRUE
+            WHERE mr.\"出院时间\" ~ '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$'{where}
+              AND (
+                  (r.icd_dx IS NOT NULL
+                   AND EXISTS (
+                       SELECT 1 FROM unnest(string_to_array(r.icd_dx, ',')) AS p(p)
+                       WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                   ))
+                  OR (r.icd_oper IS NOT NULL AND r.icd_dx IS NULL
+                      AND EXISTS (
+                          SELECT 1 FROM unnest(string_to_array(r.icd_oper, ',')) AS p(p)
+                          WHERE mr.\"主要手术操作编码\" LIKE p || '%'
+                      ))
+                  OR (r.icd_dx IS NOT NULL AND r.icd_oper IS NOT NULL
+                      AND EXISTS (
+                          SELECT 1 FROM unnest(string_to_array(r.icd_dx, ',')) AS p(p)
+                          WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                      )
+                      AND EXISTS (
+                          SELECT 1 FROM unnest(string_to_array(r.icd_oper, ',')) AS p(p)
+                          WHERE mr.\"主要手术操作编码\" LIKE p || '%'
+                      ))
+              )
+              AND (r.exclude_dx IS NULL
+                   OR NOT EXISTS (
+                       SELECT 1 FROM unnest(string_to_array(r.exclude_dx, ',')) AS p(p)
+                       WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                   ))
+              AND (r.age_from IS NULL
+                   OR (mr.\"年龄（岁）\" ~ '^[0-9]+$'
+                       AND mr.\"年龄（岁）\"::int >= r.age_from))
+              AND (r.age_to IS NULL
+                   OR (mr.\"年龄（岁）\" ~ '^[0-9]+$'
+                       AND mr.\"年龄（岁）\"::int <= r.age_to))
+        )
+        SELECT r.disease_code, r.disease_name, r.system_name,
+               COUNT(*) AS total,
+               COUNT(*) FILTER (WHERE mr.\"离院方式\" = '5') AS deaths,
+               COUNT(*) FILTER (WHERE {_HQMS_NUM('其中：抗菌药物费')} > 0) AS antibiotic_used,
+               ROUND(AVG({_HQMS_NUM('实际住院（天）')}), 2) AS avg_los,
+               ROUND(AVG({_HQMS_NUM('住院总费用')}), 2) AS avg_cost,
+               ROUND(AVG({_HQMS_NUM('13.西药费')} + {_HQMS_NUM('14.中成药费')} + {_HQMS_NUM('15.中草药费')}), 2) AS avg_drug,
+               ROUND(AVG({_HQMS_NUM('22.治疗用一次性医用材料费')} + {_HQMS_NUM('23.手术用一次性医用材料费')}), 2) AS avg_material,
+               ROUND(SUM({_HQMS_NUM('13.西药费')} + {_HQMS_NUM('14.中成药费')} + {_HQMS_NUM('15.中草药费')})
+                     / NULLIF(SUM({_HQMS_NUM('住院总费用')}), 0) * 100, 2) AS drug_ratio,
+               ROUND(SUM({_HQMS_NUM('22.治疗用一次性医用材料费')} + {_HQMS_NUM('23.手术用一次性医用材料费')})
+                     / NULLIF(SUM({_HQMS_NUM('住院总费用')}), 0) * 100, 2) AS material_ratio
+        FROM matched m
+        JOIN v_drg_mr_wide mr ON mr.id = m.mr_id
+        JOIN rules r ON r.disease_code = m.disease_code
+        GROUP BY r.disease_code, r.disease_name, r.system_name
+        HAVING COUNT(*) > 0
+        ORDER BY total DESC
+    """, *args)
+
+    def _f(row: Any, key: str) -> Optional[float]:
+        v = row[key]
+        return round(float(v), 2) if v is not None else None
+
+    items = [{
+        "disease_code": r["disease_code"],
+        "disease": r["disease_name"],
+        "system": r["system_name"],
+        "total": int(r["total"]),
+        "deaths": int(r["deaths"]),
+        "antibiotic_used": int(r["antibiotic_used"]),
+        "mortality_ratio": _hqms_pct(r["deaths"], r["total"]),
+        "avg_los": _f(r, "avg_los"),
+        "avg_cost": _f(r, "avg_cost"),
+        "avg_drug": _f(r, "avg_drug"),
+        "avg_material": _f(r, "avg_material"),
+        "drug_ratio": _f(r, "drug_ratio"),
+        "material_ratio": _f(r, "material_ratio"),
+        "antibiotic_ratio": _hqms_pct(r["antibiotic_used"], r["total"]),
+    } for r in rows]
+
+    return {"month_key": month_key,
+            "total_cases": sum(i["total"] for i in items), "items": items}

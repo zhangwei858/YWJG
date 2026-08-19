@@ -17,24 +17,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'DRG查询', icon: 'DataAnalysis', perm: 'drg:read' },
       },
       {
-        path: 'surgery-level-query',
-        name: 'SurgeryLevelQuery',
-        component: () => import('@/views/SurgeryLevelQuery.vue'),
-        meta: { title: '手术级别查询', icon: 'Files', perm: 'surgery:read' },
-      },
-      {
-        path: 'indicator-reports/cost-control',
-        name: 'CostControlReport',
-        component: () => import('@/views/CostControlReport.vue'),
-        meta: { title: '费用控制报表' },
-      },
-      {
-        path: 'indicator-reports/medical-service',
-        name: 'MedicalServiceReport',
-        component: () => import('@/views/MedicalServiceReport.vue'),
-        meta: { title: '医疗服务与安全' },
-      },
-      {
         path: 'indicator-reports/drg-structure',
         name: 'DrgStructureReport',
         component: () => import('@/views/DrgStructureReport.vue'),
@@ -62,7 +44,7 @@ const routes: RouteRecordRaw[] = [
         path: 'excel-reports/single-disease',
         name: 'SingleDiseaseQuality',
         component: () => import('@/views/SingleDiseaseQuality.vue'),
-        meta: { title: '单病种质量', perm: 'drg:read' },
+        meta: { title: '单病种(术中)质量', perm: 'drg:read' },
       },
       {
         path: 'excel-reports/surgery-analysis',
@@ -87,6 +69,12 @@ const routes: RouteRecordRaw[] = [
         name: 'DrgGroupAnalysis',
         component: () => import('@/views/DrgGroupAnalysis.vue'),
         meta: { title: '病组分析', icon: 'DataAnalysis', perm: 'drg:read' },
+      },
+      {
+        path: 'tools/drg2-vs-drg3',
+        name: 'Drg2Vs3Tool',
+        component: () => import('@/views/Drg2Vs3Tool.vue'),
+        meta: { title: 'DRG2 VS DRG3', perm: 'drg:read' },
       },
       {
         path: 'cases/:id',
