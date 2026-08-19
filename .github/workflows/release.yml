@@ -30,7 +30,6 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       is_release: ${{ steps.meta.outputs.is_release }}
-      commit_hash: ${{ steps.meta.outputs.commit_hash }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,26 +37,25 @@ jobs:
 
       - id: meta
         run: |
-          COMMIT=$(git rev-parse --short HEAD)
-          # 优先取 git tag，其次从输入推导
+          # 优先取 git tag，其次从 master push 递增，否则沿用上次版本号
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             TAG="${{ github.ref_name }}"
           elif [[ "${GITHUB_HEAD_REF:-}" == "refs/heads/master" ]]; then
-            # master 推送：生成 staging tag（基于当前 HEAD 的最近 tag 递增 patch）
             LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
-            PATCH=$(echo "$LATEST" | grep -oP '(?<=v\d+\.\d+)\.\K\d+')
-            TAG="v${LATEST%-*}.0.$((PATCH + 1))-${COMMIT}"
+            CLEAN=$(echo "$LATEST" | sed 's/-.*//')
+            MAJOR=$(echo "$CLEAN" | cut -d. -f1 | tr -d 'v')
+            MINOR=$(echo "$CLEAN" | cut -d. -f2)
+            PATCH=$(echo "$CLEAN" | cut -d. -f3)
+            TAG="v${MAJOR}.$((MINOR + 1)).0"
           else
-            TAG="staging-${COMMIT}"
+            # version-* 分支：沿用最近 tag 或默认 v0.1.0
+            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
           fi
-          # 纯净版本号（不含 hash），用于镜像 tag
-          CLEAN_TAG=$(echo "$TAG" | sed 's/-[a-f0-9]\{7\}$//' | sed 's/-staging//')
+          CLEAN_TAG=$(echo "$TAG" | sed 's/-.*//')
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$CLEAN_TAG" >> "$GITHUB_OUTPUT"
           echo "is_release=$( [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
-          echo "commit_hash=$COMMIT" >> "$GITHUB_OUTPUT"
           echo "Tag:    $TAG"
-          echo "Version: $CLEAN_TAG"
           echo "Release: $( [[ "${{ steps.meta.outputs.is_release }}" == "true" ]] && echo '是' || echo '否' )"
 
   # ──────────────────────────────────────────────

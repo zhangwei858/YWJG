@@ -20,6 +20,14 @@
 
 ---
 
+## 2026-08-19 19:25 | 整改 | release.yml 版本号简化——去掉 commit hash，只保留语义版本
+- 原因：用户指出 tag 带 hash（v0.2.0-abc1234）不必要，镜像 tag 只需纯语义版本
+- 改动：release.yml derive job——master push 递增 minor（v0.1→v0.2），version-* 分支沿用最近 git tag；移除 commit_hash 输出；镜像 tag 格式从 v0.2.0-<hash> 改为 v0.2.0
+- 验证：yaml syntax check 通过；grep commit_hash 零残留
+- 未动：docker-compose.yml；各服务 Dockerfile；ci.yml；业务代码
+
+---
+
 ## 2026-08-19 19:20 | 功能 | GitHub Actions 镜像构建流水线（release.yml）+ docker-compose ARGS 对齐
 - 原因：用户要求"让 GitHub 帮我打镜像"，需落地 CI/CD 镜像构建，推送到 GHCR
 - 改动：
