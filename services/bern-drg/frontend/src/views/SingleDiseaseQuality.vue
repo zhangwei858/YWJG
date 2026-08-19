@@ -20,7 +20,7 @@
     <!-- 汇总 -->
     <el-card shadow="never" class="mt-md">
       <template #header>
-        <div class="card-header">单病种质量（覆盖 {{ report?.total_cases ?? 0 }} 例）</div>
+        <div class="card-header">单病种(术中)质量（覆盖 {{ report?.total_cases ?? 0 }} 例）</div>
       </template>
       <el-table :data="report?.items ?? []" stripe border size="small" v-loading="loading">
         <el-table-column type="index" label="序号" width="55" fixed />
@@ -86,7 +86,7 @@ async function handleExport() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `单病种质量_${monthKey.value || '全部'}.json`
+    a.download = `单病种(术中)质量_${monthKey.value || '全部'}.json`
     a.click()
     URL.revokeObjectURL(url)
   } catch { /* 拦截器已提示 */ }

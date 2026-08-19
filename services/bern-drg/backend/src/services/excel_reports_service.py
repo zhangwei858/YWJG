@@ -328,10 +328,67 @@ async def get_medical_quality(month_key: Optional[str] = None) -> dict:
 # ---------------------------------------------------------------- 4. 单病种质量
 
 async def get_single_disease_quality(month_key: Optional[str] = None) -> dict:
-    """按 t_drg_single_disease 病种（主诊断编码前缀匹配 keywords）。"""
+    """单病种(术中)质量：按临床路径单病种目录表（t_drg_clinical_path_single_disease）做 ICD 编码前缀精确匹配。
+
+    匹配规则：
+    - icd_dx 非空：出院主要诊断编码 LIKE '前缀%'
+    - icd_oper 非空：主要手术操作编码 LIKE '前缀%'
+    - exclude_dx 非空：出院主要诊断编码 NOT LIKE '排除前缀%'
+    - age_from/age_to：年龄（岁）区间约束
+
+    注：HQMS 单病种（t_drg_hqms_single_disease）报表在 quota 服务「HQMS单病种质量」。
+    """
     where, args = _month_where(month_key)
+
+    # 规则子查询：临床路径单病种目录（术中）
+    rules_cte = """
+        SELECT disease_code, disease_name, '临床路径' AS system_name,
+               icd_dx, icd_oper, exclude_dx, age_from, age_to
+        FROM drg.t_drg_clinical_path_single_disease WHERE is_deleted = 0
+          AND (icd_dx IS NOT NULL OR icd_oper IS NOT NULL)
+    """
+
     rows = await db.fetch(f"""
-        SELECT sd.disease_name,
+        WITH rules AS ({rules_cte}),
+        matched AS (
+            SELECT mr.id AS mr_id, r.disease_code, r.disease_name, r.system_name
+            FROM v_drg_mr_wide mr
+            JOIN rules r ON TRUE
+            WHERE {_DATE_GUARD}{where}
+              AND (
+                  (r.icd_dx IS NOT NULL
+                   AND EXISTS (
+                       SELECT 1 FROM unnest(string_to_array(r.icd_dx, ',')) AS p(p)
+                       WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                   ))
+                  OR (r.icd_oper IS NOT NULL AND r.icd_dx IS NULL
+                      AND EXISTS (
+                          SELECT 1 FROM unnest(string_to_array(r.icd_oper, ',')) AS p(p)
+                          WHERE mr.\"主要手术操作编码\" LIKE p || '%'
+                      ))
+                  OR (r.icd_dx IS NOT NULL AND r.icd_oper IS NOT NULL
+                      AND EXISTS (
+                          SELECT 1 FROM unnest(string_to_array(r.icd_dx, ',')) AS p(p)
+                          WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                      )
+                      AND EXISTS (
+                          SELECT 1 FROM unnest(string_to_array(r.icd_oper, ',')) AS p(p)
+                          WHERE mr.\"主要手术操作编码\" LIKE p || '%'
+                      ))
+              )
+              AND (r.exclude_dx IS NULL
+                   OR NOT EXISTS (
+                       SELECT 1 FROM unnest(string_to_array(r.exclude_dx, ',')) AS p(p)
+                       WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                   ))
+              AND (r.age_from IS NULL
+                   OR (mr.\"年龄（岁）\" ~ '^[0-9]+$'
+                       AND mr.\"年龄（岁）\"::int >= r.age_from))
+              AND (r.age_to IS NULL
+                   OR (mr.\"年龄（岁）\" ~ '^[0-9]+$'
+                       AND mr.\"年龄（岁）\"::int <= r.age_to))
+        )
+        SELECT r.disease_code, r.disease_name, r.system_name,
                COUNT(*) AS total,
                COUNT(*) FILTER (WHERE mr.\"离院方式\" = '5') AS deaths,
                COUNT(*) FILTER (WHERE {_num('其中：抗菌药物费')} > 0) AS antibiotic_used,
@@ -343,21 +400,18 @@ async def get_single_disease_quality(month_key: Optional[str] = None) -> dict:
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS drug_ratio,
                ROUND(SUM({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS material_ratio
-        FROM v_drg_mr_wide mr
-        JOIN t_drg_single_disease sd
-          ON sd.is_deleted = 0
-         AND EXISTS (
-             SELECT 1 FROM regexp_split_to_table(sd.keywords, ',') AS kw(kw)
-             WHERE mr.\"出院主要诊断名称\" LIKE '%' || kw.kw || '%'
-         )
-        WHERE {_DATE_GUARD}{where}
-        GROUP BY sd.disease_name
+        FROM matched m
+        JOIN v_drg_mr_wide mr ON mr.id = m.mr_id
+        JOIN rules r ON r.disease_code = m.disease_code
+        GROUP BY r.disease_code, r.disease_name, r.system_name
         HAVING COUNT(*) > 0
         ORDER BY total DESC
     """, *args)
 
     items = [{
+        "disease_code": r["disease_code"],
         "disease": r["disease_name"],
+        "system": r["system_name"],
         "total": int(r["total"]),
         "deaths": int(r["deaths"]),
         "antibiotic_used": int(r["antibiotic_used"]),

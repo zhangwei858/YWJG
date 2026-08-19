@@ -18,8 +18,9 @@ const routes: RouteRecordRaw[] = [
     redirect: '/analytics/overview',
     children: [
       { path: 'overview', name: 'MedicalOverview', component: () => import('@/views/analytics/MedicalOverview.vue'), meta: { title: '监测总览', perm: 'analytics' } },
-      { path: 'disease', name: 'DiseaseGroupAnalysis', component: () => import('@/views/analytics/DiseaseGroupAnalysis.vue'), meta: { title: 'DRG病组分析', perm: 'analytics' } },
       { path: 'dept', name: 'DeptAnalysis', component: () => import('@/views/analytics/DeptAnalysis.vue'), meta: { title: '科室分析', perm: 'analytics' } },
+      { path: 'medical-service', name: 'MedicalServiceAnalysis', component: () => import('@/views/analytics/MedicalServiceAnalysis.vue'), meta: { title: '医疗服务分析', perm: 'analytics' } },
+      { path: 'hqms-single-disease', name: 'HqmsSingleDisease', component: () => import('@/views/analytics/HqmsSingleDisease.vue'), meta: { title: 'HQMS单病种质量', perm: 'analytics' } },
       { path: 'guokao', name: 'GuokaoIndicators', component: () => import('@/views/analytics/GuokaoIndicators.vue'), meta: { title: '国考指标', perm: 'analytics' } },
       { path: 'quality', name: 'QualityMonitoring', component: () => import('@/views/analytics/QualityMonitoring.vue'), meta: { title: '医疗质量', perm: 'analytics' } },
       { path: 'single-disease', name: 'SingleDisease', component: () => import('@/views/analytics/SingleDisease.vue'), meta: { title: '单病种质量', perm: 'analytics' } },

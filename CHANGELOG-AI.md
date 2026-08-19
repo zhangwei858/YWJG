@@ -20,6 +20,45 @@
 
 ---
 
+## 2026-08-19 15:20 | 整改 | 前端依赖收敛回 workspace 根（清除 5 服务子目录污染 node_modules）+ 补 datafront 本地构建覆盖
+- 原因：用户发现仓库根与服务前端目录各有一套 node_modules。核查确认：本仓库为 npm workspaces（非 pnpm），根 node_modules 是正常设计；但 administration/bern-drg/cooperation-main/quota/uaca-pre 五个服务的 frontend/node_modules 各含 16 个实体目录 + .package-lock.json（8-12 子目录内独立 npm install 的残留，workspace 模式下不会生成子 lock），echarts 从未进根（根 lock 无条目），形成两套依赖树并存、未来版本分叉隐患；data-front（0 项）为标准形态
+- 改动：
+  - 删除上述 5 个 frontend/node_modules（gitignored，不入库）
+  - 根目录 npm install + npm dedupe：echarts@6.1.0 提升至根，lock 中 5 组嵌套条目（services/*/frontend/node_modules/{echarts,tslib,zrender}）收敛为根条目
+  - package-lock.json：+25/-95 行（依赖拓扑修正，package.json 零改动）
+  - services/cooperation-main/frontend/.env.production.local（gitignored 本地文件）：补 VITE_APP_URL_DATAFRONT=http://localhost:3007 —— 8-18 新增 datafront 卡片时漏配，生产模式构建回落 .env.production 相对路径 /datafront/，E2E 暴露卡片跳 localhost:3001/datafront/ 404（存量问题，非本次清理引入）
+- 验证：清理后 7 个子 node_modules 全部 0 项（与 data-front 标准形态一致）；npm run build 全量 6 前端 ✓（5.48s/4.54s/4.57s/2.76s/5.00s/2.66s）；E2E 回归 76/76 页通过（含 7 门户卡片跳转，datafront 卡片修复后正确跳 localhost:3007/views），报告 qa-tests/reports/e2e-scan.json
+- 未动：data-front/frontend 与 packages/shared（本就干净）；各服务 package.json 依赖声明；后端 Python venv；.env.production（生产网关相对路径设计不变）；CI workflow（干净检出无 .local 自动回落生产路径，行为不变）
+
+---
+
+## 2026-08-19 14:23 | 功能 | 门户功能卡片标签重整（quota 卡片去 DRG 化，bern-drg 卡片补全）
+- 原因：用户指出 quota 服务已无 DRG 相关功能（DRG病组分析已迁入 bern-drg），门户"宏观决策与绩效评审"卡片标签仍显示"DRG病组分析"，与服务边界重排后的实际功能不符，需重新整合卡片标签
+- 改动：
+  - services/cooperation-main/frontend/src/views/Portal.vue：①"宏观决策与绩效评审"（quota-analytics）actions 改为 [监测总览,医疗服务分析,HQMS单病种,国考指标,评审概览]，description 同步为"运营决策分析、医疗服务分析与绩效评审"；②"DRG综合运行分析"（bern-drg）actions 补全为 [质量看板,入组统计,病组分析,入组推理,病案报表]，description 为"分组查询、病组分析与病案报表"
+  - docs/服务架构全景图.md：补服务边界重排注记（病组分析三tab合并/医疗服务分析迁quota/单病种(术中)更名/DRG2VS3工具），bern-drg 与 quota 功能清单同步
+  - 重建 cooperation-main 前端 dist（3001 为 spa_server 静态托管 dist，源码改动须重新构建才生效）
+- 验证：npm run build 通过（Portal-83zKfaoM.js）；dist 标签 grep——quota 新标签 5 项全在、"DRG病组分析"0 残留；Playwright 实测 localhost:3001（user_admin 登录）：两张卡片标签与预期完全一致、旧标签零卡片残留、"宏观决策与绩效评审"跳转 3003/analytics/overview 正常；截图 qa-tests/e2e/screenshots/portal-cards-relabel.png；临时验证脚本已删
+- 未动：其余 5 张卡片（医疗质控与安全预警/医务综合与人员管理/医疗质控与指标运维/用户中心/数据集成和公共计算）标签；卡片点击跳转逻辑（actions 为纯展示按钮，无独立点击行为）；后端代码；qa-tests/e2e/run_e2e.py（test_portal_cards 按卡片标题匹配，不受 actions 文本影响，卡片标题未变）
+
+---
+
+## 2026-08-20 03:30 | 功能 | 服务边界重排六项：DRG病组分析三tab合并/医疗服务分析迁quota/疾病结构切换修复/单病种(术中)改名/DRG2VS3工具/HQMS单病种报表
+- 原因：用户提出七项需求（编号1-7）：①quota"DRG病组分析"属 bern-drg，须迁入并与"病组分析"合并为三tab（病组分析/诊断分析/入组推理）；②bern-drg"手术级别查询"+"费用控制报表"并入"医疗服务分析"并整体迁至 quota 运行决策与分析-科室分析下；③"疾病结构DRG"开展/未开展切换数据无变化bug；④"病案分析报表"默认展开、"单病种质量"改名"单病种(术中)质量"并接 t_drg_clinical_path_single_disease；⑤drg 服务底部新增"DRG2 VS DRG3"小工具（融合资料库 HTML）；⑥quota 新增"HQMS单病种质量"报表（t_drg_hqms_single_disease 口径）；⑦先冒烟再回归
+- 改动：
+  - T1 bern-drg：views/DrgGroupAnalysis.vue 重构为三 tab（原病组分析 + 迁入的诊断分析/入组推理）；backend api/v1/drg.py + services/medical_analytics_service.py 新增 /inference /analytics-filters /disease-groups 端点；新建 frontend api/medicalAnalytics.ts；删除 quota views/analytics/DiseaseGroupAnalysis.vue（迁移源）
+  - T2 quota：新建 views/analytics/MedicalServiceAnalysis.vue（三tab：医疗服务分析+手术级别查询+费用控制报表）；backend medical_analytics.py 新增 /surgery-level-query /indicator-reports/cost-control /indicator-reports/medical-service；router+AnalyticsSidebar 挂"医疗服务分析"于科室分析下；bern-drg 侧删除 SurgeryLevelQuery/CostControlReport/MedicalServiceReport.vue 及 api/surgery.ts、菜单与路由
+  - T3 bern-drg：DrgStructureReport.vue 修复 loadReport 缺括号（@click 内 `loadReport` → `loadReport()`，状态切换不触发请求的根因）
+  - T4 bern-drg：AppSidebar.vue default-openeds=['/excel-reports'] + 菜单改名"单病种(术中)质量"；SingleDiseaseQuality.vue 标题/导出名同步；excel_reports_service.py get_single_disease_quality 规则表切换为 t_drg_clinical_path_single_disease（ICD前缀精确匹配替代 keywords 模糊）
+  - T5 bern-drg：public/tools/drg2-vs-drg3.html（2.3MB 自包含工具，源自资料库）；新建 views/Drg2Vs3Tool.vue（iframe 嵌入）；router + sidebar 底部新增"DRG2 VS DRG3"
+  - T6 quota：medical_analytics_service.py 新增 get_hqms_single_disease_report（drg.t_drg_hqms_single_disease 规则匹配，字段与术中版一致）；api 新增 /hqms-single-disease、export 扩展 hqms_single_disease；新建 views/analytics/HqmsSingleDisease.vue + api/medicalAnalytics.ts 类型 + 路由/菜单；migration V5 建两张目录表（前session）、V6 修复 HQMS-03/04 肺炎缺年龄约束（成人≥18/儿童≤17，修复前两组同数 1002 例重复计算）
+  - 附带修复：quota get_records/get_records_export 的 has_surgery 参数 str→bool（boolean 列绑定 str 触发 asyncpg TypeError 500，冒烟暴露）
+  - 测试同步：qa-tests/e2e/run_e2e.py 清单 quota +/analytics/medical-service +/analytics/hqms-single-disease、bern-drg +/tools/drg2-vs-drg3，移除已迁移的 bern-drg 旧路由三项
+- 验证：冒烟全过——HQMS报表 9病种2425例（成人肺炎482/儿童520，V6修复后不再重叠）、导出9行；手术级别查询 total 10633；费用控制7指标/医疗服务4指标（18395例）；单病种(术中) 45病种5834例；入组推理"肺炎"匹配 EB11/EB15/EB21；疾病结构 active 148组/inactive 623组（切换有差异）；DRG2VS3 工具页 200；双前端 npm run build:drg/build:quota 通过（Drg2Vs3Tool chunk 生成、tools html 进 dist）；E2E 回归 76/76 页通过（含3个新页面，报告 qa-tests/reports/e2e-scan.json）
+- 未动：资料库/ 三个用户源文件（untracked，按惯例不入库）；cooperation-main/uaca-pre/administration/data-front 代码；packages/shared*；CI workflow；nginx/deploy；t_drg_single_disease 旧表保留未删
+
+---
+
 ## 2026-08-20 02:20 | 清理 | 移除 excel/ 报表样张（功能已落地，样张使命完成）
 - 原因：excel/ 下 5 张报表样张（医师服务能力分析/医疗安全指标/医疗质量/单病种质量/手术分析）是开发"病案分析报表五页"时的输入参照，功能已于 8-19 全部落地并通过 76/76 E2E 回测，样张保留属冗余文件，用户已手动删除，此处入库确认
 - 改动：git rm excel/ 5 张 xlsx（目录随之移除）；对应功能代码（bern-drg excel-reports 前后端）不受影响

@@ -241,10 +241,10 @@ const APP_URLS: Record<string, string> = {
 // ===== 服务 =====
 interface Svc { key:string; title:string; description:string; icon:any; grad:string; url:string; actions:string[] }
 const services: Svc[] = [
-  { key:'bern-drg',      title:'DRG综合运行分析', description:'分组查询与病案数据分析',           icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:APP_URLS['bern-drg'], actions:['质量看板','入组统计','病组分析','入组异常'] },
+  { key:'bern-drg',      title:'DRG综合运行分析', description:'分组查询、病组分析与病案报表',     icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:APP_URLS['bern-drg'], actions:['质量看板','入组统计','病组分析','入组推理','病案报表'] },
   { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:APP_URLS['medical-quality'], actions:['三级查房','合理用药','MDT会诊','不良事件','预警记录'] },
   { key:'medical-admin',   title:'医务综合与人员管理', description:'人员档案、资质考核与日常院务办公', icon:Management, grad:'linear-gradient(135deg,#0ea5e9,#38bdf8)', url:APP_URLS['medical-admin'], actions:['医师档案','资质授权','医师考核','培训课程','排班管理'] },
-  { key:'quota-analytics', title:'宏观决策与绩效评审', description:'数据大屏、趋势分析与等级评审考核', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:APP_URLS['quota-analytics'], actions:['监测总览','DRG病组分析','国考指标','评审概览'] },
+  { key:'quota-analytics', title:'宏观决策与绩效评审', description:'运营决策分析、医疗服务分析与绩效评审', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:APP_URLS['quota-analytics'], actions:['监测总览','医疗服务分析','HQMS单病种','国考指标','评审概览'] },
   { key:'quota-qc',       title:'医疗质控与指标运维', description:'病案审查、缺陷分析与指标体系配置', icon:Reading,    grad:'linear-gradient(135deg,#10b981,#34d399)', url:APP_URLS['quota-qc'], actions:['病案首页质控','病历内涵质控','指标配置','指标看板'] },
   { key:'uaca-pre',      title:'用户中心',       description:'权限与组织架构管理',           icon:Odometer,      grad:'linear-gradient(135deg,#f59e0b,#fbbf24)', url:APP_URLS['uaca-pre'], actions:['角色权限','组织架构','操作日志','接口配置'] },
   { key:'data-front',    title:'数据集成和公共计算', description:'数据接入、视图映射与跑批调度',   icon:Connection,    grad:'linear-gradient(135deg,#14b8a6,#2dd4bf)', url:APP_URLS['data-front'], actions:['源库连接','视图映射','跑批调度','运行监控'] },

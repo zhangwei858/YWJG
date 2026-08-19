@@ -21,7 +21,7 @@
     <el-card shadow="never" class="mt-md">
       <template #header>
         <div class="card-header">
-          医师医疗服务能力分析（{{ report?.total_cases ?? 0 }} 例 / 手术 {{ report?.total_surgeries ?? 0 }} 例）
+          科室服务能力分析（{{ report?.total_cases ?? 0 }} 例 / 手术 {{ report?.total_surgeries ?? 0 }} 例）
         </div>
       </template>
       <el-table :data="report?.items ?? []" stripe border size="small" v-loading="loading">

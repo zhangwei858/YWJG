@@ -12,7 +12,7 @@
           clearable
           style="width: 150px"
         />
-        <el-button type="primary" :icon="Search" @click="page=1; loadReport">查询</el-button>
+        <el-button type="primary" :icon="Search" @click="page=1; loadReport()">查询</el-button>
         <el-button :icon="Download" @click="handleExport">导出数据</el-button>
       </div>
     </el-card>
@@ -30,7 +30,7 @@
           v-for="s in statusOptions"
           :key="s.value"
           :type="status === s.value ? 'primary' : ''"
-          @click="status = s.value as 'active' | 'inactive'; page = 1; loadReport"
+          @click="status = s.value as 'active' | 'inactive'; page = 1; loadReport()"
         >{{ s.label }}</el-button>
       </div>
 
