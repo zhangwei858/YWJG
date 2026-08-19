@@ -20,6 +20,18 @@
 
 ---
 
+## 2026-08-19 17:41 | 整改 | 更新部署规范对齐 6 服务架构与 GHCR 流水线设计
+- 原因：服务扩至 data-front（3007/8007）后，部署规范仍为 5 服务版本，且 CI 流水线的 registry 设计停留在私有 registry 阶段，未对齐 GitHub + GHCR 选型
+- 改动：
+  - 部署规范/部署指南.md：Python 版本 3.14→3.11（与 Dockerfile 锚定一致）；端口表补 data-front（3007/8007）；pip install 补 data-front；JWT 分发循环补 data-front；Docker 常用命令更新容器命名；目录结构速查补 data-front 与 deploy/ 子目录；加 nginx dashboard 占位路由说明
+  - 部署规范/01-镜像Tag命名规范.md：适用范围 10→12 镜像；镜像清单补 data-front；服务数 5→6；镜像全名示例改为 ghcr.io/zhangwei858/...，注明 GITHUB_TOKEN 认证；checklist 10→12
+  - 部署规范/02-升级迭代与迁移回滚编排流程.md：升级顺序表补 data-front（df schema，第 6 位）；回滚顺序补 data-front；"私有 registry"→"GHCR"
+  - 部署规范/03-CI镜像构建发布流水线设计.md：新增第二节 GHCR 配置（含 12 镜像完整路径表）；Job 2/3/4/5 描述同步；触发矩阵 branch main→master/version-*；缓存策略补充 GHCR 远程缓存；Secrets 表 REGISTRY_*→GITHUB_TOKEN；ywjg.migration-max 标注"尚未实现"
+- 验证：git diff --stat 确认 4 文件改动（+103/-70）；git grep "5 后端\|5 前端\|10 镜像\|私有 registry\|push main" 在四个文件返回零结果；gh repo view 确认分支为 version-v0.3-0817
+- 未动：各服务源码、Dockerfile、docker-compose、nginx.conf、.github/workflows/ci.yml（本次只改设计文档，不写 YAML）；资料库/ 三个 untracked 文件（按惯例不入库）；归档文件/
+
+---
+
 ## 2026-08-19 15:20 | 整改 | 前端依赖收敛回 workspace 根（清除 5 服务子目录污染 node_modules）+ 补 datafront 本地构建覆盖
 - 原因：用户发现仓库根与服务前端目录各有一套 node_modules。核查确认：本仓库为 npm workspaces（非 pnpm），根 node_modules 是正常设计；但 administration/bern-drg/cooperation-main/quota/uaca-pre 五个服务的 frontend/node_modules 各含 16 个实体目录 + .package-lock.json（8-12 子目录内独立 npm install 的残留，workspace 模式下不会生成子 lock），echarts 从未进根（根 lock 无条目），形成两套依赖树并存、未来版本分叉隐患；data-front（0 项）为标准形态
 - 改动：
