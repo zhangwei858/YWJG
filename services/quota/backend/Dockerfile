@@ -1,6 +1,10 @@
 # 构建说明（在仓库根目录执行，context 必须为仓库根以包含共享包）：
-#   docker build -f services/quota/backend/Dockerfile -t ywjg-quota .
+#   docker build -f services/quota/backend/Dockerfile \
+#     --build-arg SERVICE_NAME=quota --build-arg VERSION=0.1.0 \
+#     -t ywjg-quota-backend .
 FROM python:3.11-slim
+ARG SERVICE_NAME
+ARG VERSION=0.1.0
 
 WORKDIR /app
 
@@ -19,6 +23,7 @@ COPY services/quota/backend/src/ ./src/
 COPY services/quota/backend/db/ ./db/
 
 RUN mkdir -p /app/secrets
+RUN echo "$VERSION" > /app/VERSION
 
 EXPOSE 8003
 

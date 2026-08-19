@@ -20,6 +20,18 @@
 
 ---
 
+## 2026-08-19 18:45 | 功能 | 统一微服务版本号机制（Dockerfile ARG + /healthz 返回）
+- 原因：用户指出各服务版本号硬编码 0.1.0，发版无追溯能力；需建立"构建时注入版本号"机制，对齐 GHCR 流水线设计（03-CI 文档 Job 4 预留的 build-arg 注入）
+- 命名规范：`ywjg-<服务名>-<tier>-v<版本号>`（如 ywjg-quota-backend-v0.1.0），后续 CI 落地时 build-arg VERSION 驱动完整 tag（vX.Y.Z-<hash>）
+- 改动：
+  - 6 个后端 Dockerfile：新增 `ARG SERVICE_NAME`、`ARG VERSION=0.1.0`；构建后写入 `/app/VERSION`（容器运行时版本来源）
+  - 6 个后端 src/main.py：启动时读 `/app/VERSION`，失败 fallback 到 "0.1.0"；暴露 `get_app_version()` 函数；FastAPI `version=` 和 `/health` 响应均接入该函数
+  - 6 个前端 Dockerfile：新增 `ARG APP_VERSION=0.1.0` + `ENV VITE_APP_VERSION=$APP_VERSION`，Vite 5 原生注入到 `import.meta.env.VITE_APP_VERSION`
+- 验证：6 个后端 `python -m compileall` 全部通过；6 个前端 `vue-tsc --noEmit` 全部通过；fallback 逻辑本地测试正常（无 /app/VERSION 时返回 0.1.0）
+- 未动：docker-compose.yml（VERSION 构建参数后续在 release.yml 注入）；nginx.conf；各服务业务代码；CI workflow（本次仅基础设施，不涉及 Job 定义）
+
+---
+
 ## 2026-08-19 18:10 | 整理 | 归档对外对接文档、排除 reports 运行时产物、补 .gitignore 规则
 - 原因：用户询问对外对接文档、reports、数据库初始化脚本、各服务 migration 目录是否有价值入库；核查发现对外对接文档（接口规范 xlsx + 两个生成脚本）是 data-front V2 migration 的源依据，应入库；reports/ 是 qa-tests 运行时产物，应排除；docs/生成对接规范.py 已被移到对外对接文档/同名文件替代，旧路径丢弃
 - 改动：

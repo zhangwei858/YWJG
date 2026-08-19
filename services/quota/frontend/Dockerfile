@@ -22,7 +22,9 @@ COPY packages/shared packages/shared
 COPY services/quota/frontend services/quota/frontend
 # 部署子路径（统一网关传 /quota/；默认 '/' 适用独立端口部署）
 ARG VITE_BASE=/
+ARG APP_VERSION=0.1.0
 ENV VITE_BASE=$VITE_BASE
+ENV VITE_APP_VERSION=$APP_VERSION
 RUN npm run build --workspace services/quota/frontend
 
 FROM nginx:1.25-alpine
