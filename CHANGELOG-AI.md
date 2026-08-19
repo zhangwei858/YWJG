@@ -20,6 +20,18 @@
 
 ---
 
+## 2026-08-20 01:10 | 修复 | 三服务 requirements 补缺失依赖（apscheduler/openpyxl）— main 分支冒烟失败
+- 原因：用户合并分支到 main 后冒烟失败——administration 报 No module named 'openpyxl'，quota/bern-drg 报 No module named 'apscheduler'。根因：新增 consume 消费任务（三服务 src/consume/scheduler.py import apscheduler）与 Excel 解析（quota seed_catalogs.py、administration physician_service.py import openpyxl）时未同步声明 requirements——本地共享 venv 装 data-front 依赖时顺带装了这些包，掩盖了缺失；main 干净环境构建即暴露
+- 改动：
+  - services/quota/backend/requirements.txt：+APScheduler>=3.10,<4 +openpyxl>=3.1
+  - services/administration/backend/requirements.txt：+APScheduler>=3.10,<4 +openpyxl>=3.1
+  - services/bern-drg/backend/requirements.txt：+APScheduler>=3.10,<4
+  - 约束写法与 data-front requirements 保持一致（同版本范围）
+- 验证：全服务 import 扫描（第三方 import 集合 vs requirements 声明，确认无其他遗漏——cooperation-main/uaca-pre 无新依赖，data-front 声明齐全，oracledb/pymssql 为函数内延迟导入且有声明）；临时干净 venv 按补齐后的 quota requirements 全新安装 import 全过（APScheduler 3.11.3 / openpyxl 3.1.5），administration+bern-drg dry-run 解析 OK；临时 venv 已清理
+- 未动：data-front requirements（本就齐全）、各服务代码、CI workflow（其 pip install -r 逻辑无需变）
+
+---
+
 ## 2026-08-20 00:35 | 文档 | README.md 恢复并更新（导航首页被误删，经用户确认恢复）
 - 原因：提交前检查发现 README.md（8-18 重构的导航首页）在工作区被删除且无替代文件，疑似误删；用户确认恢复并要求同步更新内容与超链接
 - 改动：git restore 恢复后更新——核心特性 5→6 大服务（+数据集成）；文档索引修正失效链接 docs/服务架构全景图.md→.html（MD 版已并入 projects/sources），新增数据集成设计方案/data-front 服务设计/数据对接接口规范三行；项目结构补 data-front 行
