@@ -20,6 +20,17 @@
 
 ---
 
+## 2026-08-19 18:10 | 整理 | 归档对外对接文档、排除 reports 运行时产物、补 .gitignore 规则
+- 原因：用户询问对外对接文档、reports、数据库初始化脚本、各服务 migration 目录是否有价值入库；核查发现对外对接文档（接口规范 xlsx + 两个生成脚本）是 data-front V2 migration 的源依据，应入库；reports/ 是 qa-tests 运行时产物，应排除；docs/生成对接规范.py 已被移到对外对接文档/同名文件替代，旧路径丢弃
+- 改动：
+  - .gitignore：新增对外对接文档/ 排除规则（保留 xlsx + 生成ods库表migration.py + 生成对接规范.py 三条例外）；新增 reports/ 排除根目录运行时产物；新增 .DS_Store 排除
+  - 提交：对外对接文档/（YWJG数据对接接口规范.xlsx 67KB、生成ods库表migration.py 203行、生成对接规范.py 467行）加入 tracking
+  - 丢弃：docs/生成对接规范.py（与对外对接文档/生成对接规范.py 同内容，旧路径清理）
+- 验证：git diff --cached --stat 确认 4 文件 +680 行；git ls-files 确认对外对接文档/ 三项均在索引；git status 无 DS_Store 残留
+- 未动：services/*/backend/db/migration/（已跟踪，核心架构）；docs/数据库初始化脚本.sql（已跟踪，docker-compose 引用）；reports/get-endpoint-scan.json、reports/unauth-scan.json（已排除，不入库）；资料库/ 三个 untracked 文件（按惯例不入库）
+
+---
+
 ## 2026-08-19 17:41 | 整改 | 更新部署规范对齐 6 服务架构与 GHCR 流水线设计
 - 原因：服务扩至 data-front（3007/8007）后，部署规范仍为 5 服务版本，且 CI 流水线的 registry 设计停留在私有 registry 阶段，未对齐 GitHub + GHCR 选型
 - 改动：
