@@ -20,6 +20,14 @@
 
 ---
 
+## 2026-08-19 19:00 | 清理 | 删除 docs/ 下已迁移的生成脚本（旧路径清理）
+- 原因：`docs/生成ods库表migration.py` 和 `docs/生成对接规范.py` 已移至 `对外对接文档/` 同名文件，旧路径保留属冗余
+- 改动：`git rm` 删除两处跟踪记录（内容已在 18:10 提交中迁移至对外对接文档/）
+- 验证：`git ls-files docs/生成*.py` 返回空；`ls 对外对接文档/` 确认三份文件均在
+- 未动：对外对接文档/ 三文件；.gitignore；各服务源码
+
+---
+
 ## 2026-08-19 18:45 | 功能 | 统一微服务版本号机制（Dockerfile ARG + /healthz 返回）
 - 原因：用户指出各服务版本号硬编码 0.1.0，发版无追溯能力；需建立"构建时注入版本号"机制，对齐 GHCR 流水线设计（03-CI 文档 Job 4 预留的 build-arg 注入）
 - 命名规范：`ywjg-<服务名>-<tier>-v<版本号>`（如 ywjg-quota-backend-v0.1.0），后续 CI 落地时 build-arg VERSION 驱动完整 tag（vX.Y.Z-<hash>）
@@ -37,7 +45,7 @@
 - 改动：
   - .gitignore：新增对外对接文档/ 排除规则（保留 xlsx + 生成ods库表migration.py + 生成对接规范.py 三条例外）；新增 reports/ 排除根目录运行时产物；新增 .DS_Store 排除
   - 提交：对外对接文档/（YWJG数据对接接口规范.xlsx 67KB、生成ods库表migration.py 203行、生成对接规范.py 467行）加入 tracking
-  - 丢弃：docs/生成对接规范.py（与对外对接文档/生成对接规范.py 同内容，旧路径清理）
+  - 丢弃：docs/生成对接规范.py、docs/生成ods库表migration.py（均与对外对接文档/同名文件内容相同，旧路径清理）
 - 验证：git diff --cached --stat 确认 4 文件 +680 行；git ls-files 确认对外对接文档/ 三项均在索引；git status 无 DS_Store 残留
 - 未动：services/*/backend/db/migration/（已跟踪，核心架构）；docs/数据库初始化脚本.sql（已跟踪，docker-compose 引用）；reports/get-endpoint-scan.json、reports/unauth-scan.json（已排除，不入库）；资料库/ 三个 untracked 文件（按惯例不入库）
 
