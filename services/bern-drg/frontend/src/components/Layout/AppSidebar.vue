@@ -34,6 +34,44 @@
         <el-icon><Files /></el-icon>
         <template #title>手术级别查询</template>
       </el-menu-item>
+      <el-menu-item index="/indicator-reports/cost-control">
+        <el-icon><Money /></el-icon>
+        <template #title>费用控制报表</template>
+      </el-menu-item>
+      <el-menu-item index="/indicator-reports/medical-service">
+        <el-icon><FirstAidKit /></el-icon>
+        <template #title>医疗服务与安全</template>
+      </el-menu-item>
+      <el-menu-item index="/indicator-reports/drg-structure">
+        <el-icon><DataBoard /></el-icon>
+        <template #title>疾病结构DRG</template>
+      </el-menu-item>
+      <el-sub-menu index="/excel-reports">
+        <template #title>
+          <el-icon><Tickets /></el-icon>
+          <span>病案分析报表</span>
+        </template>
+        <el-menu-item index="/excel-reports/physician-capability" v-if="auth.hasPerm('drg:read')">
+          <el-icon><User /></el-icon>
+          <template #title>医师服务能力分析</template>
+        </el-menu-item>
+        <el-menu-item index="/excel-reports/medical-safety" v-if="auth.hasPerm('drg:read')">
+          <el-icon><Warning /></el-icon>
+          <template #title>医疗安全指标</template>
+        </el-menu-item>
+        <el-menu-item index="/excel-reports/medical-quality" v-if="auth.hasPerm('drg:read')">
+          <el-icon><Histogram /></el-icon>
+          <template #title>医疗质量</template>
+        </el-menu-item>
+        <el-menu-item index="/excel-reports/single-disease" v-if="auth.hasPerm('drg:read')">
+          <el-icon><Collection /></el-icon>
+          <template #title>单病种质量</template>
+        </el-menu-item>
+        <el-menu-item index="/excel-reports/surgery-analysis" v-if="auth.hasPerm('drg:read')">
+          <el-icon><Scissor /></el-icon>
+          <template #title>手术分析</template>
+        </el-menu-item>
+      </el-sub-menu>
     </el-menu>
   </div>
 </template>
@@ -43,7 +81,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUserStore } from '@/stores/user'
-import { DataAnalysis, Files, TrendCharts, CircleClose, PieChart } from '@element-plus/icons-vue'
+import { DataAnalysis, Files, TrendCharts, CircleClose, PieChart, Money, FirstAidKit, DataBoard, Tickets, User, Warning, Histogram, Collection, Scissor } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()

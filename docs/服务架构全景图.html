@@ -139,6 +139,8 @@
   .arch-node.amber:hover  { box-shadow: 0 8px 32px var(--glow-amber); border-color: var(--accent-amber); }
   .arch-node.purple { border-color: rgba(139,92,246,0.4); }
   .arch-node.purple:hover { box-shadow: 0 8px 32px var(--glow-purple); border-color: var(--accent-purple); }
+  .arch-node.rose   { border-color: rgba(244,63,94,0.4); }
+  .arch-node.rose:hover   { box-shadow: 0 8px 32px rgba(244,63,94,0.25); border-color: var(--accent-rose); }
 
   /* Connector lines */
   .connector {
@@ -486,7 +488,7 @@
   <div class="header animate-in">
     <h1>医院医务监管系统 · 服务架构全景图</h1>
     <p>Medical Administration Supervision System — Service Architecture Overview</p>
-    <div class="badge">更新于 2026-08-15 &nbsp;·&nbsp; 5 个微服务 &nbsp;·&nbsp; 77 张数据表 &nbsp;·&nbsp; PostgreSQL 16</div>
+    <div class="badge">更新于 2026-08-19 &nbsp;·&nbsp; 6 个微服务 &nbsp;·&nbsp; 135 张数据表 &nbsp;·&nbsp; PostgreSQL 16</div>
   </div>
 
   <!-- Architecture Diagram -->
@@ -529,6 +531,20 @@
       </div>
     </div>
 
+    <div class="connector"><div class="connector-arrow"></div></div>
+
+    <div style="text-align:center;margin:16px 0;">
+      <div style="font-size:12px;color:var(--text-muted);">数据集成层（2026-08-18 新增）</div>
+    </div>
+    <div class="arch-layer">
+      <div class="arch-node rose" style="min-width:300px;">
+        <div class="node-icon">🔗</div>
+        <div class="node-title">data-front</div>
+        <div class="node-subtitle">数据集成 · HIS 接入 · ods 落地 · 公共计算</div>
+        <div class="node-ports">:3007 / :8007</div>
+      </div>
+    </div>
+
     <div style="text-align:center;margin:16px 0;">
       <div style="font-size:12px;color:var(--text-muted);">基础设施层</div>
     </div>
@@ -549,7 +565,7 @@
       <div class="arch-node" style="border-color:rgba(16,185,129,0.4);min-width:280px;">
         <div class="node-icon">🗄️</div>
         <div class="node-title">PostgreSQL 16</div>
-        <div class="node-subtitle">medical_supervision · 77 张表</div>
+        <div class="node-subtitle">medical_supervision · 135 张表</div>
         <div class="node-ports" style="color:var(--accent-green);">localhost:5432</div>
       </div>
     </div>
@@ -559,7 +575,7 @@
   <div class="section">
     <div class="section-title">
       服务详情
-      <span class="count">5 Services</span>
+      <span class="count">6 Services</span>
     </div>
     <div class="service-grid">
 
@@ -734,7 +750,41 @@
                 <tr><td><span class="cat-tag cat-quality">DRG分组</span></td><td><span class="prefix">/quality</span></td><td class="file">quality.py</td><td>质量看板</td></tr>
                 <tr><td><span class="cat-tag cat-analysis">入组分析</span></td><td><span class="prefix">/</span></td><td class="file">anomalies.py</td><td>入组异常检测</td></tr>
                 <tr><td><span class="cat-tag cat-analysis">入组分析</span></td><td><span class="prefix">/</span></td><td class="file">group_analysis.py</td><td>病组深度分析</td></tr>
+                <tr><td><span class="cat-tag cat-quality">指标报表</span></td><td><span class="prefix">/indicator-reports</span></td><td class="file">drg.py</td><td>费用控制报表/医疗服务与安全/疾病结构DRG（迁入本服务，委托 medical_analytics_service 计算）</td></tr>
+                <tr><td><span class="cat-tag cat-quality">病案分析</span></td><td><span class="prefix">/excel-reports</span></td><td class="file">excel_reports.py</td><td>医师服务能力分析/医疗安全指标(46项)/医疗质量/单病种质量/手术分析（对齐 excel/ 5 张样张，实时计算病案首页）</td></tr>
                 <tr><td><span class="cat-tag cat-analysis">基础数据</span></td><td><span class="prefix">/departments</span></td><td class="file">departments.py</td><td>科室树</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- data-front -->
+      <div class="service-card animate-in">
+        <div class="service-card-header">
+          <div class="icon">🔗</div>
+          <div class="info">
+            <div class="name">data-front</div>
+            <div class="desc">数据集成 · HIS 统一接入 · ods 落地 · 公共计算分发</div>
+          </div>
+          <div class="ports">:3007 / :8007</div>
+        </div>
+        <div class="service-card-body">
+          <div class="meta">
+            <div class="meta-item">技术栈：<span>Vue 3 + FastAPI + APScheduler</span></div>
+            <div class="meta-item">定位：<span>数据集成服务（第 6 服务）</span></div>
+          </div>
+          <div class="card-body-scroll">
+            <table class="api-table">
+              <thead><tr><th>分类</th><th>子路径</th><th>路由文件</th><th>功能</th></tr></thead>
+              <tbody>
+                <tr><td><span class="cat-tag cat-new">认证</span></td><td><span class="prefix">/api/v1/df</span></td><td class="file">auth.py</td><td>me/logout/refresh（复用 uaca 签发全局 token）</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">接入配置</span></td><td><span class="prefix">/connections</span></td><td class="file">connections.py</td><td>源库连接管理 + 连通测试（Oracle/SQL Server）</td></tr>
+                <tr><td><span class="cat-tag cat-analysis">接入配置</span></td><td><span class="prefix">/views</span></td><td class="file">views.py</td><td>视图映射/字段发现/generate-ddl/试跑（⚠️ 同名直通+自动 DDL 为临时方案，P1 重构）</td></tr>
+                <tr><td><span class="cat-tag cat-core">调度任务</span></td><td><span class="prefix">/tasks</span></td><td class="file">tasks.py</td><td>同步任务（HIS→ods 增量水位）/消费任务（各服务跑批）/调度重载</td></tr>
+                <tr><td><span class="cat-tag cat-core">调度任务</span></td><td><span class="prefix">/batches</span></td><td class="file">batches.py</td><td>批次记录/对账检查/失败重跑</td></tr>
+                <tr><td><span class="cat-tag cat-quality">数据预览</span></td><td><span class="prefix">/preview</span></td><td class="file">preview.py</td><td>ods 表数据预览</td></tr>
+                <tr><td><span class="cat-tag cat-new">文件导入</span></td><td><span class="prefix">/imports</span></td><td class="file">imports.py</td><td>本地文件导入（绩效回传等）</td></tr>
               </tbody>
             </table>
           </div>
@@ -761,27 +811,34 @@
         <div class="flow-step">
           <div class="step-icon">📋</div>
           <div class="step-name">对接规范</div>
-          <div class="step-label">视图开发</div>
+          <div class="step-label">CMS_V_* 视图开发</div>
         </div>
         <div class="flow-arrow">→</div>
         <div class="flow-step">
-          <div class="step-icon">🔌</div>
-          <div class="step-name">API 获取</div>
-          <div class="step-label">RESTful 接口</div>
+          <div class="step-icon">🔗</div>
+          <div class="step-name">data-front</div>
+          <div class="step-label">同步任务 增量水位拉取</div>
         </div>
         <div class="flow-arrow">→</div>
         <div class="flow-step">
           <div class="step-icon">🗄️</div>
           <div class="step-name">PostgreSQL</div>
-          <div class="step-label">medical_supervision</div>
+          <div class="step-label">datafront.ods_* 落地</div>
+        </div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step">
+          <div class="step-icon">⚙️</div>
+          <div class="step-name">各服务消费</div>
+          <div class="step-label">跑批计算各自域表</div>
         </div>
       </div>
       <div class="flow-db-list">
+        <div class="flow-db-item"><strong>data-front</strong> → datafront 域 34 张表（df_* 元数据 + ods_* 接入表）</div>
         <div class="flow-db-item"><strong>uaca-pre</strong> → sys_user / sys_role / dict_item</div>
         <div class="flow-db-item"><strong>cooperation</strong> → dashboard 聚合查询</div>
         <div class="flow-db-item"><strong>administration</strong> → 核心业务表（最多）</div>
         <div class="flow-db-item"><strong>quota</strong> → 质控分析表</div>
-        <div class="flow-db-item"><strong>bern-drg</strong> → DRG目录 + 病案数据</div>
+        <div class="flow-db-item"><strong>bern-drg</strong> → DRG目录 + 病案数据（ods_ba→t_drg_mr 主表+子表）</div>
       </div>
     </div>
   </div>
@@ -797,7 +854,7 @@
       <div class="arch-node purple animate-in">
         <div class="node-icon">🚀</div>
         <div class="node-title">启动自动执行</div>
-        <div class="node-subtitle">5 服务 lifespan 自动调用 migration.run()</div>
+        <div class="node-subtitle">6 服务 lifespan 自动调用 migration.run()</div>
       </div>
       <div class="arch-node cyan animate-in">
         <div class="node-icon">📂</div>
@@ -848,10 +905,11 @@
       <div style="font-size:14px;font-weight:600;margin-bottom:12px;color:var(--accent-amber);">📊 各服务 V1 基线内容</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
         <div>• <strong style="color:var(--accent-blue);">uaca-pre</strong>：sys_* / dict_item / department / institution / audit_log 分区</div>
-        <div>• <strong style="color:var(--accent-rose);">administration</strong>：admin 域 42 张表 + 触发器/函数/视图</div>
-        <div>• <strong style="color:var(--accent-green);">quota</strong>：quota 域 15 张表</div>
-        <div>• <strong style="color:var(--accent-purple);">bern-drg</strong>：drg 域 11 张表</div>
+        <div>• <strong style="color:var(--accent-rose);">administration</strong>：admin 域 43 张表 + 触发器/函数/视图</div>
+        <div>• <strong style="color:var(--accent-green);">quota</strong>：quota 域 16 张表</div>
+        <div>• <strong style="color:var(--accent-purple);">bern-drg</strong>：drg 域 24 张表（V4 宽表拆分：主表+diag/oper/fee 子表+兼容视图）</div>
         <div>• <strong style="color:var(--accent-cyan);">cooperation-main</strong>：institution 等 owned 对象</div>
+        <div>• <strong style="color:var(--accent-rose);">data-front</strong>：datafront 域 34 张表（df_* 元数据 + ods_* 接入表）</div>
         <div>• <strong style="color:var(--accent-amber);">全部 V2</strong>：fn_generate_survey_code 序列限定修复</div>
       </div>
       <div style="margin-top:12px;padding:10px;background:rgba(245,158,11,0.1);border-radius:6px;font-size:11px;color:var(--accent-amber);">
@@ -899,7 +957,7 @@
       </div>
     </div>
     <div style="margin-top:16px;padding:12px;background:rgba(59,130,246,0.1);border-radius:8px;font-size:12px;color:var(--text-muted);">
-      💡 配套门槛：凡改动前端构建/配置/认证/shared 包，收尾必须跑 <code>qa-tests/e2e/run_e2e.py</code>（5 前端 × 主路由 + SSO 链路）并记录结果。
+      💡 配套门槛：凡改动前端构建/配置/认证/shared 包，收尾必须跑 <code>qa-tests/e2e/run_e2e.py</code>（6 前端 × 主路由 + SSO 链路）并记录结果。
     </div>
   </div>
 
@@ -1021,7 +1079,7 @@
       </div>
       <div class="constraint-card">
         <div class="c-icon">🔗</div>
-        <div><div class="c-label">API 前缀</div><div class="c-value">/api/v1/admin · /api/v1/uaca · /api/v1/quota · /api/v1/drg · /api/v1/cooperation</div></div>
+        <div><div class="c-label">API 前缀</div><div class="c-value">/api/v1/admin · /api/v1/uaca · /api/v1/quota · /api/v1/drg · /api/v1/cooperation · /api/v1/df</div></div>
       </div>
       <div class="constraint-card">
         <div class="c-icon">🗺️</div>
@@ -1043,7 +1101,7 @@
   </div>
 
   <div class="footer">
-    医院医务监管系统 · 服务架构全景图 · 更新于 2026-08-18
+    医院医务监管系统 · 服务架构全景图 · 更新于 2026-08-19
   </div>
 </div>
 </body>

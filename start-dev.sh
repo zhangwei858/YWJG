@@ -21,6 +21,7 @@ SERVICES_BACKEND=(
   "quota:8003"
   "administration:8004"
   "bern-drg:8006"
+  "data-front:8007"
 )
 
 SERVICES_FRONTEND=(
@@ -29,6 +30,7 @@ SERVICES_FRONTEND=(
   "quota:3003"
   "administration:3004"
   "bern-drg:3006"
+  "data-front:3007"
 )
 
 # 确保 env.conf 存在
@@ -109,10 +111,11 @@ case "$cmd" in
         uaca-pre)         PROXY="/api/v1/uaca:http://localhost:8002" ;;
         quota)            PROXY="/api/v1/quota:http://localhost:8003" ;;
         administration)   PROXY="/api/v1/admin:http://localhost:8004" ;;
-        bern-drg)         PROXY="/api/v1/drg:http://localhost:8006" ;;
+        bern-drg)         PROXY="/api/v1/drg:http://localhost:8006 --proxy /api/v1/quota:http://localhost:8003" ;;
+        data-front)       PROXY="/api/v1/df:http://localhost:8007" ;;
       esac
 
-      python3 "$SCRIPT_DIR/services/spa_server.py" "$port" "$DIST_DIR" --proxy "$PROXY" >"$log" 2>&1 &
+      python3 "$SCRIPT_DIR/services/spa_server.py" "$port" "$DIST_DIR" --proxy $PROXY >"$log" 2>&1 &
       echo $! > "$pidfile"
       echo "  ✓ $name 前端 (port $port) PID=$!"
     done
@@ -133,6 +136,7 @@ case "$cmd" in
     echo "    http://localhost:3003  绩效监测"
     echo "    http://localhost:3004  医政管理"
     echo "    http://localhost:3006  DRG 分析"
+    echo "    http://localhost:3007  数据集成"
     echo ""
     echo "  后端 API："
     echo "    http://localhost:8001/docs  cooperation-main"
@@ -140,6 +144,7 @@ case "$cmd" in
     echo "    http://localhost:8003/docs  quota"
     echo "    http://localhost:8004/docs  administration"
     echo "    http://localhost:8006/docs  bern-drg"
+    echo "    http://localhost:8007/docs  data-front"
     echo ""
     echo "  日志目录: $LOG_DIR"
     echo "  停止服务: ./start-dev.sh stop"

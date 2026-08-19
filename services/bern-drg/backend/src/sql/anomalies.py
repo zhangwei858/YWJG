@@ -31,7 +31,7 @@ async def list_anomalies(
     page: int,
     page_size: int,
 ) -> dict:
-    """分页查询异常记录，JOIN t_drg_mr 获取病例信息。"""
+    """分页查询异常记录，JOIN v_drg_mr_wide（宽表拆分兼容视图）获取病例信息。"""
     conditions = ["a.is_deleted = 0"]
     args: list = []
     idx = 1
@@ -80,7 +80,7 @@ async def list_anomalies(
             m.\"实际住院（天）\" AS los_days,
             m.\"住院总费用\" AS total_cost
         FROM t_drg_anomaly a
-        LEFT JOIN t_drg_mr m ON m.id = a.record_id AND m.is_deleted = 0
+        LEFT JOIN v_drg_mr_wide m ON m.id = a.record_id AND m.is_deleted = 0
         WHERE {where}
         ORDER BY a.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -162,7 +162,7 @@ async def get_anomaly(anomaly_id: int) -> dict:
             \"入院时间\",
             \"出院时间\",
             \"主治医师\"
-        FROM t_drg_mr m
+        FROM v_drg_mr_wide m
         LEFT JOIN t_drg_dept_dict d ON d.dept_code = m.\"出院科别\" AND d.is_deleted = 0
         WHERE m.id = $1 AND m.is_deleted = 0
         """,

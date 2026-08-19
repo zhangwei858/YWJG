@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#0D47A1" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0A1628" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="720" fill="#0A1628" />
+  <rect width="1280" height="720" fill="url(#bgGlow)" />
+  
+  <text x="60" y="60" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="32" font-weight="800" fill="#E8EDF5">为什么选择 YWJG？</text>
+  <text x="60" y="88" font-family="Arial, sans-serif" font-size="14" font-weight="600" fill="#607D8B" letter-spacing="2">COMPARISON · 传统方案 vs YWJG</text>
+  
+  <g transform="translate(60, 120)">
+    
+    <path fill="#122035" stroke="#1E3A5F" stroke-width="1" d="M10,0 H1150 A10,10 0 0 1 1160,10 V45 A10,10 0 0 1 1150,55 H10 A10,10 0 0 1 0,45 V10 A10,10 0 0 1 10,0 Z" />
+    <text x="300" y="35" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="16" font-weight="700" fill="#90A4AE" text-anchor="middle">对比维度</text>
+    <text x="580" y="35" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="16" font-weight="700" fill="#90A4AE" text-anchor="middle">传统方案</text>
+    <text x="860" y="35" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="16" font-weight="700" fill="#00E5FF" text-anchor="middle">YWJG</text>
+    
+    <rect y="55" width="1160" height="60" fill="#122035" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="92" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">架构模式</text>
+    <text x="580" y="92" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">单体架构</text>
+    <text x="860" y="92" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">微服务架构</text>
+    
+    <rect y="115" width="1160" height="60" fill="#0A1628" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="152" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">登录方式</text>
+    <text x="580" y="152" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">多次登录</text>
+    <text x="860" y="152" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">SSO单点登录</text>
+    
+    <rect y="175" width="1160" height="60" fill="#122035" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="212" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">审计追踪</text>
+    <text x="580" y="212" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">手动记录</text>
+    <text x="860" y="212" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">触发器自动全链路审计</text>
+    
+    <rect y="235" width="1160" height="60" fill="#0A1628" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="272" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">数据库迁移</text>
+    <text x="580" y="272" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">手工操作</text>
+    <text x="860" y="272" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">自研Runner自动迁移</text>
+    
+    <rect y="295" width="1160" height="60" fill="#122035" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="332" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">开发模式</text>
+    <text x="580" y="332" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">人工编码</text>
+    <text x="860" y="332" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">AI双Agent协作开发</text>
+    
+    <rect y="355" width="1160" height="60" fill="#0A1628" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="392" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">部署方式</text>
+    <text x="580" y="392" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">物理机/虚拟机</text>
+    <text x="860" y="392" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">Docker容器化部署</text>
+    
+    <rect y="415" width="1160" height="60" fill="#122035" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="452" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">数据安全</text>
+    <text x="580" y="452" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">基础加密</text>
+    <text x="860" y="452" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">AES-256-GCM + JWT RS256</text>
+    
+    <rect y="475" width="1160" height="60" fill="#0A1628" stroke="#1E3A5F" stroke-width="0.5" />
+    <text x="300" y="512" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="600" fill="#E8EDF5" text-anchor="middle">质量保障</text>
+    <text x="580" y="512" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">人工测试</text>
+    <text x="860" y="512" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="700" fill="#4CAF50" text-anchor="middle">E2E 59/59 + API 25/25</text>
+    
+    <path fill="#1E3A5F" d="M2,535 H1158 A2,2 0 0 1 1160,537 V537 A2,2 0 0 1 1158,539 H2 A2,2 0 0 1 0,537 V537 A2,2 0 0 1 2,535 Z" />
+  </g>
+  
+  <text x="640" y="620" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="18" font-weight="700" fill="#E8EDF5" text-anchor="middle">YWJG在架构先进性、开发效率、安全性三方面全面领先</text>
+  <text x="640" y="655" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="15" font-weight="400" fill="#90A4AE" text-anchor="middle">累计完成 21 个设计任务 · 26 个编码任务 · 审核通过率 100%</text>
+  <text x="1220" y="695" font-family="Arial, sans-serif" font-size="12" font-weight="400" fill="#607D8B" text-anchor="end">11 / 13</text>
+</svg>

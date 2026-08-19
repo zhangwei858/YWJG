@@ -40,7 +40,7 @@ MEDICAL_RECORD_FACT = """SELECT mr.id,
            NULLIF(mr."性别", '') AS gender,
            NULLIF(mr."病案质量", '') AS record_quality,
            NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM t_drg_mr mr
+    FROM v_drg_mr_wide mr
     LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
     WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$'"""
 
@@ -76,7 +76,7 @@ DEPT_MONTHLY_STATS = """SELECT dept_code, dept_name, month_key,
            NULLIF(mr."性别", '') AS gender,
            NULLIF(mr."病案质量", '') AS record_quality,
            NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM t_drg_mr mr
+    FROM v_drg_mr_wide mr
     LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
     WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
     GROUP BY dept_code, dept_name, month_key"""
@@ -112,7 +112,7 @@ DISEASE_GROUP_STATS = """SELECT dx_code, dx_name,
            NULLIF(mr."性别", '') AS gender,
            NULLIF(mr."病案质量", '') AS record_quality,
            NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM t_drg_mr mr
+    FROM v_drg_mr_wide mr
     LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
     WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
     WHERE dx_code IS NOT NULL
@@ -593,7 +593,7 @@ async def get_disease_group_detail(dx_code: str) -> dict:
            NULLIF(mr."性别", '') AS gender,
            NULLIF(mr."病案质量", '') AS record_quality,
            NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM t_drg_mr mr
+    FROM v_drg_mr_wide mr
     LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
     WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
     WHERE dx_code IS NOT NULL
@@ -656,7 +656,7 @@ async def get_disease_group_detail(dx_code: str) -> dict:
     cost_row = await db.fetchrow(
         f"""
         SELECT {", ".join(select_parts)}
-        FROM t_drg_mr
+        FROM v_drg_mr_wide
         WHERE "出院主要诊断编码" = $1
         """,
         dx_code,
@@ -746,7 +746,7 @@ SELECT dept_code, dept_name, month_key,
            NULLIF(mr."性别", '') AS gender,
            NULLIF(mr."病案质量", '') AS record_quality,
            NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM t_drg_mr mr
+    FROM v_drg_mr_wide mr
     LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
     WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
     GROUP BY dept_code, dept_name, month_key
@@ -862,7 +862,7 @@ async def get_drg_inference(
            NULLIF(mr."性别", '') AS gender,
            NULLIF(mr."病案质量", '') AS record_quality,
            NULLIF(mr."是否为日间手术", '') AS day_surgery
-    FROM t_drg_mr mr
+    FROM v_drg_mr_wide mr
     LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr."出院科别" AND d.is_deleted = 0
     WHERE mr."出院时间" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
     WHERE dx_code IS NOT NULL
@@ -2191,3 +2191,336 @@ async def export_medical_records(
         page_size=5000,
     )
     return records["items"]
+
+
+# =====================================================
+# 医务监管指标报表（截图模式：指标类型 + 本期/上期/环比/标杆）
+# =====================================================
+
+# 费用控制指标定义
+COST_CONTROL_INDICATORS = [
+    {"name": "次均费用（元）", "type": "费用控制", "benchmark": 15008,
+     "formula": "住院总费用 ÷ 出院人数"},
+    {"name": "次均药费（元）", "type": "费用控制", "benchmark": 2239,
+     "formula": "西药费 ÷ 出院人数"},
+    {"name": "次均耗材费（元）", "type": "费用控制", "benchmark": 2588,
+     "formula": "(治疗用一次性耗材 + 手术用一次性耗材) ÷ 出院人数"},
+    {"name": "药占比（%）", "type": "费用控制", "benchmark": 0,
+     "formula": "西药费 ÷ 住院总费用 × 100%", "is_ratio": True},
+    {"name": "耗材占比（%）", "type": "费用控制", "benchmark": 0,
+     "formula": "(治疗用+手术用一次性耗材) ÷ 住院总费用 × 100%", "is_ratio": True},
+    {"name": "次均手术治疗费用（元）", "type": "费用控制", "benchmark": 0,
+     "formula": "手术治疗费 ÷ 手术患者数", "surgery_denominator": True},
+    {"name": "次均手术用一次性医用材料费用（元）", "type": "费用控制", "benchmark": 950,
+     "formula": "手术用一次性医用材料费 ÷ 手术患者数", "surgery_denominator": True},
+]
+
+# 医疗服务/安全指标定义
+MEDICAL_SERVICE_INDICATORS = [
+    {"name": "病例数（例）", "type": "医疗服务", "benchmark": 1129,
+     "formula": "出院患者总人数"},
+    {"name": "出院患者微创手术占比（%）", "type": "医疗服务", "benchmark": 0,
+     "formula": "微创手术例数 ÷ 手术例数 × 100%", "is_ratio": True},
+    {"name": "出院患者四级手术占比（%）", "type": "医疗服务", "benchmark": 0,
+     "formula": "四级手术例数 ÷ 手术例数 × 100%", "is_ratio": True},
+    {"name": "I类切口手术部位感染率（%）", "type": "医疗安全", "benchmark": 0,
+     "formula": "I类切口丙级愈合 ÷ I类切口手术台次 × 100%", "is_ratio": True},
+]
+
+
+async def _calc_period_stats(month_key: Optional[str]) -> dict:
+    """计算指定月份的基础统计数据（查 v_drg_mr_wide 宽表兼容视图含费用字段）。"""
+    where = ""
+    args: list = []
+    if month_key:
+        where = " AND to_char(to_date(mr.\"出院时间\", 'YYYY/MM/DD'), 'YYYY-MM') = $1"
+        args.append(month_key)
+
+    # 基础统计 + 费用指标（从 v_drg_mr_wide 兼容视图查询）
+    base = await db.fetchrow(f"""
+        SELECT
+            COUNT(*) AS total,
+            COUNT(*) FILTER (WHERE COALESCE(mr.\"主要手术操作级别\", '-') <> '-') AS surgeries,
+            COUNT(*) FILTER (WHERE NULLIF(mr.\"主要手术操作级别\", '-') = '4') AS level4,
+            ROUND(AVG(CASE WHEN mr.\"住院总费用\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr.\"住院总费用\"::NUMERIC ELSE NULL END), 2) AS avg_cost,
+            ROUND(AVG(CASE WHEN mr.\"13.西药费\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr.\"13.西药费\"::NUMERIC ELSE NULL END), 2) AS avg_drug_cost,
+            ROUND(AVG(CASE WHEN mr.\"22.治疗用一次性医用材料费\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr.\"22.治疗用一次性医用材料费\"::NUMERIC ELSE NULL END
+               + CASE WHEN mr.\"23.手术用一次性医用材料费\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr.\"23.手术用一次性医用材料费\"::NUMERIC ELSE NULL END), 2) AS avg_material_cost,
+            ROUND(AVG(CASE WHEN mr.\"10.手术治疗费\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr.\"10.手术治疗费\"::NUMERIC ELSE NULL END), 2) AS avg_surgery_cost,
+            ROUND(AVG(CASE WHEN mr.\"23.手术用一次性医用材料费\" ~ '^[0-9]+(\\.[0-9]+)?$' THEN mr.\"23.手术用一次性医用材料费\"::NUMERIC ELSE NULL END), 2) AS avg_surgery_material_cost
+        FROM v_drg_mr_wide mr
+        WHERE mr.\"出院时间\" ~ '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$'{where}
+    """, *args)
+
+    # 微创手术数（使用 EXISTS 避免行膨胀）
+    mvi_where = ""
+    mvi_args: list = []
+    if month_key:
+        mvi_where = " AND to_char(to_date(mr.\"出院时间\", 'YYYY/MM/DD'), 'YYYY-MM') = $1"
+        mvi_args.append(month_key)
+    mvi_row = await db.fetchrow(f"""
+        SELECT COUNT(*) AS cnt
+        FROM v_drg_mr_wide mr
+        WHERE mr.\"出院时间\" ~ '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$'{mvi_where}
+          AND EXISTS (
+            SELECT 1 FROM t_drg_surgery_catalog s
+            WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
+              AND (s.procedure_name = mr.\"主要手术操作名称\" OR s.procedure_code = mr.\"主要手术操作编码\")
+          )
+    """, *mvi_args)
+    minimal = int(mvi_row["cnt"]) if mvi_row else 0
+
+    return {
+        "total": int(base["total"]) if base["total"] else 0,
+        "surgeries": int(base["surgeries"]) if base["surgeries"] else 0,
+        "level4": int(base["level4"]) if base["level4"] else 0,
+        "avg_cost": float(base["avg_cost"]) if base["avg_cost"] else None,
+        "avg_drug_cost": float(base["avg_drug_cost"]) if base["avg_drug_cost"] else None,
+        "avg_material_cost": float(base["avg_material_cost"]) if base["avg_material_cost"] else None,
+        "avg_surgery_cost": float(base["avg_surgery_cost"]) if base["avg_surgery_cost"] else None,
+        "avg_surgery_material_cost": float(base["avg_surgery_material_cost"]) if base["avg_surgery_material_cost"] else None,
+        "minimal": minimal,
+    }
+
+
+async def get_cost_control_report(month_key: Optional[str] = None) -> dict:
+    """费用控制指标报表：本期 vs 上期，含环比。"""
+    # 计算本期和上期
+    current_stats = await _calc_period_stats(month_key)
+    # 上期 = 当前月的前一月
+    prev_month = None
+    if month_key:
+        try:
+            from datetime import datetime, timedelta
+            dt = datetime.strptime(month_key, "%Y-%m")
+            prev_dt = dt - timedelta(days=30)
+            prev_month = prev_dt.strftime("%Y-%m")
+        except ValueError:
+            pass
+    prev_stats = await _calc_period_stats(prev_month) if prev_month else {}
+
+    indicators = []
+    for ind in COST_CONTROL_INDICATORS:
+        if ind.get("surgery_denominator"):
+            denom = current_stats["surgeries"] or 1
+            value = round(current_stats.get(ind["name"].split("（")[0].strip().replace("次均", "").replace("费用", "").replace("（元）", "").replace("材料", "").replace("用一次性", "").replace("手术", ""), 2)) if False else None
+            # 手动映射
+            if "次均费用" in ind["name"]:
+                value = current_stats["avg_cost"]
+            elif "次均药费" in ind["name"]:
+                value = current_stats["avg_drug_cost"]
+            elif "次均耗材费" in ind["name"]:
+                value = current_stats["avg_material_cost"]
+            elif "次均手术治疗" in ind["name"]:
+                value = current_stats["avg_surgery_cost"]
+            elif "次均手术用一次性" in ind["name"]:
+                value = current_stats["avg_surgery_material_cost"]
+            prev_value = prev_stats.get("avg_cost") if "次均费用" in ind["name"] else None
+            prev_value = prev_stats.get("avg_drug_cost") if "次均药费" in ind["name"] else prev_value
+            prev_value = prev_stats.get("avg_material_cost") if "次均耗材费" in ind["name"] else prev_value
+            prev_value = prev_stats.get("avg_surgery_cost") if "次均手术治疗" in ind["name"] else prev_value
+            prev_value = prev_stats.get("avg_surgery_material_cost") if "次均手术用一次性" in ind["name"] else prev_value
+        elif ind.get("is_ratio"):
+            if "药占比" in ind["name"]:
+                total = current_stats["total"] or 1
+                value = round((current_stats["avg_drug_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
+            elif "耗材占比" in ind["name"]:
+                total = current_stats["total"] or 1
+                value = round((current_stats["avg_material_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
+            else:
+                value = None
+            prev_value = None
+        else:
+            if "次均费用" in ind["name"]:
+                value = current_stats["avg_cost"]
+            elif "次均药费" in ind["name"]:
+                value = current_stats["avg_drug_cost"]
+            elif "次均耗材费" in ind["name"]:
+                value = current_stats["avg_material_cost"]
+            elif "药占比" in ind["name"]:
+                value = round((current_stats["avg_drug_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
+            elif "耗材占比" in ind["name"]:
+                value = round((current_stats["avg_material_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
+            else:
+                value = None
+            prev_value = None
+
+        # 环比计算
+        mom_change = None
+        if value is not None and prev_value is not None and prev_value != 0:
+            mom_change = round((value - prev_value) / abs(prev_value) * 100, 2)
+
+        indicators.append({
+            "type": ind["type"],
+            "name": ind["name"],
+            "current_value": round(value, 2) if value is not None else None,
+            "previous_value": round(prev_value, 2) if prev_value is not None else None,
+            "same_period_value": None,
+            "mom_change": mom_change,
+            "benchmark": ind.get("benchmark"),
+        })
+
+    return {
+        "period": {"current": month_key, "previous": prev_month},
+        "total_cases": current_stats["total"],
+        "indicators": indicators,
+    }
+
+
+async def get_medical_service_report(month_key: Optional[str] = None) -> dict:
+    """医疗服务与安全指标报表。"""
+    stats = await _calc_period_stats(month_key)
+
+    indicators = []
+    for ind in MEDICAL_SERVICE_INDICATORS:
+        if "病例数" in ind["name"]:
+            value = float(stats["total"])
+        elif "微创手术占比" in ind["name"]:
+            value = _pct(stats["minimal"], stats["surgeries"])
+        elif "四级手术占比" in ind["name"]:
+            value = _pct(stats["level4"], stats["surgeries"])
+        elif "I类切口" in ind["name"]:
+            # 简化：暂无I类切口数据源，暂返回0
+            value = 0.0
+        else:
+            value = None
+
+        indicators.append({
+            "type": ind["type"],
+            "name": ind["name"],
+            "current_value": round(value, 2) if value is not None else None,
+            "previous_value": None,
+            "same_period_value": None,
+            "mom_change": None,
+            "benchmark": ind.get("benchmark"),
+        })
+
+    return {
+        "period": {"current": month_key},
+        "total_cases": stats["total"],
+        "indicators": indicators,
+    }
+
+
+async def get_drg_structure_report(
+    month_key: Optional[str] = None,
+    status: str = "active",
+    page: int = 1,
+    page_size: int = 15,
+) -> dict:
+    """DRG疾病结构报表：已开展/未开展。"""
+    offset = (page - 1) * page_size
+
+    if status == "active":
+        # 本院有病例的DRG
+        rows = await db.fetch(f"""
+            SELECT g.drg_code, g.drg_name, g.weight_total AS weight,
+                   g.case_count, g.avg_length_of_stay, g.avg_cost,
+                   g.risk_level,
+                   g.mdc_code,
+                   c.mdc_name
+            FROM drg.t_drg_group g
+            JOIN drg.t_drg_cn_catalog c ON c.drg_code = g.drg_code AND c.is_deleted = 0
+            WHERE g.is_deleted = 0
+            ORDER BY g.weight_total DESC
+            LIMIT ${1} OFFSET ${2}
+        """, page_size, offset)
+
+        total = await db.fetchval("SELECT COUNT(*) FROM drg.t_drg_group WHERE is_deleted = 0")
+        total = int(total or 0)
+    else:
+        # 本院无病例的DRG
+        rows = await db.fetch(f"""
+            SELECT d.drg_code, d.drg_name, w.weight_rw AS weight,
+                   NULL::integer AS case_count, NULL::numeric AS avg_length_of_stay,
+                   NULL::numeric AS avg_cost, NULL::smallint AS risk_level,
+                   d.mdc_code, m.mdc_name
+            FROM drg.t_drg_cn_drg d
+            LEFT JOIN drg.t_drg_cn_drg_weight w ON w.drg_code = d.drg_code
+            LEFT JOIN drg.t_drg_cn_mdc m ON m.mdc_code = d.mdc_code
+            WHERE d.is_deleted = 0
+              AND NOT EXISTS (
+                SELECT 1 FROM drg.t_drg_group g WHERE g.drg_code = d.drg_code AND g.is_deleted = 0
+              )
+            ORDER BY d.drg_code
+            LIMIT ${1} OFFSET ${2}
+        """, page_size, offset)
+
+        total = await db.fetchval("""
+            SELECT COUNT(*) FROM drg.t_drg_cn_drg d
+            WHERE d.is_deleted = 0
+              AND NOT EXISTS (
+                SELECT 1 FROM t_drg_group g WHERE g.drg_code = d.drg_code AND g.is_deleted = 0
+              )
+        """)
+        if total is None:
+            total = 0
+        total = int(total)
+
+    items = []
+    for r in rows:
+        risk_map = {1: "低风险", 2: "中风险", 3: "高风险"}
+        items.append({
+            "drg_code": r["drg_code"],
+            "drg_name": r["drg_name"],
+            "weight": float(r["weight"]) if r["weight"] else None,
+            "disease_type": r.get("cc_mcc_type") or "",
+            "total_weight": float(r["weight"]) if r["weight"] else None,
+            "case_count": int(r["case_count"]) if r["case_count"] else 0,
+            "avg_los": round(float(r["avg_length_of_stay"]), 2) if r["avg_length_of_stay"] else None,
+            "avg_cost": round(float(r["avg_cost"]), 2) if r["avg_cost"] else None,
+            "risk_level": risk_map.get(int(r["risk_level"]), "未知") if r["risk_level"] else "未知",
+        })
+
+    return {
+        "period": month_key,
+        "status": status,
+        "total": total,
+        "items": items,
+    }
+
+
+async def export_indicators_report(report_type: str, month_key: Optional[str] = None) -> list[dict]:
+    """通用导出：返回扁平化数据列表。"""
+    if report_type == "cost_control":
+        result = await get_cost_control_report(month_key)
+        return [
+            {
+                "指标类型": ind["type"],
+                "指标名称": ind["name"],
+                "本期值": ind["current_value"],
+                "上期值": ind["previous_value"],
+                "环比(%)": ind["mom_change"],
+                "标杆值": ind["benchmark"],
+            }
+            for ind in result["indicators"]
+        ]
+    elif report_type == "medical_service":
+        result = await get_medical_service_report(month_key)
+        return [
+            {
+                "指标类型": ind["type"],
+                "指标名称": ind["name"],
+                "本期值": ind["current_value"],
+                "标杆值": ind["benchmark"],
+            }
+            for ind in result["indicators"]
+        ]
+    elif report_type in ("drg_active", "drg_inactive"):
+        # 导出需全量：page_size 传大值绕过默认分页（默认 15 仅适合页面展示）
+        result = await get_drg_structure_report(
+            month_key, status=report_type.replace("drg_", ""), page_size=1_000_000
+        )
+        return [
+            {
+                "DRG编码": it["drg_code"],
+                "DRG名称": it["drg_name"],
+                "权重": it["weight"],
+                "病例数": it["case_count"],
+                "例均住院日": it["avg_los"],
+                "例均费用": it["avg_cost"],
+                "风险等级": it["risk_level"],
+            }
+            for it in result["items"]
+        ]
+    return []

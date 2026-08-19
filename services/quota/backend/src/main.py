@@ -11,6 +11,7 @@ from .core.exceptions import register_exception_handlers
 from .database import db
 from .redis_client import redis_client
 from .api.v1 import router as v1_router
+from .consume import start_consume_scheduler, stop_consume_scheduler
 
 _settings = get_settings()
 _log_level = getattr(logging, str(_settings.log_level).upper(), logging.INFO)
@@ -25,8 +26,9 @@ _MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
 
 async def _seed_if_needed():
     """按需注入种子数据。"""
-    from .services import seed_assessment
+    from .services import seed_assessment, seed_catalogs
     await seed_assessment.seed_ph_assessment()
+    await seed_catalogs.seed_all()
 
 
 @asynccontextmanager
@@ -42,7 +44,9 @@ async def lifespan(app: FastAPI):
     await db.connect()
     await redis_client.connect()
     await _seed_if_needed()
+    await start_consume_scheduler()
     yield
+    await stop_consume_scheduler()
     await redis_client.disconnect()
     await db.disconnect()
     logger.info("=== 应用已停止 ===")

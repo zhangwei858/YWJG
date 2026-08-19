@@ -1,8 +1,8 @@
 name: CI
 
 # 医务监管系统 CI：
-#   frontend-build ：5 个前端 workspace + @ywjg/shared 共享包全量构建（TS 类型检查 + vite 打包）
-#   backend-smoke ：5 个后端依赖安装 + 全量编译 + FastAPI 应用导入冒烟（无需数据库）
+#   frontend-build ：6 个前端 workspace + @ywjg/shared 共享包全量构建（TS 类型检查 + vite 打包）
+#   backend-smoke ：6 个后端依赖安装 + 全量编译 + FastAPI 应用导入冒烟（无需数据库）
 #   qa-tests      ：针对已运行服务栈的 API 测试（手动触发，需 self-hosted runner）
 #
 # qa-tests 说明：qa-tests/api 面向 localhost:8001-8006 的运行栈，
@@ -52,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [cooperation-main, uaca-pre, quota, administration, bern-drg]
+        service: [cooperation-main, uaca-pre, quota, administration, bern-drg, data-front]
     steps:
       - uses: actions/checkout@v4
 

@@ -164,7 +164,7 @@ import * as echarts from 'echarts'
 import { getLeaderDashboard, getAlerts } from '@/api/dashboard'
 import {
   DocumentChecked, Check, TrendCharts, Warning, DataAnalysis, Reading,
-  Management, Tickets, Odometer,
+  Management, Tickets, Odometer, Connection,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -235,6 +235,7 @@ const APP_URLS: Record<string, string> = {
   'quota-analytics': import.meta.env.VITE_APP_URL_QUOTA_ANALYTICS || 'http://localhost:3003/analytics',
   'quota-qc':        import.meta.env.VITE_APP_URL_QUOTA_QC || 'http://localhost:3003/qc',
   'uaca-pre':        import.meta.env.VITE_APP_URL_UACA || 'http://localhost:3002',
+  'data-front':      import.meta.env.VITE_APP_URL_DATAFRONT || 'http://localhost:3007',
 }
 
 // ===== 服务 =====
@@ -246,6 +247,7 @@ const services: Svc[] = [
   { key:'quota-analytics', title:'宏观决策与绩效评审', description:'数据大屏、趋势分析与等级评审考核', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:APP_URLS['quota-analytics'], actions:['监测总览','DRG病组分析','国考指标','评审概览'] },
   { key:'quota-qc',       title:'医疗质控与指标运维', description:'病案审查、缺陷分析与指标体系配置', icon:Reading,    grad:'linear-gradient(135deg,#10b981,#34d399)', url:APP_URLS['quota-qc'], actions:['病案首页质控','病历内涵质控','指标配置','指标看板'] },
   { key:'uaca-pre',      title:'用户中心',       description:'权限与组织架构管理',           icon:Odometer,      grad:'linear-gradient(135deg,#f59e0b,#fbbf24)', url:APP_URLS['uaca-pre'], actions:['角色权限','组织架构','操作日志','接口配置'] },
+  { key:'data-front',    title:'数据集成和公共计算', description:'数据接入、视图映射与跑批调度',   icon:Connection,    grad:'linear-gradient(135deg,#14b8a6,#2dd4bf)', url:APP_URLS['data-front'], actions:['源库连接','视图映射','跑批调度','运行监控'] },
 ]
 
 // 已打开的服务窗口引用（用于复用）

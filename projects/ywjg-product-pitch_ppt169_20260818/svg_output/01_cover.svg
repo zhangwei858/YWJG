@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="coverGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A1628"/>
+      <stop offset="50%" stop-color="#0D2A5C"/>
+      <stop offset="100%" stop-color="#0A1628"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="30%" cy="30%" r="50%">
+      <stop offset="0%" stop-color="#0D47A1" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#0D47A1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="75%" cy="75%" r="45%">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#00E5FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0D47A1"/>
+      <stop offset="100%" stop-color="#00E5FF"/>
+    </linearGradient>
+  </defs>
+  <!-- Background -->
+  <rect width="1280" height="720" fill="url(#coverGrad)"/>
+  <rect width="1280" height="720" fill="url(#glow1)"/>
+  <rect width="1280" height="720" fill="url(#glow2)"/>
+  <!-- Decorative grid lines -->
+  <line x1="0" y1="180" x2="1280" y2="180" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.06"/>
+  <line x1="0" y1="360" x2="1280" y2="360" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.06"/>
+  <line x1="0" y1="540" x2="1280" y2="540" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.06"/>
+  <line x1="320" y1="0" x2="320" y2="720" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.06"/>
+  <line x1="640" y1="0" x2="640" y2="720" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.06"/>
+  <line x1="960" y1="0" x2="960" y2="720" stroke="#00E5FF" stroke-width="1" fill="none" opacity="0.06"/>
+  <!-- Decorative circles -->
+  <circle cx="1080" cy="120" r="80" fill="none" stroke="#00E5FF" stroke-width="1" opacity="0.15"/>
+  <circle cx="1080" cy="120" r="50" fill="none" stroke="#0D47A1" stroke-width="1" opacity="0.2"/>
+  <circle cx="200" cy="600" r="60" fill="none" stroke="#0D47A1" stroke-width="1" opacity="0.12"/>
+  <!-- Hospital icon -->
+  <use data-icon="tabler-outline/stethoscope" x="608" y="98" width="64" height="64" fill="#00E5FF" fill-opacity="0.9"/>
+  <!-- Main Title -->
+  <text x="640" y="310" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="56" font-weight="800" fill="#E8EDF5" text-anchor="middle" letter-spacing="4">医院医务监管系统</text>
+  <!-- Subtitle -->
+  <text x="640" y="370" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="24" font-weight="400" fill="#90A4AE" text-anchor="middle" letter-spacing="6">Hospital Medical Supervision System</text>
+  <!-- Accent line -->
+  <line x1="440" y1="400" x2="840" y2="400" stroke="url(#titleGrad)" stroke-width="3" opacity="0.8"/>
+  <!-- Tagline -->
+  <text x="640" y="450" font-family="'Microsoft YaHei', 'PingFang SC', Arial, sans-serif" font-size="20" font-weight="400" fill="#E8EDF5" text-anchor="middle">以"驾驶舱+服务门户"为核心的医疗监管统一平台</text>
+  <!-- Info row -->
+  <text x="640" y="520" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="16" font-weight="400" fill="#607D8B" text-anchor="middle" letter-spacing="2">产品版本 V1.0  |  2026年8月  |  双Agent AI协作开发</text>
+  <!-- Bottom branding -->
+  <text x="640" y="680" font-family="Arial, sans-serif" font-size="12" font-weight="400" fill="#607D8B" text-anchor="middle" letter-spacing="3">YWJG · MEDICAL SUPERVISION PLATFORM</text>
+</svg>

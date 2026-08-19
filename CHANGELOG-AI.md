@@ -20,48 +20,126 @@
 
 ---
 
-## 2026-08-18 12:30 | 功能 | 新建"部署规范/"文档体系（3 份规范）+ 部署指南迁移
-- 原因：用户要求沉淀 Docker 镜像版本管理/数据库管理/升级迭代方案，建立统一部署规范目录
+## 2026-08-20 01:10 | 修复 | 三服务 requirements 补缺失依赖（apscheduler/openpyxl）— main 分支冒烟失败
+- 原因：用户合并分支到 main 后冒烟失败——administration 报 No module named 'openpyxl'，quota/bern-drg 报 No module named 'apscheduler'。根因：新增 consume 消费任务（三服务 src/consume/scheduler.py import apscheduler）与 Excel 解析（quota seed_catalogs.py、administration physician_service.py import openpyxl）时未同步声明 requirements——本地共享 venv 装 data-front 依赖时顺带装了这些包，掩盖了缺失；main 干净环境构建即暴露
 - 改动：
-  - 部署规范/01-镜像Tag命名规范.md（新建：V1.0，10 镜像清单、`vX.Y.Z-<hash>` tag 结构、语义版本规则、OCI label 六项含 ywjg.migration-max、基础镜像 digest 锚定、构建上下文强制规则、检查清单）
-  - 部署规范/02-升级迭代与迁移回滚编排流程.md（新建：六步标准升级流程（备份→迁移先行→按 schema owner 顺序滚后端→前端→三层验证→收尾）、回滚决策树、破坏性 DDL 两步走、compose 编排约定、纪律红线）
-  - 部署规范/03-CI镜像构建发布流水线设计.md（新建：GitHub Actions 五 Job 设计（lint-test/构建矩阵/冒烟/推 registry/release-notes）、触发矩阵、缓存策略、Secrets 分级、qa-tests self-hosted、验收标准；仅设计不含 YAML）
-  - docs/部署指南.md → 部署规范/部署指南.md（迁移；git mv 因该文件未跟踪失败，改用 mv；文件内目录树自引用同步更新）
-- 验证：`ls 部署规范/ docs/` 确认 4 文件就位、docs/ 下部署指南已移除；grep 复核 qa-tests/reports 中历史报告对 docs/部署指南.md 的引用（属历史记录，按最小改动原则不改）
-- 未动：docs/ 其余文档（数据库Schema所有权与变更约定.md 等）、deploy/ 目录全部配置、全部业务代码与 Dockerfile/compose、共享包；未跑 E2E（纯文档变更，无构建/配置/认证代码改动）
+  - services/quota/backend/requirements.txt：+APScheduler>=3.10,<4 +openpyxl>=3.1
+  - services/administration/backend/requirements.txt：+APScheduler>=3.10,<4 +openpyxl>=3.1
+  - services/bern-drg/backend/requirements.txt：+APScheduler>=3.10,<4
+  - 约束写法与 data-front requirements 保持一致（同版本范围）
+- 验证：全服务 import 扫描（第三方 import 集合 vs requirements 声明，确认无其他遗漏——cooperation-main/uaca-pre 无新依赖，data-front 声明齐全，oracledb/pymssql 为函数内延迟导入且有声明）；临时干净 venv 按补齐后的 quota requirements 全新安装 import 全过（APScheduler 3.11.3 / openpyxl 3.1.5），administration+bern-drg dry-run 解析 OK；临时 venv 已清理
+- 未动：data-front requirements（本就齐全）、各服务代码、CI workflow（其 pip install -r 逻辑无需变）
 
 ---
 
-## 2026-08-18 10:30 | 优化 | 更新服务架构全景图 HTML，同步 Markdown 最新内容
-- 原因：用户指出 docs/服务架构全景图.html 未跟上 Markdown 更新（新增第五/六/七节内容缺失）
-- 改动：
-  - docs/服务架构全景图.html（新增三大板块：数据库结构变更管理 Migration Runner、AI 协作治理、认证与会话管理（401 三层递进）；技术约束区补充 4 项新卡片；页脚日期更新为 2026-08-18）
-- 验证：HTML 文件结构完整，新增章节与 Markdown 内容对齐
-- 未动：Markdown 原文、docs/ 下其余文档、项目代码逻辑
+## 2026-08-20 00:35 | 文档 | README.md 恢复并更新（导航首页被误删，经用户确认恢复）
+- 原因：提交前检查发现 README.md（8-18 重构的导航首页）在工作区被删除且无替代文件，疑似误删；用户确认恢复并要求同步更新内容与超链接
+- 改动：git restore 恢复后更新——核心特性 5→6 大服务（+数据集成）；文档索引修正失效链接 docs/服务架构全景图.md→.html（MD 版已并入 projects/sources），新增数据集成设计方案/data-front 服务设计/数据对接接口规范三行；项目结构补 data-front 行
+- 验证：文档索引 9 个链接目标全部 ls 实存；随本批次整体提交推送 GitHub
+- 未动：README 其余章节（徽章/快速开始/License 原样）
 
 ---
 
-## 2026-08-18 10:00 | 优化 | 重构 README.md 为项目导航首页
-- 原因：用户要求将 README.md 改为类似开源项目的超链接模式，方便快速访问核心文档
+## 2026-08-20 00:20 | 文档 | 服务架构全景图补 data-front 数据集成服务（HTML+MD 双版本）
+- 原因：用户发现《医院医务监管系统 — 服务架构全景图》未更新——系统架构总图完全没有 data-front 数据集成部分（服务上线于 2026-08-18，当时只更新了门户卡片和设计方案，全景图漏更）
 - 改动：
-  - README.md（重构：添加了徽章、项目简介、核心特性、快速开始、项目结构等标准板块；新增“📚 文档索引”表格，将 CHANGELOG-AI.md、服务架构全景图、数据库结构说明等关键文档以超链接形式串联）
-- 验证：无后端/前端代码改动；所有文档链接经人工复核路径正确
-- 未动：CHANGELOG-AI.md 本体、docs/ 下所有文档、项目代码逻辑
+  - docs/服务架构全景图.html：头部徽章 5 微服务/77 表→6 微服务/135 表（psql 实测 admin 43+datafront 34+drg 24+quota 16+public 18）、日期 08-15→08-19；架构图新增"数据集成层"（rose 色 data-front 节点 :3007/:8007）；服务详情 5→6 Services 新增 data-front 卡片（7 路由模块：auth/connections/views/tasks/batches/preview/imports，views 标注临时方案 P1 重构）；数据流向 4→5 步（第三方→对接规范→data-front 同步→ods 落地→各服务消费跑批）+flow-db-list 增 datafront 域 34 张表；Migration Runner 5→6 服务；V1 基线清单增 data-front 行并修正 admin 42→43/quota 15→16/drg 11→24（含 V4 拆分注记）；AI 治理 5→6 前端；API 前缀 +/api/v1/df；CSS 补 .arch-node.rose 色类
+  - projects/ywjg-product-pitch_ppt169_20260818/sources/服务架构全景图.md：头部更新说明（data-front+V4 拆表）；架构 ASCII 图右侧并排新增 data-front 节点、PG 框 79+5→129+6 张表并注 datafront 域 34 张；新增"服务六：data-front"完整章节（定位/核心功能/7 路由清单表/数据契约注记）；第三节数据流向重写（CMS_V_* 视图→data-front 同步→ods 落地→各服务消费，owns 清单 +data-front/bern-drg 补消费任务说明）；技术约束 API 前缀 +/api/v1/df；5.1/5.2/5.3/5.4/第六节 5 服务→6 服务（5.3 表 +data-front 行 +bern-drg V4 注记）；bern-drg 服务注记补拆表注记
+- 验证：grep 复核两文件无 "77 张/5 Services/5 个微服务/79张/5 前端" 遗留（MD 仅剩一处历史准确的 fn_generate_survey_code 5 服务分发记录）；HTML div 335/335、table 6/6 平衡；data-front 双文件各出现 6 处；表数经 psql 实测（135=43+34+24+16+public 18）
+- 未动：services/ 全部代码、数据库、其他文档、docs/服务架构全景图.md（此前已删除，MD 版仅存 projects/sources）
 
 ---
 
-## 2026-08-18 09:35 | 清理 | 磁盘垃圾与 git 索引规整：删 358M 重复浏览器 / 测试产物出库
-- 原因：用户要求清理垃圾文件并规整 git 管理（测试产物/本地环境不入库），并质疑测试期间下载的多份 Chrome for Testing 是否都在使用
-- 摸底结论（"三个 Chrome"真相）：
-  - 全局缓存 ~/Library/Caches/ms-playwright 下 3 项（chromium-1234 356M / chromium_headless_shell-1234 196M / ffmpeg-1011 2.5M）是 Playwright 1.62 一次安装的正常组成，E2E 实际在用 → **保留**
-  - qa-tests/.playwright-browsers/（356M chromium + 2.5M ffmpeg）为历史误装的项目内副本，全库零引用 PLAYWRIGHT_BROWSERS_PATH，实际运行始终走全局缓存 → **纯垃圾，已删除**（qa-tests 538M→179M）
+## 2026-08-19 23:40 | 重构+修复 | drg.t_drg_mr 宽表拆分（V4：主表+三子表+兼容视图）+ 双服务读路径切换 + 恢复被误删的 DRG-03/04 函数
+- 原因：用户要求把 t_drg_mr 814 列大宽表按"患者基本信息/诊断/手术/费用"拆为多表以契合数据集成对接（决策出处 docs/dataResult数据对接设计方案.md §8.1），并排查各使用服务（重点 quota）的遗留引用。回测中另发现：新增指标报表功能时 medical_analytics_service.py 被整段替换，get_drg_statistics/query_drg_records 两函数被误删，而 drg.py 的 /statistics、/query 端点仍在调用 → 500（HEAD 中两函数存在，系工作区回归非历史遗留）
 - 改动：
-  - 删除 qa-tests/.playwright-browsers/（磁盘清理，本就在 .gitignore，未涉及 git）
-  - git rm --cached（仅出索引，本地保留）：qa-tests/e2e/screenshots 54 张 PNG（9.5M）、qa-tests/reports/screenshots 3 张 PNG、qa-tests/reports/*.json 8 个扫描输出、.vite/ 2 个文件——共 67 个测试运行产物/缓存移出 git 跟踪
-  - .gitignore 新增 4 条：qa-tests/e2e/screenshots/、qa-tests/reports/screenshots/、qa-tests/reports/*.json、.vite/
-- 保留跟踪的边界（未一刀切）：qa-tests 脚本 *.py（CI 资产）、qa-tests/api_endpoints.json（conftest.py/discover.py 的测试输入）、qa-tests/reports/*.md（人工沉淀的测试记录，被 CHANGELOG 引用为证据）
-- 验证：git ls-files 复核 screenshots/.vite/reports JSON 归零；本地文件完好（54 截图、8 JSON 仍在磁盘）；qa-tests 目录 538M→179M；E2E 无需重跑（零代码改动，且今晨 59/59 基线即使用全局缓存浏览器）
-- 未动：市场调研/（11 个 html，用户调研资料）、资料库/、归档文件/ 的历史 status 变更（48 条未提交变更属用户既有工作区状态，未触碰）；全局 Playwright 缓存（在用）；node_modules/.venv/dist（.gitignore 已覆盖且未跟踪）
+  - 新增 services/bern-drg/backend/db/migration/V4__mr_split.sql：t_drg_diag（UNIQUE mr_id,diag_type,seq）/ t_drg_oper（UNIQUE mr_id,oper_type,seq）/ t_drg_fee（UNIQUE mr_id,fee_code）三子表 DDL + 存量宽列 unnest/FILTER 透视回填（含 COL_OVERRIDES 历史脏列名"其他手术作麻醉医师38"兼容）+ v_drg_mr_wide 814 列兼容视图 + 主表删诊断/手术/费用宽列 + medical_record_fact 视图重建为读本兼容视图
+  - services/bern-drg/backend/src/services/medical_analytics_service.py、src/sql/anomalies.py：读路径 FROM t_drg_mr → v_drg_mr_wide（宽列查询走视图）
+  - services/quota/backend/src/services/medical_analytics_service.py：同上切换；**quota 已无任何 t_drg_mr 遗留引用**（grep 复核）
+  - services/bern-drg/backend/src/services/medical_analytics_service.py 尾部：恢复 get_drg_statistics（DRG-03）/ query_drg_records（DRG-04）两函数（自 HEAD 原样恢复，仅依赖重建后的 medical_record_fact 与主表列，拆分后天然兼容）
+  - 保留不动：sql/group_analysis.py（仅读主表 drg_code/出院科别，走主表更快）、consume/runners.py 写入路径（MR_COLUMN_MAP 全为主表列，mr_columns() 动态收敛，拆分无影响）
+  - 文档同步：docs/数据库结构说明.md（t_drg_mr 章节加拆分说明 + 新增 t_drg_diag/t_drg_oper/t_drg_fee/v_drg_mr_wide 四节）；docs/dataResult数据对接设计方案.md §8.1 加实施状态注记
+  - 清理一次性工具 qa-tests/gen_mr_split_tmp.py、verify_mr_split_tmp.py（生成器/干跑校验，任务完成已删）
+- 验证：迁移干跑 8 项校验全过（视图 814 列/行数 18,395、子表计数 735,800/754,195/515,060、随机行 to_jsonb 语义比对 0 差异）；6 服务冒烟 regression_smoke.py 28/28；宽表深水区 API——bern-drg 15 接口（statistics 18,395 例/query/surgery-level-query/indicator-reports×3/excel-reports×5/groups/anomalies/quality×3）+ quota 9 接口（indicator-reports×3/overview/dept-stats/guokao/quality-summary/disease-groups/single-diseases）全 200；E2E run_e2e.py **76/76 通过**（console=0 5xx=0）。注：quality/trends 必填 indicator_code（QI001 带参 200）；quota /indicator-reports 实际路由前缀为 /medical-analytics/indicator-reports/*
+- 未动：V1__baseline.sql（已锁定）、data-front 服务、其他 4 服务、start-dev.sh/nginx/共享包、quota 的 str(has_surgery) 写法（psycopg2 下无故障）；t_drg_main（postgres owner 的历史表，非本次范围）
+
+---
+
+## 2026-08-19 21:10 | 功能+修复 | bern-drg 病案分析报表五页落地（excel/ 5 张样张）+ 手术级别查询 500 修复 + 指标报表路径二次修复
+- 原因：用户要求把 excel/ 目录 5 张报表（医师服务能力分析/医疗安全指标/医疗质量/单病种质量/手术分析）做成 bern-drg 服务功能，用库内公式与已入库病案首页实时计算；同时 E2E 暴露两处存量缺陷一并修复：① /surgery-level-query 500（has_surgery 布尔参数被 str() 后 asyncpg bool_encode TypeError）② indicatorReports.ts 上一轮修复残留双重前缀（BASE + 路径均含 /indicator-reports → /api/v1/drg/indicator-reports/indicator-reports/* 404）
+- 改动：
+  - 后端新增 services/bern-drg/backend/src/services/excel_reports_service.py：5 张报表计算引擎——医师能力（科室病例/手术占比/次均费用/药耗占比/DRGs组数）、医疗安全（46 项 HQMS 指标，其他诊断编码 1-40 LATERAL unnest + BOOL_OR 病案去重，手术类分母=手术例数）、医疗质量（微创判定 DISTINCT 子查询 hash join 6511 行目录、并发症/Ⅰ类切口感染/低风险死亡、全院口径取 t_drg_group）、单病种（regexp_split_to_table 拆 keywords 按诊断名称匹配，38 病种）、手术分析（全院 CMI/入组口径 + 科室级），率值分母为 0 返 None 不造 0% 假象
+  - 后端新增 services/bern-drg/backend/src/api/v1/excel_reports.py（prefix=/excel-reports：months/5 报表/export）并挂载至 api/v1/__init__.py
+  - 修复 services/bern-drg/backend/src/services/medical_analytics_service.py 两处 args.append(str(has_surgery)) → bool(has_surgery)（get_records + 导出；quota 原版 psycopg2 可容错字符串，bern-drg asyncpg 严格类型，迁移后暴露）
+  - 修复 services/bern-drg/frontend/src/api/indicatorReports.ts：4 处请求路径去掉重复 /indicator-reports 段（BASE 已含）
+  - 前端新增 src/api/excelReports.ts + 5 页面（PhysicianCapability/MedicalSafety[46 项指标选择器+不可判定项禁选]/MedicalQuality[全院低风险死亡率卡片]/SingleDiseaseQuality/SurgeryAnalysis[CMI/入组卡片+口径注记]），路由 +5（/excel-reports/*，perm drg:read），AppSidebar 新增"病案分析报表"分组（el-sub-menu）
+  - qa-tests/e2e/run_e2e.py：bern-drg 路由 +5
+  - 文档同步：docs/服务架构全景图.html bern-drg 表指标报表行改本地路径 +病案分析行；projects/ywjg-product-pitch_ppt169_20260818/sources/服务架构全景图.md bern-drg 节指标报表三行改本地 +病案分析五行 +迁移注记；notes/08_drg.md +病案分析报表中心段落
+- 验证：API 冒烟（临时脚本，已删）11/11——excel-reports 6 接口（12 科室/38 病种/导出）+ indicator-reports 3 接口 + 2 导出全 200；surgery-level-query 修复后 200（total=10633）；vue-tsc --noEmit 0 错误；vite build 通过；E2E run_e2e.py **76/76 通过**（含 5 新页 console=0 5xx=0，上轮 surgery-level-query FAIL 已消除）
+- 未动：quota 服务全部代码（含其 medical_analytics_service.py 同款 str(has_surgery) 写法，psycopg2 下无故障，留待 quota 侧任务处理）、其他 5 服务、数据库迁移、nginx/start-dev.sh、共享包
+
+---
+
+## 2026-08-18 23:05 | 设计 | 新增 data-front 服务设计方案 v1.0 + 全局更名 dataresult→datafront
+- 原因：用户决策新增第 6 个独立服务 data-front（配置化数据接入：连接管理/视图映射/定时任务全界面化），并确认：源库 Oracle+SQL Server 双适配、schema 统一 datafront、xlsx 文档导入器放 P1、绩效回传文件导入由 data-front 统一承接、不破坏既有 5 服务
+- 改动：
+  - 新增 docs/data-front服务设计方案.md（v1.0）：九节完整设计——目标原则/总体架构（接触面清单=不破坏边界）/后端设计（模块划分、Oracle(oracledb thin)+SQLServer(pymssql) 适配层、增量-全量-整组刷新-文件导入四种同步模式、DDL 生成走 Migration 纪律、APScheduler+Redis 锁、5 类对账）/datafront schema（10 张元数据表 df_* + 23 张 ods 表通用列与权限模型）/前端 6+1 页面（建议端口 3006）/认证部署集成/实施路线 P0-P2/风险对策/开放项
+  - docs/dataResult数据对接设计方案.md 升 v1.2：全文 dataresult→datafront、data-ingest→data-front、pl_dip_kszs→CMS_V_KSZS 残留清理，头部加命名演进说明，指向新服务方案文档
+- 验证：grep 复核旧方案无 dataresult/data-ingest/pl_dip 残留（仅头部演进说明保留旧名记录）
+- 未动：services/ 全部业务代码、db/migration、共享包、对外 xlsx；未跑 E2E（纯设计文档，未到实施阶段）
+
+---
+
+## 2026-08-19 17:20 | 功能+修复 | bern-drg 指标报表三页（费用控制/医疗服务与安全/疾病结构DRG）联调修复与验收
+- 原因：bern-drg 新增三个指标报表页面（前端路由 /indicator-reports/*，数据接口由 quota 后端跨服务提供），验收测试发现三处缺陷并修复，随后同步产品结构文档
+- 改动：
+  - services/quota/backend/src/services/medical_analytics_service.py：修复指标报表导出仅返回首页 15 行缺陷——export_indicators_report 调 get_drg_structure_report 未传 page_size（默认 15），现传 1_000_000 全量导出（drg_active 15→148 行、drg_inactive 15→623 行）
+  - services/bern-drg/frontend/src/api/indicatorReports.ts：修复 axios baseURL 拼接缺陷——本服务实例默认前缀 /api/v1/drg 与全路径拼接成 /api/v1/drg/api/v1/quota/... 致 404；4 处调用统一加 baseURL: '' 覆盖
+  - services/bern-drg/frontend/vite.config.ts + start-dev.sh：dev/spa_server 代理补 /api/v1/quota→8003 规则（跨服务调用本地代理，此前仅 /api/v1/drg→8006，spa_server 回退 index.html）。⚠️ start-dev.sh 属保护清单，仅加一行代理规则、为三页本地可用的必要改动，如不同意可回滚
+  - qa-tests/e2e/run_e2e.py：bern-drg 路由 +3（/indicator-reports/cost-control|medical-service|drg-structure）
+  - 文档同步：docs/服务架构全景图.html bern-drg 表 +指标报表行；projects/.../sources/服务架构全景图.md bern-drg 节 +指标报表三行与跨服务说明注（更新日期 08-19）；notes/08_drg.md +指标报表中心段落
+- 验证：API 冒烟——cost-control 7 指标/18395 例、medical-service 4 指标、drg-structure active 148/inactive 623、export 四类型全量（7/4/148/623）；E2E run_e2e.py **71/71 通过**（新增 3 路由 console=0 5xx=0）；npm run build:drg 构建通过（echarts 工作区依赖失同步已 npm install 恢复）
+- 未动：bern-drg/quota 三页与接口的既有业务逻辑（仅修导出分页与前端请求路径拼接）、其他 5 服务、nginx 生产网关（本就按 /api/v1/quota 前缀分流无需改）、数据库
+
+---
+
+## 2026-08-19 15:30 | 测试 | 全面回归：新增 6 服务只读冒烟脚本 + 五层验证全通过
+- 原因：用户要求对 data-front 落地后的整体系统做全面回归（基础设施/迁移/后端 API/调度器/E2E 五层）
+- 改动：
+  - 新增 qa-tests/smoke/regression_smoke.py：6 后端登录 + 22 个核心只读接口冒烟（统一响应码校验，退出码可接入 CI）；首轮 5 个 404 系脚本初版路径按前端路由猜测所致，已改为 openapi 真实路径（quota /medical-analytics/*、administration /physicians、bern-drg /quality/*）
+- 验证：
+  - 基础设施：6 前端 + 6 后端端口全 200；datafront schema 34 表（11 df_* 元数据 + 23 ods）；schema_migrations_data_front max=2 与迁移文件 V1/V2 一致；Redis 本地 redis_enabled=False 单实例降级（既有行为，多实例部署需开启）
+  - 冒烟：regression_smoke.py 28/28 通过
+  - 调度器：日志确认 bern-drg/quota/administration 消费调度器 + data-front 主调度器均已启动；administration 日志中 2 笔历史 500（training/results/statistics 空库期 TypeError）现同接口 200 无法复现，且 training 代码本次未触碰，判定为历史开发中间态残留
+  - E2E：run_e2e.py 68/68 通过（6 前端全路由 + 7 门户卡片跳转）
+- 未动：所有业务代码、迁移、配置（本轮纯测试验证，仅新增冒烟脚本）
+
+---
+
+## 2026-08-19 11:40 | 功能 | data-front 服务全量落地：schema 库表 + 同步引擎 + 跑批调度 + 前端 7 页 + 门户卡片 + 三服务消费任务
+- 原因：用户批准 data-front 数据接入服务实施方案（任务 0-4），并明确要求：**"同名直通 + 自动生成 DDL"为临时方案，因极其不安全，后续必须重构**（已写入设计方案醒目位置与本文档存档）。目标：数据对接从后台黑盒 py 变为可配置界面，原始数据统一落 datafront schema，各功能服务按调度拉取跑批
+- 改动：
+  - 设计：docs/data-front服务设计方案.md 增补跑批调度中心（双任务模型：df_sync_task HIS→datafront 拉取任务 + df_consume_task 各服务消费任务，两张任务状态表均落 datafront 库）、"临时方案警告"块（同名直通+DDL 自动生成的安全风险与重构方向：字段白名单校验/类型映射审查/权限最小化）
+  - 库表：db/migration 新增 datafront 系列 migration（df_source_conn/df_view_def/df_view_field/df_sync_task/df_sync_batch/df_consume_task 等元数据表 + 23 张 ods_* 贴源表；生成脚本 docs/生成ods库表migration.py 从接口规范 xlsx 自动生成 DDL，含同名列去重 zd→zd_3、varchar(0)→text、numeric 精度保真处理）；uaca-pre 种子新增 data_admin 角色与 df:* 权限码
+  - data-front 后端（services/data-front/backend，端口 8007）：connections/views/tasks/batches/preview/imports 六组 API + auth.py（me/refresh/logout，与各子服务同协议 rt:{jti}+epoch）；sync_runner 同步引擎（增量水位/全量/整组刷新三模式，ON CONFLICT 幂等 upsert，Oracle oracledb thin + SQLServer pymssql 适配）；APScheduler 调度 + Redis 分布式锁（多实例防重）；文件导入（绩效回传 CMS_V_BRXX/CMS_V_KSZS）；敏感字段 AES-256 + 预览脱敏
+  - data-front 前端（services/data-front/frontend，端口 3007）：7 页面——首页/连接管理/视图列表/视图映射（元数据发现+字段映射+试跑+DDL 生成）/跑批调度中心（同步+消费双任务）/运行监控/数据预览/文件导入
+  - 消费服务：bern-drg/quota/administration 三服务新增消费任务调度器（consume_scheduler.py），按 df_consume_task 配置从 datafront 拉数计算，登记消费批次
+  - 集成：coo 门户 Portal.vue 新增"数据集成和公共计算"卡片；nginx-gateway 新增 /datafront/ 与 /api/v1/df/ 路由；start-dev.sh、CI、Dockerfile、env 模板同步
+  - 测试：qa-tests/e2e/run_e2e.py 新增 data-front 前端（8 路由）与门户卡片用例；mapping 路由动态解析真实视图 ID（df_view_def 种子 ID 不保证从 1 起）
+- 验证：services/.venv/bin/python qa-tests/e2e/run_e2e.py → **68/68 页通过**（6 前端全路由 + 7 门户卡片跳转）；data-front 只读冒烟：auth/me 50 perms、views 23、sync tasks 23、consume tasks 6、preview tables 23（ods_ba 0 行属预期——源库连接尚未配置）
+- ⚠️ 遗留重构项（用户明示）：同名直通 + 自动生成 DDL 极不安全，P1 必须重构为受控字段映射（白名单/类型审查/权限收敛），设计方案已标注
+- 未动：既有 5 服务业务逻辑（仅新增 consume_scheduler 挂载点）、packages/shared、deploy 除 nginx 路由外配置、V1__baseline.sql 历史迁移
+
+---
+
+## 2026-08-18 22:10 | 功能 | 对外规范 V1.1：DICT_USER/BRXX 扩展字段 + 新增 4 视图（院感/排班/手术扩展/药品DDD）【补录】
+- 原因：用户确认缺口字段 HIS 均可提供，要求直接补入对外接口文档：①DICT_USER 资质字段 ②CMS_V_BRXX DRG 口径字段 ③院感/排班/手麻扩展/DDD 药典。注：本日 19:45/21:05/21:40 三条曾在此登记后因外部覆盖丢失，随本条一并补录
+- 改动：
+  - docs/生成对外接口规范.py：新增 DICT_USER_EXTRA（7 字段：ZC/ZCFL/ZYZS/ZYLB/ZYFW/ZYZSYXQ/ZZZT）、BRXX_DRG_EXTRA（5 字段：drgdm/drgmc/drgqz/drgfl/drgzfje）、NEW_VIEWS 4 视图（CMS_V_YG 院感 12 字段/CMS_V_SCHEDULE 排班 9 字段/CMS_V_OPER_HG 手术扩展 12 字段/CMS_V_DRUG_DDD 药品字典 10 字段）；新增 append_extra_fields/write_new_view_sheet 函数；封面升 V1.1
+  - 外部对接文档/YWJG数据对接接口规范.xlsx（重新生成）：20→24 sheet；扩展字段红字标注
+  - docs/dataResult数据对接设计方案.md：接入清单/ods 表 19→23 张（+ods_infection/ods_schedule/ods_oper_ext/ods_drug_ddd）；白名单 quota 8 张、admin 8 张；9.1/9.2/9.3 评估同步；缺口清单 B 基本解决/C 的 DDD 解决/E 解决；附录 A 合计 23 视图 ≈643 字段；含此前三项改动的全部内容（设计方案初版 v1.0、评审修订拆表+仅 CHS+裁剪门诊+生成对外文档、绩效接口更名 CMS_V_BRXX/CMS_V_KSZS）
+- 验证：python3 docs/生成对外接口规范.py 成功；openpyxl 复核 24 sheets、DICT_USER 6+7 字段、BRXX 5 个 drg 字段、4 新视图字段数 12/9/12/10 与尾注齐备
+- 未动：services/ 业务代码、db/migration、艾登/docx 源文件；未跑 E2E（纯文档与生成脚本变更）
 
 ---
 

@@ -1,0 +1,122 @@
+@import './design-tokens.css';
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #app {
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei',
+    'Helvetica Neue', Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  color: var(--text-primary);
+  background-color: var(--bg-page);
+}
+
+a {
+  color: var(--primary);
+  text-decoration: none;
+}
+a:hover {
+  color: var(--primary-hover);
+}
+
+/* 通用工具类 */
+.flex { display: flex; }
+.flex-1 { flex: 1; }
+.flex-between { display: flex; justify-content: space-between; align-items: center; }
+.flex-center { display: flex; justify-content: center; align-items: center; }
+.mb-md { margin-bottom: var(--spacing-md); }
+.mb-lg { margin-bottom: var(--spacing-lg); }
+.mt-md { margin-top: var(--spacing-md); }
+.p-md { padding: var(--spacing-md); }
+.text-secondary { color: var(--text-secondary); }
+.text-danger { color: var(--danger); }
+.text-success { color: var(--success); }
+.text-warning { color: var(--warning); }
+
+/* 页面卡片 */
+.page-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 表格搜索栏 */
+.search-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+  align-items: center;
+}
+
+/* 操作按钮组 */
+.table-operations {
+  display: flex;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+
+/* Element Plus 主题调整 */
+.el-button--primary {
+  --el-button-bg-color: var(--primary);
+  --el-button-border-color: var(--primary);
+  --el-button-hover-bg-color: var(--primary-hover);
+  --el-button-hover-border-color: var(--primary-hover);
+}
+
+/* ========== 滚动条美化 ========== */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(91, 110, 245, 0.2); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(91, 110, 245, 0.35); }
+
+/* ========== 页面容器与进场动画 ========== */
+.page-container {
+  padding: 0 0 24px;
+  animation: fadeInUp 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ========== 统计卡 ========== */
+.stat-card {
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  border: none !important;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md) !important;
+}
+.stat-card:hover { transform: translateY(-6px); box-shadow: 0 12px 28px rgba(30,41,59,0.10); }
+
+.kpi-value { font-size: 28px; font-weight: 700; line-height: 1.2; }
+.kpi-label { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+
+/* ========== Element Plus 主题变量覆盖 ========== */
+:root {
+  --el-color-primary: #5b6ef5;
+  --el-color-primary-light-3: #7c8cf7;
+  --el-color-primary-light-5: #a5b0fa;
+  --el-color-primary-light-7: #ced4fc;
+  --el-color-primary-light-8: #e0e4fd;
+  --el-color-primary-light-9: #eef0fe;
+  --el-color-primary-dark-2: #4338ca;
+  --el-border-radius-base: 8px;
+  --el-text-color-primary: #1e293b;
+  --el-text-color-regular: #64748b;
+  --el-bg-color-page: #f1f5f9;
+}
+
+/* ========== 表格美化 ========== */
+.el-table thead th { background: #f8fafc !important; font-weight: 600; color: var(--text-primary); border-bottom: 2px solid #e2e8f0 !important; }
+.el-table tbody tr:hover > td { background: #f0f4ff !important; }
+
+/* ========== 状态徽标（视图状态机） ========== */
+.status-tag { font-weight: 600; }
+.mono { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; }

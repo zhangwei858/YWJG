@@ -432,3 +432,51 @@ export function exportMedicalRecords(params?: {
 }) {
   return request.get<MedicalRecordItem[]>('/medical-analytics/records/export', { params })
 }
+
+// =====================================================
+// 医务监管指标报表
+// =====================================================
+
+/** 指标行（费用控制/医疗服务通用） */
+export interface IndicatorRow {
+  type: string
+  name: string
+  current_value: number | null
+  previous_value: number | null
+  same_period_value: number | null
+  mom_change: number | null
+  benchmark: number | null
+}
+
+/** DRG结构报表项 */
+export interface DrgStructureItem {
+  drg_code: string
+  drg_name: string
+  weight: number | null
+  disease_type: string
+  total_weight: number | null
+  case_count: number
+  avg_los: number | null
+  avg_cost: number | null
+  risk_level: string
+}
+
+/** 费用控制指标报表 */
+export function getCostControlReport(params?: { month_key?: string }) {
+  return request.get<{ period: Record<string, string>; total_cases: number; indicators: IndicatorRow[] }>('/medical-analytics/indicator-reports/cost-control', { params })
+}
+
+/** 医疗服务与安全指标报表 */
+export function getMedicalServiceReport(params?: { month_key?: string }) {
+  return request.get<{ period: Record<string, string>; total_cases: number; indicators: IndicatorRow[] }>('/medical-analytics/indicator-reports/medical-service', { params })
+}
+
+/** DRG疾病结构报表（已开展/未开展） */
+export function getDrgStructureReport(params: { month_key?: string; status: 'active' | 'inactive'; page?: number; page_size?: number }) {
+  return request.get<{ period: string | null; status: string; total: number; items: DrgStructureItem[] }>('/medical-analytics/indicator-reports/drg-structure', { params })
+}
+
+/** 导出指标报表 */
+export function exportIndicatorReport(params: { report_type: string; month_key?: string }) {
+  return request.get<{ total: number; items: Record<string, any>[] }>('/medical-analytics/indicator-reports/export', { params })
+}
