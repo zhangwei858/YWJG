@@ -1,6 +1,6 @@
 # 镜像 Tag 命名规范（V1.0）
 
-> 适用范围：YWJG 平台全部 Docker 镜像（5 后端 + 5 前端，共 10 个）。
+> 适用范围：YWJG 平台全部 Docker 镜像（6 后端 + 6 前端，共 12 个）。
 > 本规范是版本管理、升级迭代、CI 流水线的共同基础，配套文档：
 > [02-升级迭代与迁移回滚编排流程.md](02-升级迭代与迁移回滚编排流程.md)、[03-CI镜像构建发布流水线设计.md](03-CI镜像构建发布流水线设计.md)。
 
@@ -15,15 +15,16 @@
 | quota（绩效监测） | `ywjg-quota-backend` | `ywjg-quota-frontend` | 8003 / 3003 |
 | administration（医政管理） | `ywjg-administration-backend` | `ywjg-administration-frontend` | 8004 / 3004 |
 | bern-drg（DRG 分析） | `ywjg-bern-drg-backend` | `ywjg-bern-drg-frontend` | 8006 / 3006 |
+| data-front（数据集成） | `ywjg-data-front-backend` | `ywjg-data-front-frontend` | 8007 / 3007 |
 
-**镜像全名结构**（接入私有 registry 后）：
+**镜像全名结构**（GHCR）：
 
 ```
-<registry地址>/<镜像名>:<tag>
-例：registry.ywjg.local/ywjg-quota-backend:v2.3.0-a1f3b2c
+ghcr.io/<github-user>/<镜像名>:<tag>
+例：ghcr.io/zhangwei858/ywjg-quota-backend:v2.3.0-a1f3b2c
 ```
 
-> 未接入 registry 前，本机镜像名保持现有习惯 `ywjg-<svc>`；接入后统一加 registry 前缀，`docker tag` 一次性迁移。
+> 使用 GitHub 内置 `secrets.GITHUB_TOKEN` 即可登录 GHCR 推送，无需额外 PAT。
 
 ---
 
@@ -48,7 +49,7 @@ v<MAJOR>.<MINOR>.<PATCH>-<commit短哈希7位>
 | PATCH（修订号） | Bug 修复、性能优化、无 schema 与 API 变更 | v2.3.0 → v2.3.1 |
 
 - 单次发布只递增一个位；上一发布为 v2.3.0，则下一发布只能是 v2.3.1 / v2.4.0 / v3.0.0 之一。
-- 5 个服务共用同一套全局版本号（整平台一起发布），不做按服务独立版本号——原因：迁移脚本与共享包（`ywjg-common`、`@ywjg/shared`）跨服务联动，独立版本会造成组合爆炸。
+- 6 个服务共用同一套全局版本号（整平台一起发布），不做按服务独立版本号——原因：迁移脚本与共享包（`ywjg-common`、`@ywjg/shared`）跨服务联动，独立版本会造成组合爆炸。
 
 ### 2.3 Tag 类型与用途
 
@@ -126,7 +127,7 @@ v<MAJOR>.<MINOR>.<PATCH>-<commit短哈希7位>
 ## 七、落地检查清单
 
 - [ ] 本次构建 tag 是否为 `vX.Y.Z-<hash>` 格式且未与既有 tag 重复
-- [ ] 10 个镜像是否共享同一 commit 哈希
+- [ ] 12 个镜像是否共享同一 commit 哈希
 - [ ] `docker inspect` 六项 label 是否齐全（重点 `ywjg.migration-max`）
 - [ ] 生产 compose 的 `image:` 是否使用精确 tag
 - [ ] 基础镜像是否 digest 锚定
