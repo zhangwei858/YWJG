@@ -1,5 +1,0 @@
-YWJG采用微服务架构，5大服务独立部署、独立开发、独立扩展。
-
-门户层cooperation-main提供统一登录入口和领导驾驶舱。用户中心uaca-pre负责权限管理和基础配置。administration承担最大的业务功能模块。quota专注于质控和绩效。bern-drg专注DRG分组分析。
-
-底层共享PostgreSQL 16数据库，79张业务表和5张迁移历史表，通过自研Migration Runner进行版本化管理。

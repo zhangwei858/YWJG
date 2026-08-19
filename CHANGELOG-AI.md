@@ -20,6 +20,17 @@
 
 ---
 
+## 2026-08-20 02:00 | 整改 | 清退 projects/ PPT 工作区 + 全景图 MD 归位 docs（纠正冗余文件违规）
+- 原因：用户指出 projects/ 违反"项目内不留冗余文件"规矩。核查确认两处违规：①8-18 做产品讲解 PPT 时的工作目录 projects/ywjg-product-pitch_ppt169_20260818/（svg_output/svg_final/backup 三套 SVG、notes、icons、design_spec 等中间产物）被整目录提交进仓库；②上轮更新全景图时把正式文档 docs/服务架构全景图.md 错误挪入 projects/sources 当"PPT 素材"，README 链接也随之改指 HTML——正式文档应留在 docs/
+- 改动：
+  - projects/.../sources/服务架构全景图.md → docs/服务架构全景图.md（git mv，内容为 8-19 最新版：含 data-front 章节与 V4 拆表注记）
+  - 删除 projects/ 整目录（PPT 终稿保留在 docs/YWJG产品讲解PPT.pptx，比 exports 内首版更新；中间产物如需找回在 git 历史 135107b）
+  - README.md：全景图链接还原指向 docs/服务架构全景图.md（8-18 用户确认形态），行内注明 HTML 可视化版
+- 验证：ls projects 不存在；git status 仅剩本次整改 + 用户自行删除的 excel/ 5 样张（另行确认）；README 链接目标实存
+- 未动：docs/YWJG产品讲解PPT.pptx（正式产物保留）；docs/服务架构全景图.html（既有可视化文档，接手前已存在，8-19 已同步 data-front）；excel/ 删除未提交待用户确认
+
+---
+
 ## 2026-08-20 01:30 | 配置 | 分支体系更名对齐（main→master 受保护，版本分支规范化）
 - 原因：用户在 GitHub 侧将 main 更名为 master 并限制直接提交（以后代码必须提交到功能/版本分支、由用户合并 PR）；同时要求 "完整版本0817"→"version-v0.3-0817"、"20260815end"→"version-v0.1-0801"，本地与远端需全部对齐
 - 改动：
