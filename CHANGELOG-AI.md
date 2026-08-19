@@ -20,6 +20,18 @@
 
 ---
 
+## 2026-08-20 01:30 | 配置 | 分支体系更名对齐（main→master 受保护，版本分支规范化）
+- 原因：用户在 GitHub 侧将 main 更名为 master 并限制直接提交（以后代码必须提交到功能/版本分支、由用户合并 PR）；同时要求 "完整版本0817"→"version-v0.3-0817"、"20260815end"→"version-v0.1-0801"，本地与远端需全部对齐
+- 改动：
+  - 本地分支重命名：完整版本0817→version-v0.3-0817（当前工作分支）、20260815end→version-v0.1-0801、main→master（快进至 origin/master=PR #1 合并点 26deefb）
+  - 远端：push 新名 version-v0.3-0817 / version-v0.1-0801 并删除旧名 完整版本0817 / 20260815end（内容零丢失，PR #1 合并记录保留）
+  - 跟踪关系：三分支分别设 upstream；origin/HEAD 已指向 master
+  - .github/workflows/ci.yml：触发分支 [main, master]→push [master, "version-*"] / PR [master]（main 已不存在；version-* 分支推送即跑 CI 冒烟，PR 合并前有门禁）
+- 验证：git branch -r = origin/HEAD→master + master + version-v0.1-0801 + version-v0.3-0817；本地三分支 -vv 跟踪关系正确；grep 全仓无残留旧分支名引用（CI 旧 [main, master] 已清理，README 克隆命令未指定分支无需改）
+- 未动：代码零改动；master 分支未推送任何提交（遵守保护策略，本条目提交至 version-v0.3-0817）
+
+---
+
 ## 2026-08-20 01:10 | 修复 | 三服务 requirements 补缺失依赖（apscheduler/openpyxl）— main 分支冒烟失败
 - 原因：用户合并分支到 main 后冒烟失败——administration 报 No module named 'openpyxl'，quota/bern-drg 报 No module named 'apscheduler'。根因：新增 consume 消费任务（三服务 src/consume/scheduler.py import apscheduler）与 Excel 解析（quota seed_catalogs.py、administration physician_service.py import openpyxl）时未同步声明 requirements——本地共享 venv 装 data-front 依赖时顺带装了这些包，掩盖了缺失；main 干净环境构建即暴露
 - 改动：
