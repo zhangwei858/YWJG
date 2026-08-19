@@ -20,6 +20,14 @@
 
 ---
 
+## 2026-08-19 19:35 | 整改 | version-* 分支每次触发递增 patch，避免 tag 重复覆盖
+- 原因：version-* 分支复用最近 tag（v0.1.0），每次 push 覆盖同一镜像，不符合"一提交一版本"原则
+- 改动：release.yml derive job——version-* 分支改为递增 patch（v0.1.0→v0.1.1→v0.1.2）；master 分支行为不变（递增 minor）
+- 验证：yaml syntax check 通过；逻辑走查：tag 触发=vX.Y.Z 直取；master=v0.2.0；version-*=v0.1.1（首次）/v0.1.2（第二次）
+- 未动：ci.yml；docker-compose.yml；各服务 Dockerfile
+
+---
+
 ## 2026-08-19 19:25 | 整改 | release.yml 版本号简化——去掉 commit hash，只保留语义版本
 - 原因：用户指出 tag 带 hash（v0.2.0-abc1234）不必要，镜像 tag 只需纯语义版本
 - 改动：release.yml derive job——master push 递增 minor（v0.1→v0.2），version-* 分支沿用最近 git tag；移除 commit_hash 输出；镜像 tag 格式从 v0.2.0-<hash> 改为 v0.2.0

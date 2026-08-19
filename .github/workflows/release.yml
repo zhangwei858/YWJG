@@ -37,7 +37,7 @@ jobs:
 
       - id: meta
         run: |
-          # 优先取 git tag，其次从 master push 递增，否则沿用上次版本号
+          # 优先取 git tag，其次从 master push 递增 minor，version-* 分支递增 patch
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             TAG="${{ github.ref_name }}"
           elif [[ "${GITHUB_HEAD_REF:-}" == "refs/heads/master" ]]; then
@@ -45,11 +45,15 @@ jobs:
             CLEAN=$(echo "$LATEST" | sed 's/-.*//')
             MAJOR=$(echo "$CLEAN" | cut -d. -f1 | tr -d 'v')
             MINOR=$(echo "$CLEAN" | cut -d. -f2)
-            PATCH=$(echo "$CLEAN" | cut -d. -f3)
             TAG="v${MAJOR}.$((MINOR + 1)).0"
           else
-            # version-* 分支：沿用最近 tag 或默认 v0.1.0
-            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
+            # version-*：最近 tag 的 patch 号 +1，保证每次触发都生成新 tag
+            LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
+            CLEAN=$(echo "$LATEST" | sed 's/-.*//')
+            MAJOR=$(echo "$CLEAN" | cut -d. -f1 | tr -d 'v')
+            MINOR=$(echo "$CLEAN" | cut -d. -f2)
+            PATCH=$(echo "$CLEAN" | cut -d. -f3)
+            TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
           fi
           CLEAN_TAG=$(echo "$TAG" | sed 's/-.*//')
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
