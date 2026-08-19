@@ -1,0 +1,214 @@
+name: Release
+
+# 触发条件：
+#   - 手动 workflow_dispatch（默认推 staging + 可选推 release）
+#   - 打 tag vX.Y.Z（自动推精确 tag + 里程碑 + latest）
+#   - push master（推 staging tag）
+#
+# GHCR 认证使用 GitHub 内置 GITHUB_TOKEN，无需额外 Secrets。
+# 镜像命名：ghcr.io/zhangwei858/ywjg-<svc>-<tier>:<tag>
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "同时推正式 release tag（vX.Y.Z）"
+        type: boolean
+        default: false
+
+jobs:
+  # ──────────────────────────────────────────────
+  # Job 1：推导 tag 和 version
+  # ──────────────────────────────────────────────
+  derive:
+    name: 推导版本信息
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_release: ${{ steps.meta.outputs.is_release }}
+      commit_hash: ${{ steps.meta.outputs.commit_hash }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 需要 git log 查找最近 tag
+
+      - id: meta
+        run: |
+          COMMIT=$(git rev-parse --short HEAD)
+          # 优先取 git tag，其次从输入推导
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ "${GITHUB_HEAD_REF:-}" == "refs/heads/master" ]]; then
+            # master 推送：生成 staging tag（基于当前 HEAD 的最近 tag 递增 patch）
+            LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
+            PATCH=$(echo "$LATEST" | grep -oP '(?<=v\d+\.\d+)\.\K\d+')
+            TAG="v${LATEST%-*}.0.$((PATCH + 1))-${COMMIT}"
+          else
+            TAG="staging-${COMMIT}"
+          fi
+          # 纯净版本号（不含 hash），用于镜像 tag
+          CLEAN_TAG=$(echo "$TAG" | sed 's/-[a-f0-9]\{7\}$//' | sed 's/-staging//')
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$CLEAN_TAG" >> "$GITHUB_OUTPUT"
+          echo "is_release=$( [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          echo "commit_hash=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "Tag:    $TAG"
+          echo "Version: $CLEAN_TAG"
+          echo "Release: $( [[ "${{ steps.meta.outputs.is_release }}" == "true" ]] && echo '是' || echo '否' )"
+
+  # ──────────────────────────────────────────────
+  # Job 2：构建并推送 12 个镜像到 GHCR
+  # ──────────────────────────────────────────────
+  build-and-push:
+    name: 构建镜像 ${{ matrix.tier }}（${{ matrix.service }}）
+    runs-on: ubuntu-latest
+    needs: [derive]
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [cooperation-main, uaca-pre, quota, administration, bern-drg, data-front]
+        tier: [backend, frontend]
+    permissions:
+      packages: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 提取服务名与镜像名
+        id: img
+        run: |
+          case "${{ matrix.tier }}" in
+            backend)  echo "name=ywjg-${{ matrix.service }}-backend"  >> "$GITHUB_OUTPUT"
+                       echo "svc_arg=SERVICE_NAME"                           >> "$GITHUB_OUTPUT"
+                       echo "ver_arg=VERSION"                                >> "$GITHUB_OUTPUT" ;;
+            frontend) echo "name=ywjg-${{ matrix.service }}-frontend" >> "$GITHUB_OUTPUT"
+                       echo "svc_arg=VITE_BASE"                            >> "$GITHUB_OUTPUT"
+                       echo "ver_arg=APP_VERSION"                          >> "$GITHUB_OUTPUT" ;;
+          esac
+          # 前端 docker-compose args 中 VITE_BASE 固定值
+          case "${{ matrix.service }}" in
+            cooperation-main) base="/"     ;;
+            uaca-pre)         base="/uaca/" ;;
+            quota)            base="/quota/" ;;
+            administration)   base="/admin/" ;;
+            bern-drg)         base="/drg/"  ;;
+            data-front)       base="/datafront/" ;;
+          esac
+          echo "vite_base=$base" >> "$GITHUB_OUTPUT"
+
+      - name: 设置 Docker buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 构建并推送后端
+        if: matrix.tier == 'backend'
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: services/${{ matrix.service }}/backend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/zhangwei858/${{ steps.img.outputs.name }}:${{ needs.derive.outputs.tag }}
+            ghcr.io/zhangwei858/${{ steps.img.outputs.name }}:${{ needs.derive.outputs.version }}
+          build-args: |
+            SERVICE_NAME=${{ matrix.service }}
+            VERSION=${{ needs.derive.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.derive.outputs.version }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created_at || github.event.push.head_commit.timestamp }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            ywjg.service=${{ matrix.service }}-backend
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 构建并推送前端
+        if: matrix.tier == 'frontend'
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: services/${{ matrix.service }}/frontend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/zhangwei858/${{ steps.img.outputs.name }}:${{ needs.derive.outputs.tag }}
+            ghcr.io/zhangwei858/${{ steps.img.outputs.name }}:${{ needs.derive.outputs.version }}
+          build-args: |
+            SERVICE_NAME=${{ matrix.service }}
+            VERSION=${{ needs.derive.outputs.version }}
+            VITE_BASE=${{ steps.img.outputs.vite_base }}
+            APP_VERSION=${{ needs.derive.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.derive.outputs.version }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created_at || github.event.push.head_commit.timestamp }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            ywjg.service=${{ matrix.service }}-frontend
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 推 latest（仅正式 release tag）
+        if: needs.derive.outputs.is_release == 'true' && matrix.tier == 'backend'
+        run: |
+          TAG="${{ needs.derive.outputs.version }}"
+          MAJOR_MINOR=$(echo "$TAG" | grep -oP '^\d+\.\d+')
+          docker buildx imagetools create \
+            --tag ghcr.io/zhangwei858/ywjg-${{ matrix.service }}-${{ matrix.tier }}:"${MAJOR_MINOR}" \
+            ghcr.io/zhangwei858/ywjg-${{ matrix.service }}-${{ matrix.tier }}:${TAG}
+          echo "  latest → ${MAJOR_MINOR} for ${{ matrix.service }}-backend"
+
+      - name: 推 latest（仅正式 release tag，前端）
+        if: needs.derive.outputs.is_release == 'true' && matrix.tier == 'frontend'
+        run: |
+          TAG="${{ needs.derive.outputs.version }}"
+          MAJOR_MINOR=$(echo "$TAG" | grep -oP '^\d+\.\d+')
+          docker buildx imagetools create \
+            --tag ghcr.io/zhangwei858/ywjg-${{ matrix.service }}-${{ matrix.tier }}:"${MAJOR_MINOR}" \
+            ghcr.io/zhangwei858/ywjg-${{ matrix.service }}-${{ matrix.tier }}:${TAG}
+          echo "  latest → ${MAJOR_MINOR} for ${{ matrix.service }}-frontend"
+
+  # ──────────────────────────────────────────────
+  # Job 3：推送 staging tag（仅 push master 时）
+  # ──────────────────────────────────────────────
+  push-staging:
+    name: 推送 staging 浮动 tag
+    runs-on: ubuntu-latest
+    needs: [derive, build-and-push]
+    if: needs.derive.outputs.is_release == 'false' && contains(github.ref, 'refs/heads/master')
+    steps:
+      - uses: actions/checkout@v4
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 为所有后端推送 staging tag
+        run: |
+          TAG="${{ needs.derive.outputs.tag }}"
+          VERSION="${{ needs.derive.outputs.version }}"
+          for svc in cooperation-main uaca-pre quota administration bern-drg data-front; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/zhangwei858/ywjg-${svc}-backend:${TAG}" \
+              "ghcr.io/zhangwei858/ywjg-${svc}-backend:${VERSION}"
+            echo "  staged $svc-backend → $TAG"
+          done
+      - name: 为所有前端推送 staging tag
+        run: |
+          TAG="${{ needs.derive.outputs.tag }}"
+          VERSION="${{ needs.derive.outputs.version }}"
+          for svc in cooperation-main uaca-pre quota administration bern-drg data-front; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/zhangwei858/ywjg-${svc}-frontend:${TAG}" \
+              "ghcr.io/zhangwei858/ywjg-${svc}-frontend:${VERSION}"
+            echo "  staged $svc-frontend → $TAG"
+          done

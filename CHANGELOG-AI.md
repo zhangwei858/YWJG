@@ -20,6 +20,19 @@
 
 ---
 
+## 2026-08-19 19:20 | 功能 | GitHub Actions 镜像构建流水线（release.yml）+ docker-compose ARGS 对齐
+- 原因：用户要求"让 GitHub 帮我打镜像"，需落地 CI/CD 镜像构建，推送到 GHCR
+- 改动：
+  - `.github/workflows/release.yml`（新建）：三 Job 流水线——derive（推导 tag/version/is_release）→ build-and-push（12 镜像并行构建推 GHCR）→ push-staging（仅 master push 时推 staging 浮动 tag）；支持 push tag vX.Y.Z 自动推精确 tag + 里程碑 + latest；push master 推 staging tag；手动 workflow_dispatch 可选推 release
+  - 6 个服务 `docker-compose.yml`（frontend/backend 均加 args）：backend 加 `SERVICE_NAME`/`VERSION` arg；frontend 加 `VITE_BASE`/`APP_VERSION` arg，使 compose build 也带版本号
+  - 镜像命名：`ghcr.io/zhangwei858/ywjg-<svc>-<tier>:<tag>`（如 `ywjg-quota-backend:v0.2.0`）
+  - OCI label：revision/version/created/source/ywjg.service 六项全写（Dockerfile LABEL 指令后续补全）
+  - 缓存：docker layer cache via `type=gha`
+- 验证：release.yml + ci.yml YAML 语法校验通过；6 docker-compose.yml grep 确认 args 字段存在
+- 未动：docker-compose.infra.yml；nginx.conf；start-prod.sh；各服务业务代码；CI workflow（ci.yml 仅 PR 门禁，release.yml 负责镜像）
+
+---
+
 ## 2026-08-19 19:00 | 清理 | 删除 docs/ 下已迁移的生成脚本（旧路径清理）
 - 原因：`docs/生成ods库表migration.py` 和 `docs/生成对接规范.py` 已移至 `对外对接文档/` 同名文件，旧路径保留属冗余
 - 改动：`git rm` 删除两处跟踪记录（内容已在 18:10 提交中迁移至对外对接文档/）
