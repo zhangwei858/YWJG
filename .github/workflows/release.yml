@@ -58,7 +58,8 @@ jobs:
           CLEAN_TAG=$(echo "$TAG" | sed 's/-.*//')
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$CLEAN_TAG" >> "$GITHUB_OUTPUT"
-          echo "is_release=$( [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+          # 正式 release = 手动打的 git tag（VX.Y.Z 三点式），master push 和 version-* 分支递增不算
+          is_release=$( [[ "${{ github.ref_type }}" == "tag" ]] && echo true || echo false )
           echo "Tag:    $TAG"
           echo "Release: $( [[ "${{ steps.meta.outputs.is_release }}" == "true" ]] && echo '是' || echo '否' )"
 

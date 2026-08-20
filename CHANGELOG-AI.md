@@ -20,6 +20,14 @@
 
 ---
 
+## 2026-08-20 09:15 | 修复 | is_release 判断修正——仅手动打 tag 才算正式 release
+- 原因：version-* 分支触发时 TAG=v0.1.1 被正则误判为正式 release，尝试推 `0.1` 短标签到 GHCR 失败（exit 1），导致所有镜像构建成功后 12 个 latest 步骤报错
+- 改动：is_release 改为检查 `github.ref_type == "tag"`，而非版本号正则匹配；手动打 tag 才推 latest 短标签
+- 验证：yaml syntax check 通过；逻辑走查：tag push → is_release=true→推 latest；master push → is_release=false→跳过 latest；version-* → is_release=false→跳过 latest
+- 未动：镜像构建核心逻辑；docker-compose.yml；各服务代码
+
+---
+
 ## 2026-08-19 19:35 | 整改 | version-* 分支每次触发递增 patch，避免 tag 重复覆盖
 - 原因：version-* 分支复用最近 tag（v0.1.0），每次 push 覆盖同一镜像，不符合"一提交一版本"原则
 - 改动：release.yml derive job——version-* 分支改为递增 patch（v0.1.0→v0.1.1→v0.1.2）；master 分支行为不变（递增 minor）
