@@ -20,6 +20,66 @@
 
 ---
 
+## 2026-08-19 19:35 | 整改 | version-* 分支每次触发递增 patch，避免 tag 重复覆盖
+- 原因：version-* 分支复用最近 tag（v0.1.0），每次 push 覆盖同一镜像，不符合"一提交一版本"原则
+- 改动：release.yml derive job——version-* 分支改为递增 patch（v0.1.0→v0.1.1→v0.1.2）；master 分支行为不变（递增 minor）
+- 验证：yaml syntax check 通过；逻辑走查：tag 触发=vX.Y.Z 直取；master=v0.2.0；version-*=v0.1.1（首次）/v0.1.2（第二次）
+- 未动：ci.yml；docker-compose.yml；各服务 Dockerfile
+
+---
+
+## 2026-08-19 19:25 | 整改 | release.yml 版本号简化——去掉 commit hash，只保留语义版本
+- 原因：用户指出 tag 带 hash（v0.2.0-abc1234）不必要，镜像 tag 只需纯语义版本
+- 改动：release.yml derive job——master push 递增 minor（v0.1→v0.2），version-* 分支沿用最近 git tag；移除 commit_hash 输出；镜像 tag 格式从 v0.2.0-<hash> 改为 v0.2.0
+- 验证：yaml syntax check 通过；grep commit_hash 零残留
+- 未动：docker-compose.yml；各服务 Dockerfile；ci.yml；业务代码
+
+---
+
+## 2026-08-19 19:20 | 功能 | GitHub Actions 镜像构建流水线（release.yml）+ docker-compose ARGS 对齐
+- 原因：用户要求"让 GitHub 帮我打镜像"，需落地 CI/CD 镜像构建，推送到 GHCR
+- 改动：
+  - `.github/workflows/release.yml`（新建）：三 Job 流水线——derive（推导 tag/version/is_release）→ build-and-push（12 镜像并行构建推 GHCR）→ push-staging（仅 master push 时推 staging 浮动 tag）；支持 push tag vX.Y.Z 自动推精确 tag + 里程碑 + latest；push master 推 staging tag；手动 workflow_dispatch 可选推 release
+  - 6 个服务 `docker-compose.yml`（frontend/backend 均加 args）：backend 加 `SERVICE_NAME`/`VERSION` arg；frontend 加 `VITE_BASE`/`APP_VERSION` arg，使 compose build 也带版本号
+  - 镜像命名：`ghcr.io/zhangwei858/ywjg-<svc>-<tier>:<tag>`（如 `ywjg-quota-backend:v0.2.0`）
+  - OCI label：revision/version/created/source/ywjg.service 六项全写（Dockerfile LABEL 指令后续补全）
+  - 缓存：docker layer cache via `type=gha`
+- 验证：release.yml + ci.yml YAML 语法校验通过；6 docker-compose.yml grep 确认 args 字段存在
+- 未动：docker-compose.infra.yml；nginx.conf；start-prod.sh；各服务业务代码；CI workflow（ci.yml 仅 PR 门禁，release.yml 负责镜像）
+
+---
+
+## 2026-08-19 19:00 | 清理 | 删除 docs/ 下已迁移的生成脚本（旧路径清理）
+- 原因：`docs/生成ods库表migration.py` 和 `docs/生成对接规范.py` 已移至 `对外对接文档/` 同名文件，旧路径保留属冗余
+- 改动：`git rm` 删除两处跟踪记录（内容已在 18:10 提交中迁移至对外对接文档/）
+- 验证：`git ls-files docs/生成*.py` 返回空；`ls 对外对接文档/` 确认三份文件均在
+- 未动：对外对接文档/ 三文件；.gitignore；各服务源码
+
+---
+
+## 2026-08-19 18:45 | 功能 | 统一微服务版本号机制（Dockerfile ARG + /healthz 返回）
+- 原因：用户指出各服务版本号硬编码 0.1.0，发版无追溯能力；需建立"构建时注入版本号"机制，对齐 GHCR 流水线设计（03-CI 文档 Job 4 预留的 build-arg 注入）
+- 命名规范：`ywjg-<服务名>-<tier>-v<版本号>`（如 ywjg-quota-backend-v0.1.0），后续 CI 落地时 build-arg VERSION 驱动完整 tag（vX.Y.Z-<hash>）
+- 改动：
+  - 6 个后端 Dockerfile：新增 `ARG SERVICE_NAME`、`ARG VERSION=0.1.0`；构建后写入 `/app/VERSION`（容器运行时版本来源）
+  - 6 个后端 src/main.py：启动时读 `/app/VERSION`，失败 fallback 到 "0.1.0"；暴露 `get_app_version()` 函数；FastAPI `version=` 和 `/health` 响应均接入该函数
+  - 6 个前端 Dockerfile：新增 `ARG APP_VERSION=0.1.0` + `ENV VITE_APP_VERSION=$APP_VERSION`，Vite 5 原生注入到 `import.meta.env.VITE_APP_VERSION`
+- 验证：6 个后端 `python -m compileall` 全部通过；6 个前端 `vue-tsc --noEmit` 全部通过；fallback 逻辑本地测试正常（无 /app/VERSION 时返回 0.1.0）
+- 未动：docker-compose.yml（VERSION 构建参数后续在 release.yml 注入）；nginx.conf；各服务业务代码；CI workflow（本次仅基础设施，不涉及 Job 定义）
+
+---
+
+## 2026-08-19 18:10 | 整理 | 归档对外对接文档、排除 reports 运行时产物、补 .gitignore 规则
+- 原因：用户询问对外对接文档、reports、数据库初始化脚本、各服务 migration 目录是否有价值入库；核查发现对外对接文档（接口规范 xlsx + 两个生成脚本）是 data-front V2 migration 的源依据，应入库；reports/ 是 qa-tests 运行时产物，应排除；docs/生成对接规范.py 已被移到对外对接文档/同名文件替代，旧路径丢弃
+- 改动：
+  - .gitignore：新增对外对接文档/ 排除规则（保留 xlsx + 生成ods库表migration.py + 生成对接规范.py 三条例外）；新增 reports/ 排除根目录运行时产物；新增 .DS_Store 排除
+  - 提交：对外对接文档/（YWJG数据对接接口规范.xlsx 67KB、生成ods库表migration.py 203行、生成对接规范.py 467行）加入 tracking
+  - 丢弃：docs/生成对接规范.py、docs/生成ods库表migration.py（均与对外对接文档/同名文件内容相同，旧路径清理）
+- 验证：git diff --cached --stat 确认 4 文件 +680 行；git ls-files 确认对外对接文档/ 三项均在索引；git status 无 DS_Store 残留
+- 未动：services/*/backend/db/migration/（已跟踪，核心架构）；docs/数据库初始化脚本.sql（已跟踪，docker-compose 引用）；reports/get-endpoint-scan.json、reports/unauth-scan.json（已排除，不入库）；资料库/ 三个 untracked 文件（按惯例不入库）
+
+---
+
 ## 2026-08-19 17:41 | 整改 | 更新部署规范对齐 6 服务架构与 GHCR 流水线设计
 - 原因：服务扩至 data-front（3007/8007）后，部署规范仍为 5 服务版本，且 CI 流水线的 registry 设计停留在私有 registry 阶段，未对齐 GitHub + GHCR 选型
 - 改动：

@@ -5,6 +5,9 @@ services:
       # 后端依赖 monorepo 共享包 packages/shared-python，构建上下文为仓库根目录
       context: ../..
       dockerfile: services/uaca-pre/backend/Dockerfile
+      args:
+        SERVICE_NAME: uaca-pre
+        VERSION: ${VERSION:-0.1.0}
     container_name: uaca-pre-backend
     env_file:
       - ../../env.conf
@@ -28,6 +31,7 @@ services:
       args:
         # 统一网关（deploy/nginx-gateway）下的子路径
         VITE_BASE: /uaca/
+        APP_VERSION: ${VERSION:-0.1.0}
     container_name: uaca-pre-frontend
     restart: unless-stopped
     env_file:

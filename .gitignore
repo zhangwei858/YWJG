@@ -64,6 +64,15 @@ docs/*.jpg
 !docs/生成对接规范.py
 !docs/服务架构全景图.html
 
+# 对外对接文档（接口规范源文件 + 生成脚本，业务依据不入库则无法追溯）
+对外对接文档/
+!对外对接文档/YWJG数据对接接口规范.xlsx
+!对外对接文档/生成ods库表migration.py
+!对外对接文档/生成对接规范.py
+
+# reports（qa-tests 运行时产物，不入库）
+reports/
+
 # nginx
 nginx/
 
@@ -89,3 +98,4 @@ qa-tests/reports/*.json
 
 # Vite 预构建缓存
 .vite/
+.DS_Store

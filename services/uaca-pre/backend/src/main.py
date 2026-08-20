@@ -13,6 +13,20 @@ from .redis_client import redis_client
 from .api.v1 import router as v1_router
 
 _settings = get_settings()
+# Runtime version: read from /app/VERSION (written by Dockerfile at build time).
+# Falls back to "0.1.0" when running locally without container.
+_app_version = type("_AppVersion", (), {"value": "0.1.0"})()
+try:
+    _version_file = Path("/app/VERSION")
+    if _version_file.exists():
+        _app_version.value = _version_file.read_text().strip() or "0.1.0"
+except Exception:
+    pass
+
+
+def get_app_version() -> str:
+    return _app_version.value
+
 _log_level = getattr(logging, str(_settings.log_level).upper(), logging.INFO)
 logging.basicConfig(
     level=_log_level,
@@ -45,7 +59,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
+        version=get_app_version(),
         description="uaca-pre 服务 - 用户权限管理",
         docs_url="/docs",
         redoc_url="/redoc",
@@ -66,7 +80,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["系统"])
     async def health():
-        return {"status": "ok", "app": settings.app_name, "env": settings.app_env}
+        return {"status": "ok", "app": settings.app_name, "env": settings.app_env, "version": get_app_version()}
 
     return app
 

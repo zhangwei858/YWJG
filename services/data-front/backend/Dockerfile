@@ -1,6 +1,10 @@
 # 构建说明（在仓库根目录执行，context 必须为仓库根以包含共享包）：
-#   docker build -f services/data-front/backend/Dockerfile -t ywjg-data-front .
+#   docker build -f services/data-front/backend/Dockerfile \\
+#     --build-arg SERVICE_NAME=data-front --build-arg VERSION=0.1.0 \\
+#     -t ywjg-data-front-backend .
 FROM python:3.11-slim
+ARG SERVICE_NAME
+ARG VERSION=0.1.0
 
 WORKDIR /app
 
@@ -19,6 +23,7 @@ COPY services/data-front/backend/src/ ./src/
 COPY services/data-front/backend/db/ ./db/
 
 RUN mkdir -p /app/secrets
+RUN echo "$VERSION" > /app/VERSION
 
 EXPOSE 8007
 
