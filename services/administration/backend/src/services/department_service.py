@@ -57,12 +57,13 @@ async def create_department(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "department")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             sql.DEPARTMENT_INSERT,
             req.dept_code, req.dept_name, req.parent_id, req.category,
             req.sort_order, req.contact_phone, req.contact_person,
             req.status, org_id, operator_id,
         )
+        row = await conn.fetchrow(sql.DEPARTMENT_GET, new_id)
     return _row_to_dept_out(row)
 
 
@@ -74,14 +75,15 @@ async def update_department(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "department")
-        row = await conn.fetchrow(
+        result = await conn.execute(
             sql.DEPARTMENT_UPDATE,
             dept_id, req.dept_name, req.parent_id, req.category,
             req.sort_order, req.contact_phone, req.contact_person,
             req.status, operator_id,
         )
-    if row is None:
-        raise NotFoundError("科室不存在")
+        if result == "UPDATE 0":
+            raise NotFoundError("科室不存在")
+        row = await conn.fetchrow(sql.DEPARTMENT_GET, dept_id)
     return _row_to_dept_out(row)
 
 

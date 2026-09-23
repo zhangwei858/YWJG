@@ -15,6 +15,7 @@ SERVICES = {
     "quota": "http://127.0.0.1:8003",
     "administration": "http://127.0.0.1:8004",
     "bern-drg": "http://127.0.0.1:8006",
+    "data-front": "http://127.0.0.1:8007",
 }
 
 # 公开端点（无需认证）：登录、健康检查、文档

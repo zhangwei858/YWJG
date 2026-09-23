@@ -14,7 +14,7 @@ class RiskRuleCreate(BaseModel):
     rule_code: str = Field(..., max_length=32, description="规则唯一编码")
     rule_name: str = Field(..., max_length=128, description="规则名称")
     rule_category: str = Field("quality", max_length=32, description="规则类别")
-    trigger_condition: dict = Field(..., description="触发条件(JSONB)")
+    trigger_condition: dict = Field(..., description="触发条件(JSON)")
     alert_level: int = Field(1, ge=1, le=3, description="预警级别:1低 2中 3高")
     notify_roles: list[str] = Field(default_factory=lambda: ["admin"], description="通知角色列表")
     is_active: int = Field(1, ge=0, le=1, description="1启用 0禁用")

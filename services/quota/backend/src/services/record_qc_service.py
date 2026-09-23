@@ -66,11 +66,11 @@ async def get_stats(
         f"""
         SELECT
             COUNT(*) as total,
-            ROUND(AVG(rqt.score)::numeric, 1) as avg_score,
-            ROUND(AVG(rqt.diagnosis_logic)::numeric, 1) as avg_diag,
-            ROUND(AVG(rqt.treatment_rationality)::numeric, 1) as avg_treat,
-            ROUND(AVG(rqt.record_timeliness)::numeric, 1) as avg_time,
-            ROUND(AVG(rqt.logic_consistency)::numeric, 1) as avg_logic,
+            ROUND(AVG(rqt.score), 1) as avg_score,
+            ROUND(AVG(rqt.diagnosis_logic), 1) as avg_diag,
+            ROUND(AVG(rqt.treatment_rationality), 1) as avg_treat,
+            ROUND(AVG(rqt.record_timeliness), 1) as avg_time,
+            ROUND(AVG(rqt.logic_consistency), 1) as avg_logic,
             SUM(CASE WHEN rqt.status = '优秀' THEN 1 ELSE 0 END) as excellent,
             SUM(CASE WHEN rqt.status = '合格' THEN 1 ELSE 0 END) as qualified,
             SUM(CASE WHEN rqt.status = '需整改' THEN 1 ELSE 0 END) as need_fix,
@@ -89,10 +89,10 @@ async def get_stats(
             d.id as dept_id,
             d.dept_name,
             COUNT(*) as total,
-            ROUND(AVG(rqt.score)::numeric, 1) as avg_score,
+            ROUND(AVG(rqt.score), 1) as avg_score,
             SUM(CASE WHEN rqt.status = '需整改' THEN 1 ELSE 0 END) as need_fix
         FROM t_quota_rec_qc rqt
-        JOIN department d ON d.id = rqt.department_id AND d.is_deleted = 0
+        JOIN `public`.`department` d ON d.id = rqt.department_id AND d.is_deleted = 0
         {where}
         GROUP BY d.id, d.dept_name
         ORDER BY avg_score ASC
@@ -107,7 +107,7 @@ async def get_stats(
         SELECT
             qc_type,
             COUNT(*) as count,
-            ROUND(AVG(rqt.score)::numeric, 1) as avg_score
+            ROUND(AVG(rqt.score), 1) as avg_score
         FROM t_quota_rec_qc rqt
         {where}
         GROUP BY rqt.qc_type
@@ -163,7 +163,7 @@ async def list_cases(
         args.append(status)
         idx += 1
     if keyword:
-        where += f" AND rqt.patient_name ILIKE ${idx}"
+        where += f" AND rqt.patient_name LIKE ${idx}"
         args.append(f"%{keyword}%")
         idx += 1
 
@@ -201,10 +201,10 @@ async def list_cases(
             rqt.qc_date,
             rqt.status
         FROM t_quota_rec_qc rqt
-        JOIN department d ON d.id = rqt.department_id AND d.is_deleted = 0
-        LEFT JOIN sys_user su ON su.id = rqt.qc_person_id AND su.is_deleted = 0
+        JOIN `public`.`department` d ON d.id = rqt.department_id AND d.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` su ON su.id = rqt.qc_person_id AND su.is_deleted = 0
         {where}
-        ORDER BY rqt."{sort_field}" {sort_dir}
+        ORDER BY rqt.`{sort_field}` {sort_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
         """,
         *args,
@@ -240,7 +240,7 @@ async def create_case(
     """创建内涵质控任务记录。"""
     status = _status_from_score(score)
 
-    row = await db.fetch(
+    new_id = await db.insert(
         """
         INSERT INTO t_quota_rec_qc (
             department_id, patient_name, record_type, qc_type,
@@ -248,17 +248,16 @@ async def create_case(
             record_timeliness, logic_consistency,
             defect_count, defects, qc_person_id, qc_date, status, created_by
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-        RETURNING id, department_id, patient_name, record_type, qc_type,
-                  score, diagnosis_logic, treatment_rationality,
-                  record_timeliness, logic_consistency,
-                  defect_count, defects, qc_person_id, qc_date, status, created_at
         """,
         department_id, patient_name, record_type, qc_type,
         score, diagnosis_logic, treatment_rationality,
         record_timeliness, logic_consistency,
         defect_count, defects, qc_person_id, qc_date, status, created_by,
     )
-    return dict(row[0]) if row else {}
+    rows = await db.fetch(
+        "SELECT * FROM t_quota_rec_qc WHERE id = $1 AND is_deleted = 0", new_id
+    )
+    return dict(rows[0]) if rows else {}
 
 
 async def update_case(
@@ -360,21 +359,20 @@ async def update_case(
         UPDATE t_quota_rec_qc
         SET {', '.join(updates)}
         WHERE id = ${idx} AND is_deleted = 0
-        RETURNING id, department_id, patient_name, record_type, qc_type,
-                  score, diagnosis_logic, treatment_rationality,
-                  record_timeliness, logic_consistency,
-                  defect_count, defects, qc_person_id, qc_date, status, updated_at
         """
     args.append(case_id)
 
-    row = await db.fetch(sql, *args)
+    await db.execute(sql, *args)
+    row = await db.fetch(
+        "SELECT * FROM t_quota_rec_qc WHERE id = $1 AND is_deleted = 0", case_id
+    )
     return dict(row[0]) if row else {}
 
 
 async def delete_case(case_id: int) -> bool:
     """软删除内涵质控任务记录。"""
-    result = await db.fetch(
-        "UPDATE t_quota_rec_qc SET is_deleted = 1, updated_at = NOW() WHERE id = $1 AND is_deleted = 0 RETURNING id",
+    result = await db.execute(
+        "UPDATE t_quota_rec_qc SET is_deleted = 1, updated_at = NOW() WHERE id = $1 AND is_deleted = 0",
         case_id,
     )
-    return bool(result)
+    return result != "UPDATE 0"

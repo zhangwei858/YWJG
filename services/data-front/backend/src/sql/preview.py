@@ -43,11 +43,11 @@ async def count_rows(db, table_name: str):
 async def list_preview_tables(db):
     return await db.fetch(
         """
-        SELECT table_name,
+        SELECT table_name AS table_name,
                (SELECT count(*) FROM information_schema.columns c
-                WHERE c.table_schema='datafront' AND c.table_name=t.table_name) AS col_count
+                WHERE c.table_schema=DATABASE() AND c.table_name=t.table_name) AS col_count
         FROM information_schema.tables t
-        WHERE table_schema='datafront' AND table_name LIKE 'ods_%'
+        WHERE table_schema=DATABASE() AND table_name LIKE 'ods_%'
         ORDER BY table_name
         """
     )

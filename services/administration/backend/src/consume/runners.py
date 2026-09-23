@@ -50,8 +50,10 @@ async def run_admin_dict_batch(db) -> tuple[int, str]:
 
 
 async def run_admin_med_batch(db) -> tuple[int, str]:
-    await sql.delete_monthly_orders(db)
-    n = await sql.insert_monthly_orders(db)
+    # 同一事务：DELETE 成功但 INSERT 失败会丢整月统计，必须原子
+    async with db.transaction() as conn:
+        await sql.delete_monthly_orders(conn)
+        n = await sql.insert_monthly_orders(conn)
     await sql.set_state(db, task_code="admin_med_batch", watermark=None, rows_total=0)
     return n, f"月度医嘱量统计已刷新（影响 {n} 行，全院口径）"
 

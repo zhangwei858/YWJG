@@ -65,7 +65,7 @@ async def list_virtues(req: VirtueQuery) -> dict:
                d.dept_name
         FROM t_admin_virtue v
         LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON v.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON v.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY v.event_date DESC, v.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -108,7 +108,7 @@ async def get_virtue(virtue_id: int) -> dict:
                p.name AS physician_name, p.physician_code, d.dept_name
         FROM t_admin_virtue v
         LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON v.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON v.dept_id = d.id AND d.is_deleted = 0
         WHERE v.id = $1 AND v.is_deleted = 0
         """,
         virtue_id,
@@ -136,18 +136,17 @@ async def create_virtue(req: VirtueCreate, user_id: int) -> dict:
     """登记医德医风事件。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "virtue")
-        row = await conn.fetchrow(
+        virtue_id = await conn.insert(
             """
             INSERT INTO t_admin_virtue (
                 physician_id, dept_id, event_type, event_date, description, file_path, reported_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING id
             """,
             req.physician_id, req.dept_id, req.event_type, req.event_date,
             req.description, req.file_path, user_id,
         )
-    logger.info("医德医风登记: id=%s type=%s t_admin_physician=%s", row["id"], req.event_type, req.physician_id)
-    return {"virtue_id": row["id"], "event_type": req.event_type}
+    logger.info("医德医风登记: id=%s type=%s t_admin_physician=%s", virtue_id, req.event_type, req.physician_id)
+    return {"virtue_id": virtue_id, "event_type": req.event_type}
 
 
 async def delete_virtue(virtue_id: int, user_id: int) -> None:

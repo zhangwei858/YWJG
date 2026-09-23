@@ -5,7 +5,7 @@ from __future__ import annotations
 DEPARTMENT_ALL = """
 SELECT id, dept_code, dept_name, parent_id, category, sort_order,
        contact_phone, contact_person, status, created_at, updated_at
-FROM department
+FROM `public`.`department`
 WHERE is_deleted = 0
   AND (org_id = $1 OR org_id IS NULL)
 ORDER BY sort_order, id
@@ -16,11 +16,11 @@ DEPARTMENT_SUBTREE = """
 WITH RECURSIVE sub AS (
     SELECT id, dept_code, dept_name, parent_id, category, sort_order,
            contact_phone, contact_person, status, created_at, updated_at
-    FROM department WHERE id = $1 AND is_deleted = 0
+    FROM `public`.`department` WHERE id = $1 AND is_deleted = 0
     UNION ALL
     SELECT d.id, d.dept_code, d.dept_name, d.parent_id, d.category, d.sort_order,
            d.contact_phone, d.contact_person, d.status, d.created_at, d.updated_at
-    FROM department d JOIN sub s ON d.parent_id = s.id
+    FROM `public`.`department` d JOIN sub s ON d.parent_id = s.id
     WHERE d.is_deleted = 0
 )
 SELECT * FROM sub ORDER BY sort_order, id
@@ -29,16 +29,16 @@ SELECT * FROM sub ORDER BY sort_order, id
 DEPARTMENT_GET = """
 SELECT id, dept_code, dept_name, parent_id, category, sort_order,
        contact_phone, contact_person, status, created_at, updated_at
-FROM department
+FROM `public`.`department`
 WHERE id = $1 AND is_deleted = 0
 """
 
 DEPARTMENT_EXISTS_BY_CODE = """
-SELECT id FROM department WHERE dept_code = $1 AND is_deleted = 0
+SELECT id FROM `public`.`department` WHERE dept_code = $1 AND is_deleted = 0
 """
 
 DEPARTMENT_HAS_CHILDREN = """
-SELECT EXISTS(SELECT 1 FROM department WHERE parent_id = $1 AND is_deleted = 0)
+SELECT EXISTS(SELECT 1 FROM `public`.`department` WHERE parent_id = $1 AND is_deleted = 0)
 """
 
 DEPARTMENT_HAS_PHYSICIAN = """
@@ -46,25 +46,21 @@ SELECT EXISTS(SELECT 1 FROM admin.t_admin_physician WHERE dept_id = $1 AND is_de
 """
 
 DEPARTMENT_INSERT = """
-INSERT INTO department (
+INSERT INTO `public`.`department` (
     dept_code, dept_name, parent_id, category, sort_order,
     contact_phone, contact_person, status, org_id, created_by
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, dept_code, dept_name, parent_id, category, sort_order,
-          contact_phone, contact_person, status, created_at, updated_at
 """
 
 DEPARTMENT_UPDATE = """
-UPDATE department
+UPDATE `public`.`department`
 SET dept_name=$2, parent_id=$3, category=$4, sort_order=$5,
     contact_phone=$6, contact_person=$7, status=$8, updated_by=$9, updated_at=NOW()
 WHERE id=$1 AND is_deleted=0
-RETURNING id, dept_code, dept_name, parent_id, category, sort_order,
-          contact_phone, contact_person, status, created_at, updated_at
 """
 
 DEPARTMENT_SOFT_DELETE = """
-UPDATE department SET is_deleted=1, updated_by=$2, updated_at=NOW()
+UPDATE `public`.`department` SET is_deleted=1, updated_by=$2, updated_at=NOW()
 WHERE id=$1 AND is_deleted=0
 """
 
@@ -84,15 +80,15 @@ SELECT d.id AS dept_id, d.dept_code, d.dept_name, d.category AS dept_category,
        (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1 AND p.is_deleted = 0)
            AS active_physician_count,
        (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1
-        AND p.title_code = ANY(ARRAY['071','072','073','081','082']) AND p.is_deleted = 0)
+        AND p.title_code IN ('071','072','073','081','082') AND p.is_deleted = 0)
            AS director_count,
        (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1
-        AND p.title_code = ANY(ARRAY['061','062']) AND p.is_deleted = 0)
+        AND p.title_code IN ('061','062') AND p.is_deleted = 0)
            AS attending_count,
        (SELECT COUNT(*) FROM admin.t_admin_physician p WHERE p.dept_id = d.id AND p.status = 1
-        AND p.title_code = ANY(ARRAY['051','052','053']) AND p.is_deleted = 0)
+        AND p.title_code IN ('051','052','053') AND p.is_deleted = 0)
            AS resident_count
-FROM department d
+FROM `public`.`department` d
 WHERE d.is_deleted = 0
 ORDER BY d.dept_code
 """

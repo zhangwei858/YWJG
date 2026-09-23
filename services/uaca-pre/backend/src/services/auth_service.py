@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from ..config import get_settings
@@ -26,6 +26,11 @@ RT_KEY_PREFIX = "rt:"
 EPOCH_KEY_PREFIX = "rt-epoch:"
 
 
+def _db_now_naive() -> datetime:
+    """MySQL 会话时区 +08:00，DATETIME 列存取均为 naive 北京时间，比较须用同基准。"""
+    return (datetime.now(timezone.utc) + timedelta(hours=8)).replace(tzinfo=None)
+
+
 async def login(req: LoginRequest) -> dict:
     """登录流程：校验账户 → 校验密码 → 检查锁定 → 生成双令牌。"""
     settings = get_settings()
@@ -36,7 +41,7 @@ async def login(req: LoginRequest) -> dict:
         SELECT u.id, u.username, u.password_hash, u.real_name, u.status, u.is_deleted,
                u.login_fail_count, u.locked_until, u.last_login_at, u.password_expired_at,
                u.dept_id, u.org_id, r.role_code, r.role_name,
-               array_agg(p.perm_code) FILTER (WHERE p.perm_code IS NOT NULL) AS perms
+               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms
         FROM sys_user u
         JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
         LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
@@ -58,8 +63,8 @@ async def login(req: LoginRequest) -> dict:
     # 4. 锁定校验
     fail_count = row["login_fail_count"] or 0
     locked_until = row["locked_until"]
-    if locked_until is not None and locked_until > datetime.now(timezone.utc):
-        raise AuthError(f"账户已锁定，请于 {locked_until.astimezone().strftime('%H:%M')} 后重试")
+    if locked_until is not None and locked_until > _db_now_naive():
+        raise AuthError(f"账户已锁定，请于 {locked_until.strftime('%H:%M')} 后重试")
 
     # 5. 密码校验
     if not verify_password(req.password, row["password_hash"]):
@@ -67,14 +72,13 @@ async def login(req: LoginRequest) -> dict:
         new_fail = fail_count + 1
         if new_fail >= settings.login_max_fail:
             await db.execute(
-                """
+                f"""
                 UPDATE sys_user
-                SET login_fail_count = $2, locked_until = NOW() + ($3 || ' minutes')::INTERVAL
+                SET login_fail_count = $2, locked_until = DATE_ADD(NOW(), INTERVAL {settings.login_lock_minutes} MINUTE)
                 WHERE id = $1
                 """,
                 row["id"],
                 new_fail,
-                str(settings.login_lock_minutes),
             )
             raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
         else:
@@ -118,7 +122,7 @@ async def login(req: LoginRequest) -> dict:
     )
 
     # 9. 构造用户信息（含 org_id）
-    user_info = await build_user_info(row, row["perms"] or [])
+    user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构名称
     if row.get("org_id"):
         org_row = await db.fetchrow(
@@ -136,7 +140,7 @@ async def login(req: LoginRequest) -> dict:
     # 密码是否过期需改密
     if row["password_expired_at"] is not None:
         user_info.need_change_password = (
-            row["password_expired_at"] < datetime.now(timezone.utc)
+            row["password_expired_at"] < _db_now_naive()
         )
 
     logger.info("用户登录成功: id=%s username=%s", row["id"], row["username"])
@@ -231,7 +235,7 @@ async def get_current_user_info(user_id: int) -> dict:
         SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,
                u.dept_id, u.org_id, u.last_login_at, u.password_expired_at,
                r.role_code, r.role_name,
-               array_agg(p.perm_code) FILTER (WHERE p.perm_code IS NOT NULL) AS perms,
+               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms,
                d.dept_name
         FROM sys_user u
         JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
@@ -246,7 +250,7 @@ async def get_current_user_info(user_id: int) -> dict:
     if row is None:
         raise AuthError("用户不存在")
 
-    user_info = await build_user_info(row, list(row["perms"] or []))
+    user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构信息
     if row.get("org_id"):
         org_row = await db.fetchrow(

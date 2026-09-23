@@ -13,8 +13,8 @@ SELECT s.id, s.survey_code, s.survey_name, s.survey_type,
        d.dept_name AS target_dept_name,
        p.name AS target_physician_name
 FROM t_admin_survey s
-LEFT JOIN sys_user u ON s.created_by = u.id
-LEFT JOIN department d ON s.target_dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u ON s.created_by = u.id
+LEFT JOIN `public`.`department` d ON s.target_dept_id = d.id AND d.is_deleted = 0
 LEFT JOIN t_admin_physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
 WHERE s.is_deleted = 0
 """
@@ -30,8 +30,8 @@ SELECT s.id, s.survey_code, s.survey_name, s.survey_type,
        d.dept_name AS target_dept_name,
        p.name AS target_physician_name
 FROM t_admin_survey s
-LEFT JOIN sys_user u ON s.created_by = u.id
-LEFT JOIN department d ON s.target_dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u ON s.created_by = u.id
+LEFT JOIN `public`.`department` d ON s.target_dept_id = d.id AND d.is_deleted = 0
 LEFT JOIN t_admin_physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
 WHERE s.id = $1 AND s.is_deleted = 0
 """
@@ -42,21 +42,27 @@ SELECT q.order_num,
        q.question_type,
        q.options,
        q.weight,
-       AVG(r.answer_value::numeric) AS avg_score,
+       -- t_admin_survey_resp 没有 answer_value 列：每份答卷把各题得分放在 answers JSON
+       -- （键为题序），所以取分值要从 answers 里按 order_num 抽出来再转数值
+       AVG(CAST(JSON_UNQUOTE(JSON_EXTRACT(r.answers, CONCAT('$.\"', q.order_num, '\"'))) AS DECIMAL(10, 2))) AS avg_score,
        COUNT(r.id) AS answer_count,
-       jsonb_object_agg(
-           CASE WHEN q.question_type = 'radio' THEN r.answer_value::text ELSE 'avg' END,
-           COUNT(*)::text
-       ) FILTER (WHERE q.question_type = 'radio') AS distribution,
-       jsonb_build_object(
-           'avg', ROUND(AVG(r.answer_value)::numeric, 2),
+       -- PG 侧是 jsonb_object_agg(...) FILTER (WHERE question_type = 'radio')，
+       -- 而 JOIN 已把行限定成 slider，聚合组恒空 → 结果一直是 NULL，这里照搬
+       CAST(NULL AS JSON) AS distribution,
+       JSON_OBJECT(
+           'avg', ROUND(AVG(CAST(JSON_UNQUOTE(JSON_EXTRACT(r.answers, CONCAT('$.\"', q.order_num, '\"'))) AS DECIMAL(10, 2))), 2),
            'count', COUNT(r.id)
        ) AS summary
 FROM t_admin_survey s
-JOIN jsonb_array_elements(s.question_json) WITH ORDINALITY AS q(item, order_num)
-    ON q.item->>'question_type' = 'slider'
+JOIN JSON_TABLE(s.question_json, '$[*]' COLUMNS (
+        order_num FOR ORDINALITY,
+        question_text VARCHAR(512) PATH '$.question_text',
+        question_type VARCHAR(32) PATH '$.question_type',
+        options JSON PATH '$.options',
+        weight DECIMAL(10, 2) PATH '$.weight'
+     )) AS q ON q.question_type = 'slider'
 JOIN t_admin_survey_resp r ON r.survey_id = s.id AND r.is_deleted = 0
-    AND r.answers->>q.order_num::text IS NOT NULL
+    AND JSON_UNQUOTE(JSON_EXTRACT(r.answers, CONCAT('$.\"', q.order_num, '\"'))) IS NOT NULL
 WHERE s.id = $1 AND s.is_deleted = 0
 GROUP BY q.order_num, q.question_text, q.question_type, q.options, q.weight
 ORDER BY q.order_num

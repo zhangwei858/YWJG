@@ -88,7 +88,7 @@ async def list_consume_tasks(db, consumer_service: str | None = None):
                depends_on_task_code, trigger_requested, next_run_at, last_run_at,
                last_status, last_message, rows_processed, duration_ms, version
         FROM datafront.df_consume_task
-        WHERE ($1::varchar IS NULL OR consumer_service = $1)
+        WHERE ($1 IS NULL OR consumer_service = $1)
         ORDER BY consumer_service, id
         """,
         consumer_service,
@@ -116,20 +116,30 @@ async def request_consume_trigger(db, task_id: int):
 
 # 消费服务侧（bern-drg/quota/administration 直接调用，白名单例外见 V1 头注释）
 async def claim_triggered_tasks(db, consumer_service: str):
-    """消费服务轮询：认领触发标志并清零（返回认领的任务）。"""
-    return await db.fetch(
-        """
-        UPDATE datafront.df_consume_task
-        SET trigger_requested=0, updated_at=now(), version=version+1
-        WHERE id IN (
-            SELECT id FROM datafront.df_consume_task
+    """消费服务轮询：认领触发标志并清零（返回认领的任务）。
+
+    MySQL 的 UPDATE 不回读被改行：同一事务内先 SELECT...FOR UPDATE SKIP LOCKED 锁定，再按 id 清零。
+    """
+    async with db.transaction() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, task_code, task_name, cron_expr, depends_on_task_code
+            FROM datafront.df_consume_task
             WHERE consumer_service=$1 AND enabled=1 AND trigger_requested=1
             FOR UPDATE SKIP LOCKED
+            """,
+            consumer_service,
         )
-        RETURNING id, task_code, task_name, cron_expr, depends_on_task_code
-        """,
-        consumer_service,
-    )
+        if rows:
+            ids = [r["id"] for r in rows]
+            ph = ", ".join(f"${i + 1}" for i in range(len(ids)))
+            await conn.execute(
+                f"UPDATE datafront.df_consume_task "
+                f"SET trigger_requested=0, updated_at=now(), version=version+1 "
+                f"WHERE id IN ({ph})",
+                *ids,
+            )
+        return rows
 
 
 async def report_consume_status(db, *, task_code: str, status, message,

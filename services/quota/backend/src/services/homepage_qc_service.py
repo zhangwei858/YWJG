@@ -30,7 +30,7 @@ async def get_stats(
         f"""
         SELECT
             COUNT(*) as total,
-            ROUND(AVG(hq.score)::numeric, 1) as avg_score,
+            ROUND(AVG(hq.score), 1) as avg_score,
             SUM(CASE WHEN hq.status = '甲级' THEN 1 ELSE 0 END) as grade_a,
             SUM(CASE WHEN hq.status = '乙级' THEN 1 ELSE 0 END) as grade_b,
             SUM(CASE WHEN hq.status = '丙级' THEN 1 ELSE 0 END) as grade_c,
@@ -49,11 +49,11 @@ async def get_stats(
             d.id as dept_id,
             d.dept_name,
             COUNT(*) as total,
-            ROUND(AVG(hq.score)::numeric, 1) as avg_score,
+            ROUND(AVG(hq.score), 1) as avg_score,
             SUM(CASE WHEN hq.status = '甲级' THEN 1 ELSE 0 END) as grade_a,
             SUM(hq.defect_count) as defects
         FROM t_quota_home_qc hq
-        JOIN department d ON d.id = hq.department_id AND d.is_deleted = 0
+        JOIN `public`.`department` d ON d.id = hq.department_id AND d.is_deleted = 0
         {where}
         GROUP BY d.id, d.dept_name
         ORDER BY avg_score ASC
@@ -68,7 +68,7 @@ async def get_stats(
         SELECT
             hq.qc_type,
             COUNT(*) as count,
-            ROUND(AVG(hq.score)::numeric, 1) as avg_score,
+            ROUND(AVG(hq.score), 1) as avg_score,
             SUM(hq.defect_count) as defects
         FROM t_quota_home_qc hq
         {where}
@@ -109,19 +109,19 @@ async def list_cases(
     idx = 1
 
     if dept_id is not None:
-        where += f" AND department_id = ${idx}"
+        where += f" AND hq.department_id = ${idx}"
         args.append(dept_id)
         idx += 1
     if qc_type:
-        where += f" AND qc_type = ${idx}"
+        where += f" AND hq.qc_type = ${idx}"
         args.append(qc_type)
         idx += 1
     if status:
-        where += f" AND status = ${idx}"
+        where += f" AND hq.status = ${idx}"
         args.append(status)
         idx += 1
     if keyword:
-        where += f" AND (patient_name ILIKE ${idx} OR record_id ILIKE ${idx})"
+        where += f" AND (hq.patient_name LIKE ${idx} OR hq.record_id LIKE ${idx})"
         args.append(f"%{keyword}%")
         idx += 1
 
@@ -155,10 +155,10 @@ async def list_cases(
             su.real_name as checker,
             hq.check_date
         FROM t_quota_home_qc hq
-        JOIN department d ON d.id = hq.department_id AND d.is_deleted = 0
-        LEFT JOIN sys_user su ON su.id = hq.checker_id AND su.is_deleted = 0
+        JOIN `public`.`department` d ON d.id = hq.department_id AND d.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` su ON su.id = hq.checker_id AND su.is_deleted = 0
         {where}
-        ORDER BY hq."{sort_field}" {sort_dir}
+        ORDER BY hq.`{sort_field}` {sort_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
         """,
         *args,

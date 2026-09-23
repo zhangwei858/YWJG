@@ -68,6 +68,10 @@
   - cooperation 门户两大看板（overview/leader）返回聚合结构非空（kpi.total_physicians=175、incident_trend 有值）
 - 回滚方式：按 SEED_ 前缀 DELETE（脚本头部附语句）
 
+> 2026-09-22 更新（MySQL 迁移）：从仓库脚本重建的新库没有历史科室/账号/医师，上述依赖真实主键的写法已改为
+> 种子脚本自带基准行（科室 901-903、账号 9001、医师 88-93，见 `seed_test_data.sql` 的 0b 段）；
+> 本节的 incidents/physicians 等数字是当时连着 PG 开发库跑出来的，重建库上不再成立。
+
 ## 4. T4 冗余审查
 
 ### 4.1 04 报告遗留复核

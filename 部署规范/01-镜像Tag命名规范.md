@@ -93,7 +93,7 @@ v<MAJOR>.<MINOR>.<PATCH>-<commit短哈希7位>
 | 后端运行时 | `python:3.11-slim` | 固定 `@sha256:<digest>`，季度评审升级 |
 | 前端构建 | `node:20-alpine` | 同上 |
 | 前端运行时 | `nginx:1.25-alpine` | 同上 |
-| 基础设施 | `postgres:16`、`redis:7` | compose 中同样建议 digest 锚定 |
+| 基础设施 | `mysql:8.0`、`redis:7` | compose 中同样建议 digest 锚定 |
 
 - digest 锚定后升级基础镜像 = 显式改 Dockerfile 中的 digest + 走完整构建验证流程，杜绝供应链"静默漂移"。
 - 升级基础镜像属 PATCH 级变更（无业务代码改动，但需全量回归）。

@@ -36,7 +36,7 @@ async def list_metrics(category: Optional[str] = None) -> list[dict]:
                warning_low, warning_high, weight, refresh_cycle, is_active, sort_order
         FROM t_quota_metric
         WHERE is_deleted = 0
-          AND ($1::text IS NULL OR metric_group = $1)
+          AND ($1 IS NULL OR metric_group = $1)
         ORDER BY sort_order, id
         """,
         category,
@@ -107,19 +107,18 @@ async def create_metric(req: MetricCreate, user_id: int) -> dict:
     if existing:
         raise ValidationError(f"指标编码 {req.metric_code} 已存在")
 
-    row = await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO t_quota_metric
           (metric_code, metric_name, metric_group, unit, target_value,
            warning_low, warning_high, refresh_cycle, created_by)
         VALUES ($1, $2, $3, $4, $5, $6, $7, 'monthly', $8)
-        RETURNING id
         """,
         req.metric_code, req.metric_name, req.category, req.unit,
         None, None, None, user_id,
     )
     logger.info("创建指标: code=%s name=%s", req.metric_code, req.metric_name)
-    return {"id": row["id"], "metric_code": req.metric_code}
+    return {"id": new_id, "metric_code": req.metric_code}
 
 
 async def update_metric(metric_code: str, req: MetricUpdate, user_id: int) -> dict:
@@ -164,13 +163,13 @@ async def list_metric_data(req: MetricDataQuery) -> dict:
                qmd.created_at
         FROM t_quota_metric_data qmd
         JOIN t_quota_metric qmc ON qmd.metric_id = qmc.id AND qmc.is_deleted = 0
-        LEFT JOIN department d ON qmd.report_dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON qmd.report_dept_id = d.id AND d.is_deleted = 0
         WHERE qmd.is_deleted = 0
-          AND ($1::text IS NULL OR qmc.metric_code = $1)
-          AND ($2::int IS NULL OR qmd.report_dept_id = $2)
-          AND ($3::text IS NULL OR qmc.metric_group = $3)
+          AND ($1 IS NULL OR qmc.metric_code = $1)
+          AND ($2 IS NULL OR qmd.report_dept_id = $2)
+          AND ($3 IS NULL OR qmc.metric_group = $3)
         ORDER BY qmd.report_period DESC, qmc.metric_code
-        OFFSET $4 LIMIT $5
+        LIMIT $5 OFFSET $4
         """,
         req.metric_code, req.dept_id, req.category, offset, req.page_size,
     )
@@ -179,9 +178,9 @@ async def list_metric_data(req: MetricDataQuery) -> dict:
         SELECT COUNT(*) AS total FROM t_quota_metric_data qmd
         JOIN t_quota_metric qmc ON qmd.metric_id = qmc.id AND qmc.is_deleted = 0
         WHERE qmd.is_deleted = 0
-          AND ($1::text IS NULL OR qmc.metric_code = $1)
-          AND ($2::int IS NULL OR qmd.report_dept_id = $2)
-          AND ($3::text IS NULL OR qmc.metric_group = $3)
+          AND ($1 IS NULL OR qmc.metric_code = $1)
+          AND ($2 IS NULL OR qmd.report_dept_id = $2)
+          AND ($3 IS NULL OR qmc.metric_group = $3)
         """,
         req.metric_code, req.dept_id, req.category,
     )
@@ -228,19 +227,18 @@ async def create_metric_data(req: MetricDataCreate, user_id: int) -> dict:
     # report_period 格式 YYYYMM
     period_str = req.period_start.strftime("%Y%m")
 
-    row = await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO t_quota_metric_data
           (metric_id, report_dept_id, report_period, actual_value,
            data_source, remark, created_by)
         VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING id
         """,
         metric["id"], req.dept_id, period_str, req.value,
         req.source, req.remark, user_id,
     )
-    logger.info("录入指标数据: id=%s code=%s value=%s period=%s", row["id"], req.metric_code, req.value, period_str)
-    return {"data_id": row["id"], "metric_code": req.metric_code, "period": period_str}
+    logger.info("录入指标数据: id=%s code=%s value=%s period=%s", new_id, req.metric_code, req.value, period_str)
+    return {"data_id": new_id, "metric_code": req.metric_code, "period": period_str}
 
 
 async def delete_metric_data(data_id: int, user_id: int) -> dict:
@@ -270,10 +268,10 @@ async def list_targets(metric_code: Optional[str] = None, dept_id: Optional[int]
                qmt.created_at
         FROM t_quota_metric_tgt qmt
         JOIN t_quota_metric qmc ON qmt.metric_id = qmc.id AND qmc.is_deleted = 0
-        LEFT JOIN department d ON qmt.report_dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON qmt.report_dept_id = d.id AND d.is_deleted = 0
         WHERE qmt.is_deleted = 0
-          AND ($1::text IS NULL OR qmc.metric_code = $1)
-          AND ($2::int IS NULL OR qmt.report_dept_id = $2)
+          AND ($1 IS NULL OR qmc.metric_code = $1)
+          AND ($2 IS NULL OR qmt.report_dept_id = $2)
         ORDER BY qmc.metric_code, qmt.target_year DESC
         """,
         metric_code, dept_id,
@@ -304,25 +302,23 @@ async def create_target(req: MetricTargetCreate, user_id: int) -> dict:
     if not metric:
         raise NotFoundError(f"指标 {req.metric_code} 不存在")
 
-    row = await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO t_quota_metric_tgt
           (metric_id, report_dept_id, target_year, target_value,
            passing_threshold, excellent_threshold, created_by)
         VALUES ($1, $2, $3, $4, $5, $6, $7)
-        ON CONFLICT (metric_id, report_dept_id, target_year)
-        DO UPDATE SET target_value = EXCLUDED.target_value,
-                      passing_threshold = EXCLUDED.passing_threshold,
-                      excellent_threshold = EXCLUDED.excellent_threshold,
-                      updated_by = EXCLUDED.created_by,
-                      updated_at = NOW()
-        RETURNING id
+        ON DUPLICATE KEY UPDATE target_value = VALUES(target_value),
+                      passing_threshold = VALUES(passing_threshold),
+                      excellent_threshold = VALUES(excellent_threshold),
+                      updated_by = VALUES(created_by),
+                      updated_at = NOW(), id = LAST_INSERT_ID(id)
         """,
         metric["id"], req.dept_id, req.year, req.target_value,
         req.warning_low, req.warning_high, user_id,
     )
     logger.info("创建指标目标: metric_code=%s year=%s value=%s", req.metric_code, req.year, req.target_value)
-    return {"id": row["id"], "metric_code": req.metric_code, "year": req.year}
+    return {"id": new_id, "metric_code": req.metric_code, "year": req.year}
 
 
 async def update_target(target_id: int, req: MetricTargetUpdate, user_id: int) -> dict:
@@ -370,6 +366,19 @@ async def get_dashboard(query: DashboardQuery) -> dict:
     """指标看板：聚合所有指标的当前值+达标判定。"""
     rows = await db.fetch(
         """
+        WITH latest_data AS (
+            SELECT metric_id, actual_value, report_period,
+                   ROW_NUMBER() OVER (PARTITION BY metric_id ORDER BY report_period DESC) rn
+            FROM t_quota_metric_data
+            WHERE is_deleted = 0 AND ($1 IS NULL OR report_dept_id = $1)
+        ),
+        latest_tgt AS (
+            SELECT metric_id, target_value AS target_year_value, passing_threshold, excellent_threshold, target_year,
+                   ROW_NUMBER() OVER (PARTITION BY metric_id ORDER BY target_year DESC) rn
+            FROM t_quota_metric_tgt
+            WHERE is_deleted = 0 AND ($1 IS NULL OR report_dept_id = $1)
+              AND target_year = YEAR(CURDATE())
+        )
         SELECT qmc.id AS metric_id, qmc.metric_code, qmc.metric_name,
                qmc.metric_group AS category, qmc.unit,
                qmc.target_value, qmc.warning_low, qmc.warning_high,
@@ -378,25 +387,8 @@ async def get_dashboard(query: DashboardQuery) -> dict:
                qmt.passing_threshold, qmt.excellent_threshold,
                qmt.target_year
         FROM t_quota_metric qmc
-        LEFT JOIN LATERAL (
-            SELECT actual_value, report_period
-            FROM t_quota_metric_data
-            WHERE metric_id = qmc.id
-              AND ($1::int IS NULL OR report_dept_id = $1)
-            AND is_deleted = 0
-            ORDER BY report_period DESC
-            LIMIT 1
-        ) qmd ON true
-        LEFT JOIN LATERAL (
-            SELECT target_value AS target_year_value, passing_threshold, excellent_threshold, target_year
-            FROM t_quota_metric_tgt
-            WHERE metric_id = qmc.id
-              AND ($1::int IS NULL OR report_dept_id = $1)
-              AND target_year = EXTRACT(YEAR FROM CURRENT_DATE)::int
-              AND is_deleted = 0
-            ORDER BY target_year DESC
-            LIMIT 1
-        ) qmt ON true
+        LEFT JOIN latest_data qmd ON qmd.metric_id = qmc.id AND qmd.rn = 1
+        LEFT JOIN latest_tgt qmt ON qmt.metric_id = qmc.id AND qmt.rn = 1
         WHERE qmc.is_deleted = 0 AND qmc.is_active = 1
         ORDER BY qmc.sort_order, qmc.metric_code
         """,
@@ -517,7 +509,7 @@ async def _get_dept_name(dept_id: Optional[int]) -> Optional[str]:
     if not dept_id:
         return None
     row = await db.fetchrow(
-        "SELECT dept_name FROM department WHERE id = $1 AND is_deleted = 0",
+        "SELECT dept_name FROM `public`.`department` WHERE id = $1 AND is_deleted = 0",
         dept_id,
     )
     return row["dept_name"] if row else None

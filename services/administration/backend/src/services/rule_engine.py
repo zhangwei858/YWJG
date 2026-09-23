@@ -58,7 +58,7 @@ async def evaluate_rule_group(
 
     hits: list[dict] = []
     for rule_row in rules:
-        # rule_config 是 JSONB，asyncpg 自动解析为 dict
+        # rule_config 是 JSON 列，连接层已自动解码为 dict
         config = rule_row["rule_config"]
         if isinstance(config, str):
             config = json.loads(config)

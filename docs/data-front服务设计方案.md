@@ -2,9 +2,9 @@
 
 > 版本：v1.0（2026-08-18）
 > 定位：第六个独立微服务——配置化数据集成服务（医院简化版 Fivetran），承接全部外部数据接入，功能服务从其库表拉取原始数据跑批。
-> 决策依据（用户已确认）：源库类型 Oracle + SQL Server 双适配；Schema 统一 `datafront`；接口文档 xlsx 导入器放 P1；绩效回传（CMS_V_BRXX/KSZS）文件导入由本服务统一承接。
+> 决策依据（用户已确认）：源库类型 Oracle + SQL Server 双适配；域库统一 `datafront`（MySQL 8.0 独立 database）；接口文档 xlsx 导入器放 P1；绩效回传（CMS_V_BRXX/KSZS）文件导入由本服务统一承接。
 > 硬约束：**独立新增服务，不破坏既有 5 个服务的任何代码与数据**；DDL 走 Migration Runner；严禁 ORM；敏感字段 AES-256 加密。
-> 关联文档：《docs/dataResult数据对接设计方案.md》（数据层总体设计，其中 `dataresult` schema 与 `data-ingest` 服务名已演进为本文的 `datafront` 与 `data-front`）。
+> 关联文档：《docs/dataResult数据对接设计方案.md》（数据层总体设计，其中 `dataresult` 库与 `data-ingest` 服务名已演进为本文的 `datafront` 与 `data-front`）。
 
 ---
 
@@ -45,16 +45,16 @@
 │  ┌ 前端（Vue3+TS+Element Plus）────────────────────────────────┐         │
 │  │ 连接管理│视图清单│映射配置│调度配置│运行监控│数据预览│文件导入 │         │
 │  └──────────────────────────────────────────────────────────────┘        │
-│  ┌ 后端（FastAPI + asyncpg）──────────────────────────────────┐          │
+│  ┌ 后端（FastAPI + aiomysql）─────────────────────────────────┐          │
 │  │ REST API ── 配置管理 / 试跑 / 批次操作                      │          │
 │  │ 同步引擎 ── 连接适配层(Oracle/SQLServer方言) → 水位增量      │          │
-│  │            → 分页拉取 → asyncpg 批量 upsert                │          │
+│  │            → 分页拉取 → 批量 upsert(ON DUPLICATE KEY)      │          │
 │  │ 文件导入器 ── xlsx/csv 解析 → 列映射复用 → 入 ods            │          │
 │  │ 调度器 ── APScheduler + Redis 锁（多实例防重入）             │          │
 │  │ 对账器 ── 行数/费用三方/必填率/孤儿行                        │          │
 │  └─────────────────────────────────────────────────────────────┘        │
 │                                                                         │
-│  datafront schema：10 张元数据表 + 23 张 ods 贴源表（配置自动建表）        │
+│  datafront 库：11 张元数据表 + 23 张 ods 贴源表（配置自动建表）            │
 └──────┬──────────────────┬──────────────────┬─────────────────────────────┘
        │ 只读白名单 GRANT SELECT │              │
        ▼                  ▼                  ▼
@@ -68,7 +68,7 @@
 |--------|------|------|
 | services/data-front/（新目录） | 新增 | 零侵入 |
 | @ywjg/shared 共享包 | 仅 import 引用，不修改 | 零侵入 |
-| datafront schema + migration 目录 | 新增（data-front 自己的 migration） | 零侵入 |
+| datafront 库 + migration 目录 | 新增（data-front 自己的 migration） | 零侵入 |
 | uaca-pre 认证 | 仅新增 `data_admin` 角色数据（DB 种子数据） | 增量 |
 | 门户卡片 | P1 再做，且只加卡片不改逻辑（独立变更单） | 隔离 |
 | 三个消费服务 | 只授权 GRANT SELECT + 白名单登记，代码不动 | 零侵入 |
@@ -112,7 +112,7 @@ services/data-front/backend/
 | 元数据发现 | `ALL_TAB_COLUMNS` + `ALL_VIEWS` | `INFORMATION_SCHEMA.COLUMNS/VIEWS`（或 sys.*） |
 | 分页 | `OFFSET :skip ROWS FETCH NEXT :take ROWS ONLY`（12c+） | `OFFSET :skip ROWS FETCH NEXT :take ROWS ONLY`（2012+） |
 | 增量谓词 | `WHERE {watermark} > :w`（绑定变量防注入） | 同左（参数化查询） |
-| 字段类型归一 | VARCHAR2/NVARCHAR2/NUMBER/DATE/CLOB → varchar/numeric/timestamptz/text | nvarchar/varchar/datetime/datetime2/decimal → 同左 |
+| 字段类型归一 | VARCHAR2/NVARCHAR2/NUMBER/DATE/CLOB → varchar/decimal/datetime(3)/text | nvarchar/varchar/datetime/datetime2/decimal → 同左 |
 
 适配层对上暴露统一接口：`discover(view_name) -> FieldMeta[]`、`fetch_page(view, watermark, skip, take) -> rows`。新增数据库类型（MySQL/PG）只需加一个 adapter 实现。
 
@@ -120,7 +120,7 @@ services/data-front/backend/
 
 | 模式 | 适用 | 算法 |
 |------|------|------|
-| incremental 增量 | 有水位字段的视图（BA_INDEX/BA/FY/YZ/BRXX 等） | 读 df_watermark → 分页拉取 `UPDATE_DATE > W` → asyncpg `INSERT ... ON CONFLICT(幂等键) DO UPDATE` → 批次成功后推进水位 |
+| incremental 增量 | 有水位字段的视图（BA_INDEX/BA/FY/YZ/BRXX 等） | 读 df_watermark → 分页拉取 `UPDATE_DATE > W` → `INSERT ... ON DUPLICATE KEY UPDATE`（幂等键即 ods 表的 `UNIQUE (org_id, 幂等列)`）→ 批次成功后推进水位 |
 | full 全量 | 字典类小表（DICT_USER/DICT_DEPT/DRUG_DDD） | 每次全拉，按幂等键 upsert；可选"临时表交换"模式防中途失败污染 |
 | group_refresh 整组刷新 | 无水位字段的明细视图（DIAG/OPER/FEE/ICU/BLOODTRANS） | 主表水位圈出增量 RELATION_FIELD 清单 → 按清单重拉该病案全部明细 → 事务内 delete+insert 整组替换 |
 | file_import 文件导入 | 绩效回传 CMS_V_BRXX/KSZS（月度） | 上传 xlsx/csv → 列头按 df_field_map 映射校验 → 逐行校验入库 → 出错行下载回执 |
@@ -128,7 +128,7 @@ services/data-front/backend/
 关键保障：
 - **水位只在批次成功后推进**，失败可重跑，不丢不重；
 - **每页一个事务**，页级失败记入批次 partial 状态；
-- **长批次可取消**（记录 pg pid / 源会话 kill）；
+- **长批次可取消**（记录目标库 `CONNECTION_ID()` 与源库会话标识，必要时 `KILL`；设计项，当前未实现）；
 - **backfill 回补**：指定起止水位重跑历史窗口（幂等保证安全）。
 
 ### 3.4 DDL 生成与 Migration 纪律
@@ -162,9 +162,9 @@ services/data-front/backend/
 ```
 
 **为什么消费任务由各服务自执行、data-front 不代跑**：
-1. 消费逻辑是各服务业务代码（跑批 SQL 写自己 schema），data-front 不可能持有其他服务的业务 SQL——职责不越界；
+1. 消费逻辑是各服务业务代码（跑批 SQL 写自己域库），data-front 不可能持有其他服务的业务 SQL——职责不越界；
 2. 各服务保持自治（可独立发版、独立扩容），只共享"任务配置 + 状态回写"两张契约表；
-3. data-front 作为元数据中枢：所有任务一处配置、一处监控，但执行权留在 owner 服务（符合 Schema 所有权约定的精神）。
+3. data-front 作为元数据中枢：所有任务一处配置、一处监控，但执行权留在 owner 服务（符合《数据库 Schema 所有权与变更约定》的精神）。
 
 **同步任务调度器**（data-front 内，APScheduler CronTrigger + Redis 分布式锁，`REDIS_ENABLED=true` 是部署前提）：
 - 每个 df_sync_task 一条 job，到点抢锁执行；
@@ -194,7 +194,7 @@ services/data-front/backend/
 
 ---
 
-## 四、datafront Schema 设计（11 张元数据表 + 23 张 ods 表）
+## 四、datafront 库设计（11 张元数据表 + 23 张 ods 表）
 
 ### 4.1 元数据表（migration 首版创建）
 
@@ -217,25 +217,27 @@ services/data-front/backend/
 沿用《dataResult数据对接设计方案》5.2 节清单（ods_ba_index/ods_ba/ods_diag/ods_oper/ods_fee/ods_fee_yb/ods_balb/ods_fee_detail/ods_order/ods_icu/ods_blood_trans/ods_mr_doc/ods_exam_report/ods_lab_report/ods_pathology_report/ods_dict_physician/ods_dict_dept/ods_infection/ods_schedule/ods_oper_ext/ods_drug_ddd/ods_dip_case/ods_dip_dept_index），统一附加技术列：
 
 ```sql
-_id BIGSERIAL PRIMARY KEY,
+_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
 org_id BIGINT NOT NULL DEFAULT 1,
-source_system VARCHAR(32),
+source_system VARCHAR(64),
 sync_batch_id BIGINT,
-synced_at TIMESTAMPTZ,
+synced_at DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
 is_revoked SMALLINT NOT NULL DEFAULT 0,
--- 以下为映射生成的业务列（源字段原名，类型宽松）
-UNIQUE (org_id, <pk_yn=Y 的字段>)
+-- 以下为映射生成的业务列（源字段原名，类型宽松：varchar/decimal/datetime(3)/text）
+UNIQUE KEY (org_id, <pk_yn=Y 的字段>)   -- 幂等键，upsert 依赖它；TEXT 列须取前缀长度
 ```
 
-分区策略不变：ods_fee_detail/ods_lab_report/ods_mr_doc 按年 RANGE 分区（分区预建未来 ≥2 年，migration 负责）。
+分区策略：ods_fee_detail/ods_lab_report/ods_mr_doc 设计上按年 RANGE 分区（预建未来 ≥2 年，migration 负责），**当前 PG 与 MySQL 两侧基线均未实施**，属待办；MySQL 落地时注意 `RANGE COLUMNS` 边界写死不自动扩展，需按《MySQL-SQL方言转换规则.md》坑 9 用 `tools/mysql-migration/audit_partitions.py` 的思路预建并滚动补分区。
 
 ### 4.3 权限模型
 
 | 账号 | datafront 权限 |
 |------|---------------|
 | data-front 服务账号 | 元数据表全 DML + ods 表全 DML（唯一写者） |
-| bern-drg / quota / administration 只读账号 | 仅 `GRANT SELECT ON datafront.ods_*`（白名单登记进《Schema 所有权约定》3.1） |
+| bern-drg / quota / administration 只读账号 | 仅 `GRANT SELECT ON datafront.*`（白名单登记进《数据库Schema所有权与变更约定》3.1） |
 | 其他服务 | 无任何权限 |
+
+> 现状说明：当前部署 6 个服务共用一个账号 `med_admin`（对 5 个域库全权），上表的按服务拆分只读账号尚未落地；跨库读约束目前由 `qa-tests/schema_check.py` 静态扫描 + CI 强制，而不是数据库权限强制。
 
 审计：datafront 为批量写入场景，不挂逐行 audit 触发器，以 df_batch 批次级审计代替（沿用总体设计 5.5 的例外约定）。
 

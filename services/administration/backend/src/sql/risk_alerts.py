@@ -40,8 +40,8 @@ SELECT
     u_handle.real_name AS handled_by_name
 FROM t_admin_risk_alert a
 LEFT JOIN t_admin_risk_rule r ON a.rule_id = r.id AND r.is_deleted = 0
-LEFT JOIN sys_user u_real ON a.triggered_by = u_real.id AND u_real.is_deleted = 0
-LEFT JOIN sys_user u_handle ON a.handled_by = u_handle.id AND u_handle.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u_real ON a.triggered_by = u_real.id AND u_real.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u_handle ON a.handled_by = u_handle.id AND u_handle.is_deleted = 0
 %(where)s
 ORDER BY a.created_at DESC
 LIMIT %(page_size)s OFFSET %(offset)s

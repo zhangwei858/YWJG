@@ -62,7 +62,7 @@ async def refresh(req: RefreshRequest):
     row = await db.fetchrow(
         """
         SELECT u.id, u.username, u.status, r.role_code
-        FROM public.sys_user u JOIN public.sys_role r ON u.role_id = r.id
+        FROM `public`.`sys_user` u JOIN `public`.`sys_role` r ON u.role_id = r.id
         WHERE u.id = $1 AND u.is_deleted = 0
         """,
         int(payload["sub"]),

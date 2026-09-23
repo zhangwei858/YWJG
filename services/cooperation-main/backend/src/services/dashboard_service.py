@@ -71,17 +71,17 @@ async def get_overview(req: DashboardOverviewQuery, user_id: int, role_code: str
         args.append(req.dept_id)
         idx += 1
     pending_approvals = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_credential c WHERE c.status = 0 AND c.is_deleted = 0{owhere}{dept_cond}",
+        f"SELECT COUNT(*) FROM `admin`.t_admin_credential c WHERE c.status = 0 AND c.is_deleted = 0{owhere}{dept_cond}",
         *args,
     )
 
     # 即将过期资质数（30天内）
     expiring_soon = await db.fetchval(
         f"""
-        SELECT COUNT(*) FROM t_admin_credential
+        SELECT COUNT(*) FROM `admin`.t_admin_credential
         WHERE status = 1 AND is_deleted = 0
           AND expiry_date IS NOT NULL
-          AND expiry_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL '30 days'
+          AND expiry_date BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL 30 DAY
           {owhere.replace('c.', '')}
         """,
         *oargs,
@@ -90,30 +90,30 @@ async def get_overview(req: DashboardOverviewQuery, user_id: int, role_code: str
     # 待整改督导记录
     swhere, sargs = _org_where("sr", org_id, 1)
     pending_rectification = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_superv_rec sr WHERE sr.status = 2 AND sr.is_deleted = 0{swhere}",
+        f"SELECT COUNT(*) FROM `admin`.t_admin_superv_rec sr WHERE sr.status = 2 AND sr.is_deleted = 0{swhere}",
         *sargs,
     )
 
     # 待处理不良事件
     iwhere, iargs = _org_where("ir", org_id, 1)
     pending_incidents = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_incident ir WHERE ir.status IN (0, 1) AND ir.is_deleted = 0{iwhere}",
+        f"SELECT COUNT(*) FROM `admin`.t_admin_incident ir WHERE ir.status IN (0, 1) AND ir.is_deleted = 0{iwhere}",
         *iargs,
     )
 
     # 在职医师数
     pwhere, pargs = _org_where("p", org_id, 1)
     active_physicians = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_physician p WHERE p.status = 1 AND p.is_deleted = 0{pwhere}",
+        f"SELECT COUNT(*) FROM `admin`.t_admin_physician p WHERE p.status = 1 AND p.is_deleted = 0{pwhere}",
         *pargs,
     )
 
     # 本月新增不良事件数
     monthly_incidents = await db.fetchval(
         f"""
-        SELECT COUNT(*) FROM t_admin_incident ir
+        SELECT COUNT(*) FROM `admin`.t_admin_incident ir
         WHERE ir.is_deleted = 0
-          AND DATE_TRUNC('month', ir.created_at) = DATE_TRUNC('month', CURRENT_DATE)
+          AND CAST(DATE_FORMAT(ir.created_at, '%Y-%m-01') AS DATE) = CAST(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') AS DATE)
           {iwhere}
         """,
         *iargs,
@@ -123,11 +123,11 @@ async def get_overview(req: DashboardOverviewQuery, user_id: int, role_code: str
     pass_rate_row = await db.fetchrow(
         f"""
         SELECT
-            COUNT(*) FILTER (WHERE result IS NOT NULL) AS total,
-            COUNT(*) FILTER (WHERE result = 1) AS passed
-        FROM t_admin_superv_rec sr
+            COALESCE(SUM(CASE WHEN result IS NOT NULL THEN 1 ELSE 0 END), 0) AS total,
+            COALESCE(SUM(CASE WHEN result = 1 THEN 1 ELSE 0 END), 0) AS passed
+        FROM `admin`.t_admin_superv_rec sr
         WHERE sr.is_deleted = 0
-          AND DATE_TRUNC('month', sr.check_date) = DATE_TRUNC('month', CURRENT_DATE)
+          AND CAST(DATE_FORMAT(sr.check_date, '%Y-%m-01') AS DATE) = CAST(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') AS DATE)
           {swhere}
         """,
         *sargs,
@@ -171,9 +171,9 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
             SELECT c.id, c.physician_id, p.name, p.physician_code,
                    ct.type_name AS credential_type_name,
                    c.apply_date, c.status
-            FROM t_admin_credential c
-            LEFT JOIN t_admin_physician p ON c.physician_id = p.id
-            LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
+            FROM `admin`.t_admin_credential c
+            LEFT JOIN `admin`.t_admin_physician p ON c.physician_id = p.id
+            LEFT JOIN `admin`.t_admin_cred_type ct ON c.credential_type = ct.type_code
             WHERE c.status = 0 AND c.is_deleted = 0{owhere}
             ORDER BY c.apply_date ASC
             LIMIT ${len(oargs) + 1}
@@ -199,11 +199,11 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
                    sr.check_date, sr.rectification_deadline,
                    CASE WHEN sr.rectification_deadline IS NOT NULL
                         AND sr.rectification_deadline < CURRENT_DATE THEN 1 ELSE 0 END AS is_overdue
-            FROM t_admin_superv_rec sr
-            LEFT JOIN t_admin_superv_plan sp ON sr.plan_id = sp.id
-            LEFT JOIN t_admin_physician p ON sr.physician_id = p.id
+            FROM `admin`.t_admin_superv_rec sr
+            LEFT JOIN `admin`.t_admin_superv_plan sp ON sr.plan_id = sp.id
+            LEFT JOIN `admin`.t_admin_physician p ON sr.physician_id = p.id
             WHERE sr.status = 2 AND sr.is_deleted = 0{swhere}
-            ORDER BY sr.rectification_deadline ASC NULLS LAST
+            ORDER BY (sr.rectification_deadline IS NULL), sr.rectification_deadline ASC
             LIMIT ${len(sargs) + 1}
             """,
             *sargs, limit,
@@ -224,7 +224,7 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
         rows = await db.fetch(
             f"""
             SELECT id, report_no, incident_type, incident_level, occur_time, created_at
-            FROM t_admin_incident ir
+            FROM `admin`.t_admin_incident ir
             WHERE ir.status IN (0, 1) AND ir.is_deleted = 0{iwhere}
             ORDER BY ir.incident_level DESC, ir.created_at ASC
             LIMIT ${len(iargs) + 1}
@@ -246,8 +246,8 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
         rows = await db.fetch(
             """
             SELECT c.id, ct.type_name, c.apply_date, c.status, c.status AS status_code
-            FROM t_admin_credential c
-            LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
+            FROM `admin`.t_admin_credential c
+            LEFT JOIN `admin`.t_admin_cred_type ct ON c.credential_type = ct.type_code
             WHERE c.created_by = $1 AND c.is_deleted = 0
             ORDER BY c.apply_date DESC
             LIMIT $2
@@ -286,16 +286,16 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
                    c.expiry_date,
                    CASE
                        WHEN c.expiry_date < CURRENT_DATE THEN 'expired'
-                       WHEN c.expiry_date <= CURRENT_DATE + INTERVAL '7 days' THEN 'urgent'
-                       WHEN c.expiry_date <= CURRENT_DATE + INTERVAL '30 days' THEN 'warning'
+                       WHEN c.expiry_date <= CURRENT_DATE + INTERVAL 7 DAY THEN 'urgent'
+                       WHEN c.expiry_date <= CURRENT_DATE + INTERVAL 30 DAY THEN 'warning'
                        ELSE 'notice'
                    END AS severity
-            FROM t_admin_credential c
-            LEFT JOIN t_admin_physician p ON c.physician_id = p.id
-            LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
+            FROM `admin`.t_admin_credential c
+            LEFT JOIN `admin`.t_admin_physician p ON c.physician_id = p.id
+            LEFT JOIN `admin`.t_admin_cred_type ct ON c.credential_type = ct.type_code
             WHERE c.status = 1 AND c.is_deleted = 0
               AND c.expiry_date IS NOT NULL
-              AND c.expiry_date <= CURRENT_DATE + INTERVAL '90 days'{owhere}
+              AND c.expiry_date <= CURRENT_DATE + INTERVAL 90 DAY{owhere}
             ORDER BY c.expiry_date ASC
             LIMIT ${len(oargs) + 1}
             """,
@@ -322,9 +322,9 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
             f"""
             SELECT sr.id, sp.plan_name, p.name,
                    sr.rectification_deadline, sr.check_date
-            FROM t_admin_superv_rec sr
-            LEFT JOIN t_admin_superv_plan sp ON sr.plan_id = sp.id
-            LEFT JOIN t_admin_physician p ON sr.physician_id = p.id
+            FROM `admin`.t_admin_superv_rec sr
+            LEFT JOIN `admin`.t_admin_superv_plan sp ON sr.plan_id = sp.id
+            LEFT JOIN `admin`.t_admin_physician p ON sr.physician_id = p.id
             WHERE sr.status = 2 AND sr.is_deleted = 0
               AND sr.rectification_deadline IS NOT NULL
               AND sr.rectification_deadline < CURRENT_DATE{swhere}
@@ -350,7 +350,7 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
         rows = await db.fetch(
             f"""
             SELECT id, report_no, incident_type, incident_level, occur_time, created_at
-            FROM t_admin_incident ir
+            FROM `admin`.t_admin_incident ir
             WHERE ir.status IN (0, 1) AND ir.is_deleted = 0 AND ir.incident_level >= 2{iwhere}
             ORDER BY ir.incident_level DESC, ir.created_at DESC
             LIMIT ${len(iargs) + 1}
@@ -411,10 +411,10 @@ async def global_search(req: GlobalSearchQuery) -> dict:
             """
             SELECT p.id, p.name, p.physician_code,
                    p.title_code, p.status, d.dept_name
-            FROM t_admin_physician p
+            FROM `admin`.t_admin_physician p
             LEFT JOIN department d ON p.dept_id = d.id
             WHERE p.is_deleted = 0
-              AND (p.name ILIKE $1 OR p.physician_code ILIKE $1)
+              AND (p.name LIKE $1 OR p.physician_code LIKE $1)
             ORDER BY p.name
             LIMIT $2
             """,
@@ -440,7 +440,7 @@ async def global_search(req: GlobalSearchQuery) -> dict:
             SELECT id, dept_code, dept_name, category, parent_id
             FROM department
             WHERE is_deleted = 0
-              AND (dept_name ILIKE $1 OR dept_code ILIKE $1)
+              AND (dept_name LIKE $1 OR dept_code LIKE $1)
             ORDER BY dept_name
             LIMIT $2
             """,
@@ -462,9 +462,9 @@ async def global_search(req: GlobalSearchQuery) -> dict:
         rows = await db.fetch(
             """
             SELECT id, title, doc_code, category, version
-            FROM t_admin_policy
+            FROM `admin`.t_admin_policy
             WHERE is_deleted = 0 AND is_active = 1
-              AND (title ILIKE $1 OR doc_code ILIKE $1 OR content ILIKE $1)
+              AND (title LIKE $1 OR doc_code LIKE $1 OR content LIKE $1)
             ORDER BY updated_at DESC
             LIMIT $2
             """,
@@ -492,7 +492,7 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
 
     # 在职医师总数
     total_physicians = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_physician p WHERE p.status = 1 AND p.is_deleted = 0{owhere}",
+        f"SELECT COUNT(*) FROM `admin`.t_admin_physician p WHERE p.status = 1 AND p.is_deleted = 0{owhere}",
         *oargs,
     )
 
@@ -501,10 +501,10 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
     credential_row = await db.fetchrow(
         f"""
         SELECT
-            COUNT(*) FILTER (WHERE status = 1 AND is_deleted = 0) AS total_valid,
-            COUNT(*) FILTER (WHERE status = 1 AND is_deleted = 0
-                AND expiry_date IS NOT NULL AND expiry_date < CURRENT_DATE) AS expired
-        FROM t_admin_credential c
+            COALESCE(SUM(CASE WHEN status = 1 AND is_deleted = 0 THEN 1 ELSE 0 END), 0) AS total_valid,
+            COALESCE(SUM(CASE WHEN status = 1 AND is_deleted = 0
+                AND expiry_date IS NOT NULL AND expiry_date < CURRENT_DATE THEN 1 ELSE 0 END), 0) AS expired
+        FROM `admin`.t_admin_credential c
         WHERE 1=1{cwhere}
         """,
         *cargs,
@@ -521,11 +521,11 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
     pass_rate_row = await db.fetchrow(
         f"""
         SELECT
-            COUNT(*) FILTER (WHERE result IS NOT NULL) AS total,
-            COUNT(*) FILTER (WHERE result = 1) AS passed
-        FROM t_admin_superv_rec sr
+            COALESCE(SUM(CASE WHEN result IS NOT NULL THEN 1 ELSE 0 END), 0) AS total,
+            COALESCE(SUM(CASE WHEN result = 1 THEN 1 ELSE 0 END), 0) AS passed
+        FROM `admin`.t_admin_superv_rec sr
         WHERE sr.is_deleted = 0
-          AND DATE_TRUNC('month', sr.check_date) = DATE_TRUNC('month', CURRENT_DATE){swhere}
+          AND CAST(DATE_FORMAT(sr.check_date, '%Y-%m-01') AS DATE) = CAST(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') AS DATE){swhere}
         """,
         *sargs,
     )
@@ -538,12 +538,12 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
     credential_alerts = await db.fetchrow(
         f"""
         SELECT
-            COUNT(*) FILTER (WHERE expiry_date < CURRENT_DATE) AS urgent,
-            COUNT(*) FILTER (WHERE expiry_date >= CURRENT_DATE
-                AND expiry_date <= CURRENT_DATE + INTERVAL '30 days') AS warning,
-            COUNT(*) FILTER (WHERE expiry_date > CURRENT_DATE + INTERVAL '30 days'
-                AND expiry_date <= CURRENT_DATE + INTERVAL '90 days') AS notice
-        FROM t_admin_credential c
+            COALESCE(SUM(CASE WHEN expiry_date < CURRENT_DATE THEN 1 ELSE 0 END), 0) AS urgent,
+            COALESCE(SUM(CASE WHEN expiry_date >= CURRENT_DATE
+                AND expiry_date <= CURRENT_DATE + INTERVAL 30 DAY THEN 1 ELSE 0 END), 0) AS warning,
+            COALESCE(SUM(CASE WHEN expiry_date > CURRENT_DATE + INTERVAL 30 DAY
+                AND expiry_date <= CURRENT_DATE + INTERVAL 90 DAY THEN 1 ELSE 0 END), 0) AS notice
+        FROM `admin`.t_admin_credential c
         WHERE c.status = 1 AND c.is_deleted = 0 AND c.expiry_date IS NOT NULL{cwhere}
         """,
         *cargs,
@@ -554,13 +554,13 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
     incident_trend = await db.fetch(
         f"""
         SELECT
-            DATE_TRUNC('month', occur_time) AS month,
+            CAST(DATE_FORMAT(occur_time, '%Y-%m-01') AS DATE) AS month,
             COUNT(*) AS count,
-            COUNT(*) FILTER (WHERE incident_level >= 3) AS severe_count
-        FROM t_admin_incident ir
+            COALESCE(SUM(CASE WHEN incident_level >= 3 THEN 1 ELSE 0 END), 0) AS severe_count
+        FROM `admin`.t_admin_incident ir
         WHERE ir.is_deleted = 0
-          AND occur_time >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '5 months'{iwhere}
-        GROUP BY DATE_TRUNC('month', occur_time)
+          AND occur_time >= CAST(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') AS DATE) - INTERVAL 5 MONTH{iwhere}
+        GROUP BY CAST(DATE_FORMAT(occur_time, '%Y-%m-01') AS DATE)
         ORDER BY month ASC
         """,
         *iargs,
@@ -572,20 +572,20 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
         SELECT
             d.id AS dept_id,
             d.dept_name,
-            COUNT(sr.id) FILTER (WHERE sr.result IS NOT NULL) AS total_checks,
-            COUNT(sr.id) FILTER (WHERE sr.result = 1) AS passed_checks,
-            CASE WHEN COUNT(sr.id) FILTER (WHERE sr.result IS NOT NULL) > 0
+            SUM(CASE WHEN sr.result IS NOT NULL THEN 1 ELSE 0 END) AS total_checks,
+            SUM(CASE WHEN sr.result = 1 THEN 1 ELSE 0 END) AS passed_checks,
+            CASE WHEN SUM(CASE WHEN sr.result IS NOT NULL THEN 1 ELSE 0 END) > 0
                  THEN ROUND(
-                    COUNT(sr.id) FILTER (WHERE sr.result = 1)::NUMERIC
-                    / COUNT(sr.id) FILTER (WHERE sr.result IS NOT NULL) * 100, 2
+                    SUM(CASE WHEN sr.result = 1 THEN 1 ELSE 0 END)
+                    / SUM(CASE WHEN sr.result IS NOT NULL THEN 1 ELSE 0 END) * 100, 2
                  )
                  ELSE 0
             END AS pass_rate
         FROM department d
-        LEFT JOIN t_admin_superv_rec sr ON sr.dept_id = d.id AND sr.is_deleted = 0{swhere}
+        LEFT JOIN `admin`.t_admin_superv_rec sr ON sr.dept_id = d.id AND sr.is_deleted = 0{swhere}
         WHERE d.is_deleted = 0 AND d.status = 1{owhere.replace('p.', 'd.')}
         GROUP BY d.id, d.dept_name
-        HAVING COUNT(sr.id) FILTER (WHERE sr.result IS NOT NULL) > 0
+        HAVING SUM(CASE WHEN sr.result IS NOT NULL THEN 1 ELSE 0 END) > 0
         ORDER BY pass_rate DESC
         LIMIT 10
         """,
@@ -596,14 +596,14 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
     core_system_trend = await db.fetch(
         f"""
         SELECT
-            DATE_TRUNC('month', check_date) AS month,
+            CAST(DATE_FORMAT(check_date, '%Y-%m-01') AS DATE) AS month,
             sp.check_type,
             COUNT(*) AS count
-        FROM t_admin_superv_rec sr
-        LEFT JOIN t_admin_superv_plan sp ON sr.plan_id = sp.id
+        FROM `admin`.t_admin_superv_rec sr
+        LEFT JOIN `admin`.t_admin_superv_plan sp ON sr.plan_id = sp.id
         WHERE sr.is_deleted = 0
-          AND sr.check_date >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '5 months'{swhere}
-        GROUP BY DATE_TRUNC('month', check_date), sp.check_type
+          AND sr.check_date >= CAST(DATE_FORMAT(CURRENT_DATE, '%Y-%m-01') AS DATE) - INTERVAL 5 MONTH{swhere}
+        GROUP BY CAST(DATE_FORMAT(check_date, '%Y-%m-01') AS DATE), sp.check_type
         ORDER BY month ASC, sp.check_type
         """,
         *sargs,

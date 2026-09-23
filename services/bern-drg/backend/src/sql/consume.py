@@ -22,19 +22,25 @@ async def my_tasks(db, service: str):
 
 async def claim_triggered(db, service: str):
     """认领界面手动触发（trigger_requested 置零并返回任务）。"""
-    return await db.fetch(
-        """
-        UPDATE datafront.df_consume_task
-        SET trigger_requested=0, updated_at=now(), version=version+1
-        WHERE id IN (
-            SELECT id FROM datafront.df_consume_task
+    async with db.transaction() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, task_code FROM datafront.df_consume_task
             WHERE consumer_service=$1 AND enabled=1 AND trigger_requested=1
             FOR UPDATE SKIP LOCKED
+            """,
+            service,
         )
-        RETURNING id, task_code
-        """,
-        service,
-    )
+        if rows:
+            ids = [r["id"] for r in rows]
+            ph = ", ".join(f"${i+1}" for i in range(len(ids)))
+            await conn.execute(
+                f"UPDATE datafront.df_consume_task "
+                f"SET trigger_requested=0, updated_at=NOW(), version=version+1 "
+                f"WHERE id IN ({ph})",
+                *ids,
+            )
+        return rows
 
 
 async def depends_ok(db, sync_task_code: str) -> bool:
@@ -61,13 +67,14 @@ def _today():
 
 
 async def create_batch(db, *, task_id: int, trigger_type: str):
-    return await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO datafront.df_batch (task_type, task_id, trigger_type)
-        VALUES ('consume', $1, $2) RETURNING id
+        VALUES ('consume', $1, $2)
         """,
         task_id, trigger_type,
     )
+    return {"id": new_id}
 
 
 async def finish_batch(db, *, batch_id, status, rows, duration_ms, error):
@@ -110,9 +117,9 @@ async def set_state(db, *, task_code, watermark, rows_total):
         """
         INSERT INTO drg.t_drg_consume_state (task_code, watermark_value, rows_processed)
         VALUES ($1, $2, $3)
-        ON CONFLICT (task_code) DO UPDATE
-        SET watermark_value=EXCLUDED.watermark_value, rows_processed=EXCLUDED.rows_processed,
-            updated_at=now()
+        ON DUPLICATE KEY UPDATE
+            watermark_value=VALUES(watermark_value), rows_processed=VALUES(rows_processed),
+            updated_at=NOW()
         """,
         task_code, watermark, rows_total,
     )
@@ -120,7 +127,7 @@ async def set_state(db, *, task_code, watermark, rows_total):
 
 # ---------- 业务跑批：drg_case_batch（ods_ba → t_drg_mr 核心字段） ----------
 
-# 首批核心字段映射（t_drg_mr 中文列 ↔ ods_ba 源列），列集以 pg_catalog 实际存在为准动态收敛
+# 首批核心字段映射（t_drg_mr 中文列 ↔ ods_ba 源列），列集以 information_schema 实际存在为准动态收敛
 MR_COLUMN_MAP: dict[str, str] = {
     "组织机构代码": "jgbm",
     "医疗机构名称": "ybjg",
@@ -172,10 +179,8 @@ async def mr_columns(db) -> set[str]:
     """t_drg_mr 实际列集（动态收敛映射，防 baseline 列名漂移）。"""
     rows = await db.fetch(
         """
-        SELECT a.attname FROM pg_attribute a
-        JOIN pg_class c ON c.oid=a.attrelid
-        JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='drg' AND c.relname='t_drg_mr' AND a.attnum>0 AND NOT a.attisdropped
+        SELECT column_name AS attname FROM information_schema.columns
+        WHERE table_schema='drg' AND table_name='t_drg_mr'
         """
     )
     return {r["attname"] for r in rows}
@@ -185,23 +190,23 @@ async def fetch_ba_increment(db, cols_sql: str, watermark: str | None, limit: in
     return await db.fetch(
         f"""
         SELECT synced_at, bah, {cols_sql} FROM datafront.ods_ba
-        WHERE org_id=1 AND is_revoked=0 AND synced_at > $1::timestamptz
-        ORDER BY _id LIMIT {int(limit)}
+        WHERE org_id=1 AND is_revoked=0 AND synced_at > $1
+        ORDER BY synced_at, _id LIMIT {int(limit)}
         """,
-        watermark,
+        watermark or '1970-01-01',
     )
 
 
 async def replace_mr_row(db, zh_cols: list[str], values: list):
     """整行替换（t_drg_mr 无业务唯一键，按病案号 delete+insert 保证幂等）。"""
-    quoted = ", ".join(f'"{c}"' for c in zh_cols)
+    quoted = ", ".join(f"`{c}`" for c in zh_cols)
     ph = ", ".join(f"${i+3}" for i in range(len(zh_cols)))
-    async with db.transaction():
-        await db.execute(
-            'DELETE FROM drg.t_drg_mr WHERE "病案号"=$1 AND COALESCE(is_deleted,0)=0',
+    async with db.transaction() as conn:
+        await conn.execute(
+            'DELETE FROM drg.t_drg_mr WHERE `病案号`=$1 AND COALESCE(is_deleted,0)=0',
             values[0],
         )
-        await db.execute(
+        await conn.execute(
             f'INSERT INTO drg.t_drg_mr ({quoted}) VALUES ({ph})',
             *values,
         )
@@ -217,9 +222,9 @@ async def upsert_dept_dict(db) -> int:
         SELECT ksdm, COALESCE(NULLIF(kscode_v,''), ksdm), '临床', 'data-front:DICT_DEPT'
         FROM datafront.ods_dict_dept
         WHERE org_id=1 AND ksdm IS NOT NULL
-        ON CONFLICT (dept_code) DO UPDATE
-        SET dept_name=EXCLUDED.dept_name, source_note=EXCLUDED.source_note,
-            updated_at=now(), is_deleted=0
+        ON DUPLICATE KEY UPDATE
+            dept_name=VALUES(dept_name), source_note=VALUES(source_note),
+            updated_at=NOW(), is_deleted=0
         """
     )
 

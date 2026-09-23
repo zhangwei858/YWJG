@@ -20,12 +20,12 @@ SELECT p.id, p.physician_code, p.practitioner_no, p.name, p.gender,
        ) AS active_credential_count,
        (SELECT COUNT(*) FROM t_admin_phys_title_log l
         WHERE l.physician_id = p.id
-          AND EXTRACT(YEAR FROM l.created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+          AND YEAR(l.created_at) = YEAR(CURRENT_DATE)
           AND l.is_deleted = 0
        ) AS title_change_count_this_year,
        p.created_at, p.updated_at, p.org_id
 FROM t_admin_physician p
-LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`department` d ON p.dept_id = d.id AND d.is_deleted = 0
 WHERE p.is_deleted = 0
 """
 
@@ -36,7 +36,7 @@ WHERE p.is_deleted = 0
 
 # 条件片段（service 层按需追加，参数顺序由 args 列表保证）
 PHYSICIAN_FILTER_KEYWORD = (
-    " AND (p.name ILIKE $%d OR p.physician_code ILIKE $%d OR p.practitioner_no ILIKE $%d) "
+    " AND (p.name LIKE $%d OR p.physician_code LIKE $%d OR p.practitioner_no LIKE $%d) "
 )
 PHYSICIAN_FILTER_DEPT = " AND p.dept_id = $%d "
 PHYSICIAN_FILTER_TITLE = " AND p.title_code = $%d "
@@ -56,7 +56,7 @@ SELECT p.id, p.physician_code, p.practitioner_no, p.name, p.gender,
        p.practice_location, p.photo_url, p.status, p.hire_date, p.leave_date,
        p.created_at, p.updated_at
 FROM t_admin_physician p
-LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`department` d ON p.dept_id = d.id AND d.is_deleted = 0
 WHERE p.id = $1 AND p.is_deleted = 0
 """
 
@@ -96,11 +96,10 @@ INSERT INTO t_admin_physician (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18, $19
 )
-RETURNING id, physician_code
 """
 
 # 状态变更（调用数据库函数）
-PHYSICIAN_CHANGE_STATUS = "SELECT fn_change_physician_status($1, $2, $3, $4)"
+PHYSICIAN_CHANGE_STATUS = "SELECT `public`.`fn_change_physician_status`($1, $2, $3, $4)"
 
 # 软删除
 PHYSICIAN_SOFT_DELETE = """
@@ -114,14 +113,12 @@ INSERT INTO t_admin_phys_edu (
     physician_id, education_level, school, major, degree,
     start_date, graduate_date, is_primary
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id
 """
 EDUCATION_UPDATE = """
 UPDATE t_admin_phys_edu
 SET education_level=$2, school=$3, major=$4, degree=$5,
     start_date=$6, graduate_date=$7, is_primary=$8, updated_at=NOW()
 WHERE id=$1 AND physician_id=$9 AND is_deleted=0
-RETURNING id
 """
 EDUCATION_SOFT_DELETE = """
 UPDATE t_admin_phys_edu SET is_deleted=1, updated_at=NOW()
@@ -129,7 +126,7 @@ WHERE id=$1 AND physician_id=$2 AND is_deleted=0
 """
 
 # 自动工号
-PHYSICIAN_GENERATE_CODE = "SELECT fn_generate_physician_code()"
+PHYSICIAN_GENERATE_CODE = "SELECT `public`.`fn_generate_physician_code`()"
 
 # 导出（不分页，限制最大 5000 行）
 PHYSICIAN_EXPORT_SELECT = """
@@ -139,7 +136,7 @@ SELECT p.physician_code, p.practitioner_no, p.name, p.gender,
        p.practice_location, p.status AS physician_status,
        p.hire_date, p.leave_date
 FROM t_admin_physician p
-LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`department` d ON p.dept_id = d.id AND d.is_deleted = 0
 WHERE p.is_deleted = 0
 """
 PHYSICIAN_EXPORT_LIMIT = " LIMIT 5000"

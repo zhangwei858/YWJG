@@ -3,11 +3,13 @@ name: CI
 # 医务监管系统 CI：
 #   frontend-build ：6 个前端 workspace + @ywjg/shared 共享包全量构建（TS 类型检查 + vite 打包）
 #   backend-smoke ：6 个后端依赖安装 + 全量编译 + FastAPI 应用导入冒烟（无需数据库）
+#   mysql-selfcheck：起一个 MySQL 8.0 服务容器，落地基线后跑三级 SQL 自检
+#                    （基线校验 / 532 条静态语句 PREPARE / 只读函数运行时扫掠）
 #   qa-tests      ：针对已运行服务栈的 API 测试（手动触发，需 self-hosted runner）
 #
 # qa-tests 说明：qa-tests/api 面向 localhost:8001-8006 的运行栈，
 # 需在装有服务栈的 self-hosted runner（标签 ywjg-dev）上手动触发；
-# GitHub 托管 runner 无数据库与种子数据，故不自动运行。
+# GitHub 托管 runner 无种子数据，故不自动运行。
 
 on:
   push:
@@ -74,8 +76,8 @@ jobs:
         working-directory: services/${{ matrix.service }}/backend
         env:
           DB_HOST: localhost
-          DB_PORT: "5432"
-          DB_NAME: ci_stub
+          DB_PORT: "3306"
+          DB_NAME: public
           DB_USER: ci_stub
           DB_PASSWORD: ci_stub
           REDIS_ENABLED: "false"
@@ -85,6 +87,60 @@ jobs:
           assert app.routes, "应用未注册任何路由"
           print("IMPORT_OK routes:", len(app.routes))
           PY
+
+  mysql-selfcheck:
+    name: MySQL 基线与 SQL 方言自检
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root
+          MYSQL_DATABASE: public
+        ports:
+          - 3306:3306
+        # log_bin_trust_function_creators：不开则建函数/触发器报 1418（基线里有 151 个触发器）
+        # 排序规则与会话时区必须和生产一致，否则"本地过、CI 挂"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+          --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+          --default-time-zone=+08:00 --log-bin-trust-function-creators=1
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_NAME: public
+      DB_USER: root
+      DB_PASSWORD: ci_root
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安装共享包与六个后端依赖
+        run: |
+          pip install packages/shared-python
+          for s in cooperation-main uaca-pre quota administration bern-drg data-front; do
+            pip install -r "services/$s/backend/requirements.txt"
+          done
+
+      - name: Schema 所有权检查（静态扫描，不连库）
+        run: python qa-tests/schema_check.py
+
+      - name: 落地基线（建五个域库 + 表/视图/索引/触发器/例程）
+        run: python tools/mysql-migration/apply_baselines.py --reset --yes
+
+      - name: 基线自检（结构、覆盖对账、视图、种子、例程、审计、迁移历史、跨库）
+        run: python tools/mysql-migration/verify_baselines.py
+
+      - name: 静态 SQL 自检（AST 取字面量 SQL 交服务端 PREPARE）
+        run: python tools/mysql-migration/check_service_sql.py --show 40
+
+      - name: 动态 SQL 运行时扫掠（真调各服务只读函数）
+        run: python tools/mysql-migration/sweep_read_paths.py --show 60
 
   qa-tests:
     name: qa-tests（API 认证与接口正确性）

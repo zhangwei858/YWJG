@@ -34,8 +34,8 @@ async def get_stats(
         f"""
         SELECT
             drug_category,
-            ROUND(AVG(usage_rate)::numeric, 1) as avg_usage,
-            ROUND(AVG(ddd_value)::numeric, 1) as avg_ddd,
+            ROUND(AVG(usage_rate), 1) as avg_usage,
+            ROUND(AVG(ddd_value), 1) as avg_ddd,
             SUM(audit_count) as total_audit,
             SUM(unreasonable_count) as total_unreasonable,
             ROUND(SUM(unreasonable_count)*100.0/NULLIF(SUM(audit_count), 0), 1) as unreasonable_rate
@@ -104,9 +104,9 @@ async def list_cases(
             du.status,
             d.dept_name
         FROM t_admin_drug_usage du
-        JOIN department d ON d.id = du.department_id AND d.is_deleted = 0
+        JOIN `public`.`department` d ON d.id = du.department_id AND d.is_deleted = 0
         {where}
-        ORDER BY du."{sort_field}" {sort_dir}
+        ORDER BY du.`{sort_field}` {sort_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
         """,
         *args,

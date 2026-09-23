@@ -66,21 +66,20 @@ async def apply_credential(req: CredentialApply, applicant_id: int) -> dict:
 
     # 4. 生成申请单号
     apply_no = await db.fetchval(
-        "SELECT fn_generate_credential_no($1)", req.credential_type
+        "SELECT `public`.`fn_generate_credential_no`($1)", req.credential_type
     )
 
     # 5. 创建申请记录（status=0 待审批）
     async with db.transaction() as conn:
         await db.set_user_context(conn, applicant_id, None, "credential")
         # 查询操作者的 org_id
-        org_id = await db.fetchval("SELECT org_id FROM sys_user WHERE id = $1", applicant_id)
-        row = await conn.fetchrow(
+        org_id = await db.fetchval("SELECT org_id FROM `public`.`sys_user` WHERE id = $1", applicant_id)
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_credential (
                 apply_no, physician_id, credential_type, credential_subtype,
                 scope, status, org_id, apply_date, created_by, updated_by
             ) VALUES ($1, $2, $3, $4, $5, 0, $6, NOW(), $7, $7)
-            RETURNING id, apply_no
             """,
             apply_no, req.physician_id, req.credential_type,
             req.credential_subtype, req.scope, org_id, applicant_id,
@@ -88,10 +87,10 @@ async def apply_credential(req: CredentialApply, applicant_id: int) -> dict:
 
     logger.info(
         "资质申请提交: id=%s apply_no=%s physician=%s type=%s",
-        row["id"], apply_no, req.physician_id, req.credential_type,
+        new_id, apply_no, req.physician_id, req.credential_type,
     )
     return {
-        "credential_id": row["id"],
+        "credential_id": new_id,
         "apply_no": apply_no,
         "status": 0,
     }
@@ -254,7 +253,7 @@ async def list_credentials(req: CredentialQuery, org_id: int | None = None) -> d
         args.append(req.status)
         idx += 1
     if req.keyword:
-        where += f" AND (p.name ILIKE ${idx} OR p.physician_code ILIKE ${idx} OR c.apply_no ILIKE ${idx})"
+        where += f" AND (p.name LIKE ${idx} OR p.physician_code LIKE ${idx} OR c.apply_no LIKE ${idx})"
         args.append(f"%{req.keyword}%")
         idx += 1
 
@@ -278,7 +277,7 @@ async def list_credentials(req: CredentialQuery, org_id: int | None = None) -> d
                c.revoked_reason, c.revoked_at, c.created_at
         FROM t_admin_credential c
         JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON p.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY c.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -366,7 +365,7 @@ async def my_pending_tasks() -> list[dict]:
                c.scope, c.apply_date, c.created_by
         FROM t_admin_credential c
         JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON p.dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
         WHERE c.status = 0 AND c.is_deleted = 0
         ORDER BY c.apply_date ASC
@@ -394,17 +393,17 @@ async def my_pending_tasks() -> list[dict]:
 # =====================================================
 async def get_expiry_alerts(alert_level: Optional[int] = None) -> dict:
     """查询资质到期预警列表。"""
-    where = ""
-    args: list[Any] = []
+    # alert_level 是 SELECT 别名，MySQL 不能在 WHERE 引用，套派生表过滤
     if alert_level is not None:
-        where += f" AND alert_level = ${len(args) + 1}"
-        args.append(alert_level)
-
-    rows = await db.fetch(
-        f"{cred_sql.CREDENTIAL_EXPIRY_LIST} {where} ORDER BY expiry_date ASC" if where
-        else cred_sql.CREDENTIAL_EXPIRY_LIST + " ORDER BY expiry_date ASC",
-        *args,
-    )
+        rows = await db.fetch(
+            f"SELECT * FROM ({cred_sql.CREDENTIAL_EXPIRY_LIST}) x "
+            "WHERE x.alert_level = $1 ORDER BY x.expiry_date ASC",
+            alert_level,
+        )
+    else:
+        rows = await db.fetch(
+            cred_sql.CREDENTIAL_EXPIRY_LIST + " ORDER BY expiry_date ASC"
+        )
     items = [
         {
             "credential_id": r["credential_id"],

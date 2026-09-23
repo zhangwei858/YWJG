@@ -51,6 +51,7 @@ async def handle_alert(
         alert_id=alert_id,
         handler=req.handler,
         status=req.status,
+        user_id=user.user_id,
     )
     if not handled:
         from ...core.exceptions import NotFoundError

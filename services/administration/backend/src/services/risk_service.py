@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..core.exceptions import NotFoundError
+from ..core.exceptions import NotFoundError, ValidationError
 from ..database import db
 from ..schemas.risk import RiskRuleCreate, RiskRuleUpdate, RiskRuleQuery, RiskAlertQuery, RiskAlertHandle
 from ..sql import risk_alerts as sql_risk
@@ -20,16 +20,16 @@ ALERT_STATUS_MAP = {0: "待处理", 1: "已处理", 2: "已忽略"}
 
 async def list_rules(req: RiskRuleQuery) -> dict:
     """分页查询规则列表。"""
-    where_parts = []
+    where_parts = ["r.is_deleted = 0"]
     args: list[Any] = []
     if req.rule_category:
-        where_parts.append("r.rule_category = $%d")
         args.append(req.rule_category)
+        where_parts.append(f"r.rule_category = ${len(args)}")
     if req.is_active is not None:
-        where_parts.append("r.is_active = $%d")
         args.append(req.is_active)
+        where_parts.append(f"r.is_active = ${len(args)}")
 
-    where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else "WHERE 1=1"
+    where_sql = "WHERE " + " AND ".join(where_parts)
     offset = (req.page - 1) * req.page_size
 
     total = await db.fetchval(sql_risk.RULE_COUNT % {"where": where_sql}, *args)
@@ -48,20 +48,20 @@ async def list_rules(req: RiskRuleQuery) -> dict:
 async def create_rule(req: RiskRuleCreate, user_id: int) -> dict:
     """创建预警规则。"""
     async with db.transaction() as conn:
-        row = await conn.fetchrow(
+        await db.set_user_context(conn, user_id, None, "t_admin_risk_rule")
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_risk_rule (
                 rule_code, rule_name, rule_category, trigger_condition,
                 alert_level, notify_roles, is_active, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            RETURNING id
             """,
             req.rule_code, req.rule_name, req.rule_category,
             req.trigger_condition, req.alert_level,
             req.notify_roles, req.is_active, user_id,
         )
-    logger.info("创建风险预警规则: id=%s code=%s name=%s operator=%s", row["id"], req.rule_code, req.rule_name, user_id)
-    return await get_rule(row["id"])
+    logger.info("创建风险预警规则: id=%s code=%s name=%s operator=%s", new_id, req.rule_code, req.rule_name, user_id)
+    return await get_rule(new_id)
 
 
 async def update_rule(rule_id: int, req: RiskRuleUpdate, user_id: int) -> dict:
@@ -87,7 +87,9 @@ async def update_rule(rule_id: int, req: RiskRuleUpdate, user_id: int) -> dict:
     set_clauses.append(f"updated_at = NOW()")
 
     sql = f"UPDATE t_admin_risk_rule SET {', '.join(set_clauses)} WHERE id = $1 AND is_deleted = 0"
-    await db.execute(sql, *args)
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_risk_rule")
+        await conn.execute(sql, *args)
     logger.info("更新风险预警规则: id=%s operator=%s", rule_id, user_id)
     return await get_rule(rule_id)
 
@@ -97,10 +99,12 @@ async def delete_rule(rule_id: int, user_id: int) -> None:
     existing = await get_rule(rule_id)
     if not existing:
         raise NotFoundError("规则不存在")
-    await db.execute(
-        "UPDATE t_admin_risk_rule SET is_deleted = 1, updated_by = $2 WHERE id = $1",
-        rule_id, user_id,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_risk_rule")
+        await conn.execute(
+            "UPDATE t_admin_risk_rule SET is_deleted = 1, updated_by = $2 WHERE id = $1 AND is_deleted = 0",
+            rule_id, user_id,
+        )
     logger.info("删除风险预警规则: id=%s operator=%s", rule_id, user_id)
 
 
@@ -114,19 +118,19 @@ async def get_rule(rule_id: int) -> dict:
 
 async def list_alerts(req: RiskAlertQuery) -> dict:
     """分页查询预警记录。"""
-    where_parts = []
+    where_parts = ["a.is_deleted = 0"]
     args: list[Any] = []
     if req.rule_id is not None:
-        where_parts.append("a.rule_id = $%d")
         args.append(req.rule_id)
+        where_parts.append(f"a.rule_id = ${len(args)}")
     if req.status is not None:
-        where_parts.append("a.status = $%d")
         args.append(req.status)
+        where_parts.append(f"a.status = ${len(args)}")
     if req.alert_level is not None:
-        where_parts.append("a.alert_level = $%d")
         args.append(req.alert_level)
+        where_parts.append(f"a.alert_level = ${len(args)}")
 
-    where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else "WHERE 1=1"
+    where_sql = "WHERE " + " AND ".join(where_parts)
     offset = (req.page - 1) * req.page_size
 
     total = await db.fetchval(sql_risk.ALERT_COUNT % {"where": where_sql}, *args)
@@ -151,17 +155,19 @@ async def handle_alert(alert_id: int, req: RiskAlertHandle, user_id: int) -> dic
     if not existing:
         raise NotFoundError("预警记录不存在")
     if existing["status"] == 1:
-        raise RuntimeError("该预警已处理，无需重复操作")
+        raise ValidationError("该预警已处理，无需重复操作")
 
-    await db.execute(
-        """
-        UPDATE t_admin_risk_alert
-        SET status = 1, handled_by = $2, handled_at = NOW(),
-            handle_note = $3, updated_by = $4, updated_at = NOW()
-        WHERE id = $1
-        """,
-        alert_id, user_id, req.handle_note, user_id,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_risk_alert")
+        await conn.execute(
+            """
+            UPDATE t_admin_risk_alert
+            SET status = 1, handled_by = $2, handled_at = NOW(),
+                handle_note = $3, updated_at = NOW()
+            WHERE id = $1
+            """,
+            alert_id, user_id, req.handle_note,
+        )
     logger.info("处理风险预警: id=%s operator=%s", alert_id, user_id)
     return await get_alert(alert_id)
 
@@ -181,8 +187,8 @@ async def get_alert(alert_id: int) -> dict:
             u_handle.real_name AS handled_by_name
         FROM t_admin_risk_alert a
         LEFT JOIN t_admin_risk_rule r ON a.rule_id = r.id AND r.is_deleted = 0
-        LEFT JOIN sys_user u_real ON a.triggered_by = u_real.id AND u_real.is_deleted = 0
-        LEFT JOIN sys_user u_handle ON a.handled_by = u_handle.id AND u_handle.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u_real ON a.triggered_by = u_real.id AND u_real.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u_handle ON a.handled_by = u_handle.id AND u_handle.is_deleted = 0
         WHERE a.id = $1 AND a.is_deleted = 0
         """,
         alert_id,

@@ -206,18 +206,16 @@ async function handleImport(file: File): Promise<boolean> {
 }
 
 function handleExport() {
-  const params = new URLSearchParams()
+  const params: Record<string, string> = {}
   Object.entries(query).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && v !== '') params.append(k, String(v))
+    if (v !== undefined && v !== null && v !== '') params[k] = String(v)
   })
-  const token = localStorage.getItem('access_token') || ''
-  const url = `/api/v1/physicians/export?${params.toString()}`
-  // 通过 fetch 携带 token
-  fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-    .then((res) => res.blob())
+  // 走统一 request 实例：带 baseURL(/api/v1/admin)、token、401 静默刷新
+  request
+    .get('/physicians/export', { params, responseType: 'blob' })
     .then((blob) => {
       const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
+      a.href = URL.createObjectURL(blob as Blob)
       a.download = 'physicians.xlsx'
       a.click()
       URL.revokeObjectURL(a.href)

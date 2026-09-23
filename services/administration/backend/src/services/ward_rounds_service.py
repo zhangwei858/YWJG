@@ -30,7 +30,7 @@ async def get_stats(
         SELECT
             round_level,
             COUNT(*) as count,
-            ROUND(AVG(record_quality)::numeric, 1) as avg_quality,
+            ROUND(AVG(record_quality), 1) as avg_quality,
             SUM(CASE WHEN issues IS NOT NULL AND issues != '' THEN 1 ELSE 0 END) as issue_count
         FROM t_admin_ward_round
         {where}
@@ -70,7 +70,7 @@ async def list_cases(
         args.append(round_level)
         idx += 1
     if keyword:
-        where += f" AND (doctor_name ILIKE ${idx} OR issues ILIKE ${idx})"
+        where += f" AND (doctor_name LIKE ${idx} OR issues LIKE ${idx})"
         args.append(f"%{keyword}%")
         idx += 1
 
@@ -102,9 +102,9 @@ async def list_cases(
             wr.status,
             d.dept_name
         FROM t_admin_ward_round wr
-        JOIN department d ON d.id = wr.department_id AND d.is_deleted = 0
+        JOIN `public`.`department` d ON d.id = wr.department_id AND d.is_deleted = 0
         {where}
-        ORDER BY wr."{sort_field}" {sort_dir}
+        ORDER BY wr.`{sort_field}` {sort_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
         """,
         *args,

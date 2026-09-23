@@ -23,27 +23,27 @@ from ..database import db
 
 # ---------------------------------------------------------------- 公共 SQL 片段
 
-_DATE_GUARD = "mr.\"出院时间\" ~ '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$'"
+_DATE_GUARD = "mr.`出院时间` REGEXP '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$'"
 
 
 def _month_where(month_key: Optional[str]) -> tuple[str, list[Any]]:
     """月份过滤条件：month_key 形如 2023-06；None 表示全部期间。"""
     if month_key:
-        return (" AND to_char(to_date(mr.\"出院时间\", 'YYYY/MM/DD'), 'YYYY-MM') = $1",
+        return (" AND DATE_FORMAT(STR_TO_DATE(mr.`出院时间`, '%Y/%m/%d'), '%Y-%m') = $1",
                 [month_key])
     return "", []
 
 
 def _num(col: str) -> str:
     """费用/天数列转数值守卫（仅纯数字通过，脏数据置 NULL）。"""
-    return (f"CASE WHEN mr.\"{col}\" ~ '^[0-9]+(\\.[0-9]+)?$' "
-            f"THEN mr.\"{col}\"::numeric ELSE NULL END")
+    return (f"CASE WHEN mr.`{col}` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' "
+            f"THEN CAST(mr.`{col}` AS DECIMAL(20,6)) ELSE NULL END")
 
 
 async def get_report_months() -> list[dict]:
     """可用月份列表（供前端筛选器）。"""
     rows = await db.fetch(f"""
-        SELECT to_char(to_date(mr.\"出院时间\", 'YYYY/MM/DD'), 'YYYY-MM') AS month,
+        SELECT DATE_FORMAT(STR_TO_DATE(mr.`出院时间`, '%Y/%m/%d'), '%Y-%m') AS month,
                COUNT(*) AS cases
         FROM v_drg_mr_wide mr
         WHERE {_DATE_GUARD}
@@ -76,9 +76,9 @@ async def get_physician_capability(month_key: Optional[str] = None) -> dict:
     手术介入例数/次均手术治疗费/次均手术材料费/DRGs组数。"""
     where, args = _month_where(month_key)
     rows = await db.fetch(f"""
-        SELECT COALESCE(d.dept_name, '未知科室(' || mr.\"出院科别\" || ')') AS dept,
+        SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
                COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE COALESCE(mr.\"主要手术操作级别\", '-') <> '-') AS surgeries,
+               COALESCE(SUM(CASE WHEN COALESCE(mr.`主要手术操作级别`, '-') <> '-' THEN 1 ELSE 0 END), 0) AS surgeries,
                ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
                ROUND(AVG({_num('住院总费用')}), 2) AS avg_cost,
                ROUND(AVG({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')}), 2) AS avg_drug,
@@ -91,11 +91,11 @@ async def get_physician_capability(month_key: Optional[str] = None) -> dict:
                ROUND(AVG({_num('23.手术用一次性医用材料费')}), 2) AS avg_surgery_material,
                COUNT(DISTINCT g.drg_code) AS drg_groups
         FROM v_drg_mr_wide mr
-        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.\"出院科别\" AND d.is_deleted = 0
-        LEFT JOIN LATERAL (
-            SELECT a.drg_code FROM t_drg_anomaly a
-            WHERE a.record_id = mr.id AND a.is_deleted = 0 LIMIT 1
-        ) g ON TRUE
+        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
+        LEFT JOIN (
+            SELECT record_id, MIN(drg_code) AS drg_code FROM t_drg_anomaly
+            WHERE is_deleted = 0 GROUP BY record_id
+        ) g ON g.record_id = mr.id
         WHERE {_DATE_GUARD}{where}
         GROUP BY 1 ORDER BY total DESC
     """, *args)
@@ -185,28 +185,27 @@ async def get_medical_safety(month_key: Optional[str] = None) -> dict:
     """
     where, args = _month_where(month_key)
 
-    # 病案级命中标志：LATERAL unnest 扫其他诊断编码 1-40，
-    # BOOL_OR 聚合保证同一病案多条诊断不重复计数（病案去重后再计例数）
-    dx_cols = ", ".join(
-        f"NULLIF(mr.\"出院其他诊断编码{i}\", '')" for i in range(1, 41)
-    )
+    # 病案级命中标志：其他诊断编码 1-40 逐列前缀匹配（MySQL 下按列 OR 展开，
+    # 与原先行展开+布尔聚合口径一致），MAX 聚合即原布尔聚合语义
+    dx_exprs = [
+        f"NULLIF(mr.`出院其他诊断编码{i}`, '')" for i in range(1, 41)
+    ]
     flag_parts = []
     for ind in SAFETY_INDICATORS:
         if ind["icd"]:
-            likes = " OR ".join(f"dx LIKE '{p}%'" for p in ind["icd"])
-            flag_parts.append(f"BOOL_OR({likes}) AS c_{ind['code']}")
+            likes = " OR ".join(f"{e} LIKE '{p}%'" for e in dx_exprs for p in ind["icd"])
+            flag_parts.append(f"COALESCE(MAX({likes}), 0) AS c_{ind['code'].lower()}")
         else:
-            flag_parts.append(f"FALSE AS c_{ind['code']}")
+            flag_parts.append(f"0 AS c_{ind['code'].lower()}")
 
     detail = await db.fetch(f"""
-        SELECT COALESCE(d.dept_name, '未知科室(' || mr.\"出院科别\" || ')') AS dept,
+        SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
                COUNT(DISTINCT mr.id) AS total,
-               COUNT(DISTINCT mr.id) FILTER (
-                   WHERE COALESCE(mr.\"主要手术操作级别\", '-') <> '-') AS surgeries,
+               COUNT(DISTINCT CASE WHEN COALESCE(mr.`主要手术操作级别`, '-') <> '-'
+                                   THEN mr.id END) AS surgeries,
                {', '.join(flag_parts)}
         FROM v_drg_mr_wide mr
-        CROSS JOIN LATERAL (SELECT unnest(ARRAY[{dx_cols}]) AS dx) dxl
-        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.\"出院科别\" AND d.is_deleted = 0
+        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
         WHERE {_DATE_GUARD}{where}
         GROUP BY 1 ORDER BY total DESC
     """, *args)
@@ -216,7 +215,7 @@ async def get_medical_safety(month_key: Optional[str] = None) -> dict:
         row: dict = {"dept": r["dept"], "total": int(r["total"]),
                      "surgeries": int(r["surgeries"])}
         for ind in SAFETY_INDICATORS:
-            # Postgres 未加引号别名会折叠为小写（c_S01 → c_s01），按小写取列
+            # SQL 别名直接生成小写（PG 时代靠未加引号别名折叠小写，MySQL 保留原样）
             cnt = int(r[f"c_{ind['code'].lower()}"] or 0)
             denom = r["surgeries"] if ind["code"] in {
                 "S01", "S02", "S03", "S04", "S05", "S06", "S07", "S08",
@@ -243,55 +242,52 @@ async def get_medical_quality(month_key: Optional[str] = None) -> dict:
     低风险组死亡率、平均住院日、下转人次。"""
     where, args = _month_where(month_key)
 
-    # 主统计（不含并发症，避免 unnest 行膨胀拖慢）：微创判定改用
-    # DISTINCT 子查询 hash join（目录 6511 行），替代逐行 EXISTS 扫描
+    # 主统计（不含并发症，避免行展开拖慢）：微创判定用相关 EXISTS，
+    # 不做目录 LEFT JOIN——目录一名多码会让病案行膨胀，COUNT/SUM 全部按倍数虚高
     rows = await db.fetch(f"""
-        SELECT COALESCE(d.dept_name, '未知科室(' || mr.\"出院科别\" || ')') AS dept,
+        SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
                COUNT(*) AS total,
-               COUNT(*) FILTER (
-                   WHERE COALESCE(mr.\"主要手术操作级别\", '-') <> '-') AS surgeries,
-               COUNT(*) FILTER (WHERE mv.procedure_name IS NOT NULL
-                                OR mv.procedure_code IS NOT NULL) AS minimal,
-               COUNT(*) FILTER (WHERE mr.\"主要手术操作级别\" = '3') AS level3,
-               COUNT(*) FILTER (WHERE mr.\"主要手术操作级别\" = '4') AS level4,
-               COUNT(*) FILTER (
-                   WHERE mr.\"主要手术操作切口愈合等级\" LIKE 'Ⅰ%丙') AS inc1_infected,
-               COUNT(*) FILTER (
-                   WHERE mr.\"主要手术操作切口愈合等级\" LIKE 'Ⅰ%') AS inc1_total,
-               COUNT(*) FILTER (WHERE mr.\"离院方式\" = '5') AS deaths,
-               COUNT(*) FILTER (WHERE mr.\"离院方式\" = '5' AND w.risk_level = 1) AS low_risk_deaths,
-               COUNT(*) FILTER (WHERE w.risk_level = 1) AS low_risk_total,
+               COALESCE(SUM(CASE WHEN COALESCE(mr.`主要手术操作级别`, '-') <> '-' THEN 1 ELSE 0 END), 0) AS surgeries,
+               COALESCE(SUM(CASE WHEN EXISTS (
+                    SELECT 1 FROM t_drg_surgery_catalog mv
+                    WHERE mv.is_minimally_invasive = 1 AND mv.is_deleted = 0
+                      AND (mv.procedure_name = mr.`主要手术操作名称`
+                           OR mv.procedure_code = mr.`主要手术操作编码`)
+               ) THEN 1 ELSE 0 END), 0) AS minimal,
+               COALESCE(SUM(CASE WHEN mr.`主要手术操作级别` = '3' THEN 1 ELSE 0 END), 0) AS level3,
+               COALESCE(SUM(CASE WHEN mr.`主要手术操作级别` = '4' THEN 1 ELSE 0 END), 0) AS level4,
+               COALESCE(SUM(CASE WHEN mr.`主要手术操作切口愈合等级` LIKE 'Ⅰ%丙' THEN 1 ELSE 0 END), 0) AS inc1_infected,
+               COALESCE(SUM(CASE WHEN mr.`主要手术操作切口愈合等级` LIKE 'Ⅰ%' THEN 1 ELSE 0 END), 0) AS inc1_total,
+               COALESCE(SUM(CASE WHEN mr.`离院方式` = '5' THEN 1 ELSE 0 END), 0) AS deaths,
+               COALESCE(SUM(CASE WHEN mr.`离院方式` = '5' AND w.risk_level = 1 THEN 1 ELSE 0 END), 0) AS low_risk_deaths,
+               COALESCE(SUM(CASE WHEN w.risk_level = 1 THEN 1 ELSE 0 END), 0) AS low_risk_total,
                ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
-               COUNT(*) FILTER (WHERE mr.\"离院方式\" = '3') AS transferred_down
+               COALESCE(SUM(CASE WHEN mr.`离院方式` = '3' THEN 1 ELSE 0 END), 0) AS transferred_down
         FROM v_drg_mr_wide mr
-        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.\"出院科别\" AND d.is_deleted = 0
+        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
         LEFT JOIN (
-            SELECT DISTINCT procedure_name, procedure_code
-            FROM t_drg_surgery_catalog
-            WHERE is_minimally_invasive = 1 AND is_deleted = 0
-        ) mv ON (mv.procedure_name = mr.\"主要手术操作名称\"
-                 OR mv.procedure_code = mr.\"主要手术操作编码\")
-        LEFT JOIN LATERAL (
-            SELECT a.drg_code FROM t_drg_anomaly a
-            WHERE a.record_id = mr.id AND a.is_deleted = 0 LIMIT 1
-        ) g ON TRUE
-        LEFT JOIN t_drg_group w ON w.drg_code = g.drg_code AND w.is_deleted = 0
+            SELECT record_id, MIN(drg_code) AS drg_code FROM t_drg_anomaly
+            WHERE is_deleted = 0 GROUP BY record_id
+        ) g ON g.record_id = mr.id
+        LEFT JOIN (
+            SELECT drg_code, MIN(risk_level) AS risk_level FROM t_drg_group
+            WHERE is_deleted = 0 GROUP BY drg_code
+        ) w ON w.drg_code = g.drg_code
         WHERE {_DATE_GUARD}{where}
         GROUP BY 1 ORDER BY total DESC
     """, *args)
 
-    # 并发症计数：unnest 扫其他诊断编码（独立查询避免主查询行膨胀）
-    dx_cols = ", ".join(f"NULLIF(mr.\"出院其他诊断编码{i}\", '')" for i in range(1, 41))
+    # 并发症计数：其他诊断编码逐列前缀匹配（原行展开扫 40 列，MySQL 下按列 OR 展开，口径一致）
+    dx_exprs = [f"NULLIF(mr.`出院其他诊断编码{i}`, '')" for i in range(1, 41)]
     comp_likes = " OR ".join(
-        f"dx LIKE '{p}%'" for p in
+        f"{e} LIKE '{p}%'" for e in dx_exprs for p in
         ("T80", "T81", "T82", "T83", "T84", "T85", "T86", "T87", "T88",
          "K91", "I97", "G97", "N99", "M96"))
     comp_rows = await db.fetch(f"""
-        SELECT COALESCE(d.dept_name, '未知科室(' || mr.\"出院科别\" || ')') AS dept,
-               COUNT(DISTINCT mr.id) FILTER (WHERE ({comp_likes})) AS complications
+        SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
+               COUNT(DISTINCT CASE WHEN ({comp_likes}) THEN mr.id END) AS complications
         FROM v_drg_mr_wide mr
-        CROSS JOIN LATERAL (SELECT unnest(ARRAY[{dx_cols}]) AS dx) dxl
-        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.\"出院科别\" AND d.is_deleted = 0
+        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
         WHERE {_DATE_GUARD}{where}
         GROUP BY 1
     """, *args)
@@ -358,40 +354,50 @@ async def get_single_disease_quality(month_key: Optional[str] = None) -> dict:
               AND (
                   (r.icd_dx IS NOT NULL
                    AND EXISTS (
-                       SELECT 1 FROM unnest(string_to_array(r.icd_dx, ',')) AS p(p)
-                       WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                       SELECT 1 FROM JSON_TABLE(
+                           CONCAT('["', REPLACE(r.icd_dx, ',', '","'), '"]'),
+                           '$[*]' COLUMNS(p VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')) jt
+                       WHERE mr.`出院主要诊断编码` LIKE jt.p || '%'
                    ))
                   OR (r.icd_oper IS NOT NULL AND r.icd_dx IS NULL
                       AND EXISTS (
-                          SELECT 1 FROM unnest(string_to_array(r.icd_oper, ',')) AS p(p)
-                          WHERE mr.\"主要手术操作编码\" LIKE p || '%'
+                          SELECT 1 FROM JSON_TABLE(
+                              CONCAT('["', REPLACE(r.icd_oper, ',', '","'), '"]'),
+                              '$[*]' COLUMNS(p VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')) jt
+                          WHERE mr.`主要手术操作编码` LIKE jt.p || '%'
                       ))
                   OR (r.icd_dx IS NOT NULL AND r.icd_oper IS NOT NULL
                       AND EXISTS (
-                          SELECT 1 FROM unnest(string_to_array(r.icd_dx, ',')) AS p(p)
-                          WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                          SELECT 1 FROM JSON_TABLE(
+                              CONCAT('["', REPLACE(r.icd_dx, ',', '","'), '"]'),
+                              '$[*]' COLUMNS(p VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')) jt
+                          WHERE mr.`出院主要诊断编码` LIKE jt.p || '%'
                       )
                       AND EXISTS (
-                          SELECT 1 FROM unnest(string_to_array(r.icd_oper, ',')) AS p(p)
-                          WHERE mr.\"主要手术操作编码\" LIKE p || '%'
+                          SELECT 1 FROM JSON_TABLE(
+                              CONCAT('["', REPLACE(r.icd_oper, ',', '","'), '"]'),
+                              '$[*]' COLUMNS(p VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')) jt
+                          WHERE mr.`主要手术操作编码` LIKE jt.p || '%'
                       ))
               )
               AND (r.exclude_dx IS NULL
                    OR NOT EXISTS (
-                       SELECT 1 FROM unnest(string_to_array(r.exclude_dx, ',')) AS p(p)
-                       WHERE mr.\"出院主要诊断编码\" LIKE p || '%'
+                       SELECT 1 FROM JSON_TABLE(
+                           CONCAT('["', REPLACE(r.exclude_dx, ',', '","'), '"]'),
+                           '$[*]' COLUMNS(p VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')) jt
+                       WHERE mr.`出院主要诊断编码` LIKE jt.p || '%'
                    ))
               AND (r.age_from IS NULL
-                   OR (mr.\"年龄（岁）\" ~ '^[0-9]+$'
-                       AND mr.\"年龄（岁）\"::int >= r.age_from))
+                   OR (mr.`年龄（岁）` REGEXP '^[0-9]+$'
+                       AND CAST(mr.`年龄（岁）` AS SIGNED) >= r.age_from))
               AND (r.age_to IS NULL
-                   OR (mr.\"年龄（岁）\" ~ '^[0-9]+$'
-                       AND mr.\"年龄（岁）\"::int <= r.age_to))
+                   OR (mr.`年龄（岁）` REGEXP '^[0-9]+$'
+                       AND CAST(mr.`年龄（岁）` AS SIGNED) <= r.age_to))
         )
         SELECT r.disease_code, r.disease_name, r.system_name,
                COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE mr.\"离院方式\" = '5') AS deaths,
-               COUNT(*) FILTER (WHERE {_num('其中：抗菌药物费')} > 0) AS antibiotic_used,
+               COALESCE(SUM(CASE WHEN mr.`离院方式` = '5' THEN 1 ELSE 0 END), 0) AS deaths,
+               COALESCE(SUM(CASE WHEN {_num('其中：抗菌药物费')} > 0 THEN 1 ELSE 0 END), 0) AS antibiotic_used,
                ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
                ROUND(AVG({_num('住院总费用')}), 2) AS avg_cost,
                ROUND(AVG({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')}), 2) AS avg_drug,
@@ -436,9 +442,9 @@ async def get_surgery_analysis(month_key: Optional[str] = None) -> dict:
     药占比/耗材占比/三、四级手术数（CMI、入组/未入组为全院口径，科室维度数据不含 DRG 明细）。"""
     where, args = _month_where(month_key)
     rows = await db.fetch(f"""
-        SELECT COALESCE(d.dept_name, '未知科室(' || mr.\"出院科别\" || ')') AS dept,
+        SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
                COUNT(*) AS total,
-               COUNT(*) FILTER (WHERE COALESCE(mr.\"主要手术操作级别\", '-') <> '-') AS surgeries,
+               COALESCE(SUM(CASE WHEN COALESCE(mr.`主要手术操作级别`, '-') <> '-' THEN 1 ELSE 0 END), 0) AS surgeries,
                ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
                ROUND(AVG({_num('住院总费用')}), 2) AS avg_cost,
                ROUND(AVG({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')}), 2) AS avg_drug,
@@ -447,10 +453,10 @@ async def get_surgery_analysis(month_key: Optional[str] = None) -> dict:
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS drug_ratio,
                ROUND(SUM({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS material_ratio,
-               COUNT(*) FILTER (WHERE mr.\"主要手术操作级别\" = '3') AS level3,
-               COUNT(*) FILTER (WHERE mr.\"主要手术操作级别\" = '4') AS level4
+               COALESCE(SUM(CASE WHEN mr.`主要手术操作级别` = '3' THEN 1 ELSE 0 END), 0) AS level3,
+               COALESCE(SUM(CASE WHEN mr.`主要手术操作级别` = '4' THEN 1 ELSE 0 END), 0) AS level4
         FROM v_drg_mr_wide mr
-        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.\"出院科别\" AND d.is_deleted = 0
+        LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
         WHERE {_DATE_GUARD}{where}
         GROUP BY 1 ORDER BY total DESC
     """, *args)

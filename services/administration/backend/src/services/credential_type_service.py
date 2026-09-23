@@ -32,13 +32,12 @@ async def create_type(req: CredentialTypeCreate, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "credential_type")
-        new_id = await conn.fetchval(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_cred_type (
                 type_code, type_name, parent_code, required_title,
                 need_training, training_doc, validity_years, auto_expire, sort_order
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            RETURNING id
             """,
             req.type_code, req.type_name, req.parent_code, req.required_title,
             req.need_training, req.training_doc, req.validity_years,

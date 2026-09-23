@@ -159,7 +159,7 @@ async def create_execution(req: CoreSystemExecCreate, user_id: int) -> dict:
         raise ValidationError("该制度在同一天同一科室已有执行记录，请勿重复提交")
 
     async with db.transaction() as conn:
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             sql.CORE_SYSTEM_EXEC_INSERT,
             req.config_id,
             req.dept_id,
@@ -169,6 +169,10 @@ async def create_execution(req: CoreSystemExecCreate, user_id: int) -> dict:
             None,  # related_case_no
             1 if req.completion_rate >= 60 else 2,  # check_result：1=通过 2=不通过
             user_id,
+        )
+        row = await conn.fetchrow(
+            "SELECT id, system_config_id, exec_date, check_result, created_at "
+            "FROM t_admin_core_exec WHERE id = $1", new_id,
         )
 
     logger.info(
@@ -188,7 +192,7 @@ async def create_execution(req: CoreSystemExecCreate, user_id: int) -> dict:
 async def update_config(config_id: int, req: dict, user_id: int) -> dict:
     """更新核心制度配置（名称、分类、检查频次等）。
 
-    check_frequency / requirement 无独立列，合并写入 check_items JSONB
+    check_frequency / requirement 无独立列，合并写入 check_items JSON
     （对齐设计稿表结构：t_admin_core_cfg.check_items）。
     """
     set_clauses: list[str] = []
@@ -212,9 +216,11 @@ async def update_config(config_id: int, req: dict, user_id: int) -> dict:
     json_merge = {k: req[k] for k in ("check_frequency", "requirement")
                   if req.get(k) is not None}
     if json_merge:
+        # 会话开启 PIPES_AS_CONCAT，|| 是字符串拼接而非 PG 的 jsonb 合并，改用 JSON_MERGE_PATCH
         set_clauses.append(
-            f"check_items = CASE WHEN jsonb_typeof(check_items) = 'object' "
-            f"THEN check_items ELSE '{{}}'::jsonb END || ${idx}::jsonb"
+            f"check_items = JSON_MERGE_PATCH("
+            f"CASE WHEN JSON_TYPE(check_items) = 'OBJECT' THEN check_items "
+            f"ELSE CAST('{{}}' AS JSON) END, ${idx})"
         )
         args.append(json.dumps(json_merge, ensure_ascii=False))
         idx += 1
@@ -228,12 +234,17 @@ async def update_config(config_id: int, req: dict, user_id: int) -> dict:
 
     set_clause_str = ", ".join(set_clauses)
 
-    row = await db.fetchrow(
-        f"UPDATE t_admin_core_cfg SET {set_clause_str} "
-        f"WHERE id = $1 AND is_deleted = 0 "
-        f"RETURNING id, system_code, system_name, category, sort_order, is_active, created_at, updated_at",
-        *args,
-    )
+    async with db.transaction() as conn:
+        await conn.execute(
+            f"UPDATE t_admin_core_cfg SET {set_clause_str} "
+            f"WHERE id = $1 AND is_deleted = 0",
+            *args,
+        )
+        row = await conn.fetchrow(
+            "SELECT id, system_code, system_name, category, sort_order, is_active, "
+            "created_at, updated_at FROM t_admin_core_cfg WHERE id = $1 AND is_deleted = 0",
+            config_id,
+        )
     if not row:
         raise NotFoundError("核心制度配置不存在或已删除")
 

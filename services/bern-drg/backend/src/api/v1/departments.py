@@ -14,7 +14,7 @@ async def list_departments(
 ):
     rows = await db.fetch(
         "SELECT id, dept_code, dept_name, parent_id, category, sort_order, status "
-        "FROM department WHERE is_deleted = 0 ORDER BY sort_order, id"
+        "FROM `public`.`department` WHERE is_deleted = 0 ORDER BY sort_order, id"
     )
     return success(rows)
 
@@ -25,5 +25,5 @@ async def list_departments_tree(
 ):
     return success(await db.fetch(
         "SELECT id, dept_code, dept_name, parent_id, category, sort_order, status "
-        "FROM department WHERE is_deleted = 0 ORDER BY sort_order, id"
+        "FROM `public`.`department` WHERE is_deleted = 0 ORDER BY sort_order, id"
     ))

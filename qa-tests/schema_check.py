@@ -2,6 +2,8 @@
 
 检查规则：
   ERROR            非 owner 服务对他域对象执行写操作（DML），且不在已知违规清单
+  ERROR            未加库名限定的跨库引用：MySQL 没有 search_path，裸写他域表会直接
+                   报表不存在（迁移前 PG 靠 search_path 兜底，这类写法当时是能跑的）
   KNOWN-VIOLATION  约定文档 2.4 节列出的历史违规（整改后清单置空，转为 ERROR）
   WARN             不在约定文档 3.1 白名单内的新增跨 schema 只读依赖（提醒评审）
 
@@ -16,14 +18,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------- 配置（与约定文档同步维护）
-SERVICES = ["administration", "bern-drg", "cooperation-main", "quota", "uaca-pre"]
+SERVICES = ["administration", "bern-drg", "cooperation-main", "data-front", "quota", "uaca-pre"]
 
-SEARCH_PATH = {
-    "administration": ["admin", "public"],
-    "bern-drg": ["drg", "quota", "public"],
-    "cooperation-main": ["public", "admin"],
-    "quota": ["quota", "drg", "public"],
-    "uaca-pre": ["public"],
+# 各服务连接的默认库（MySQL 无 search_path：裸表名只可能在默认库里解析到）
+DEFAULT_DB = {
+    "administration": "admin",
+    "bern-drg": "drg",
+    "cooperation-main": "public",
+    "data-front": "datafront",
+    "quota": "quota",
+    "uaca-pre": "public",
 }
 
 # 域 schema owner（约定文档 2.1）
@@ -44,18 +48,26 @@ PUBLIC_OWNER = {
     "audit_log_pmax": "uaca-pre",
 }
 
-# 跨 schema 只读白名单（约定文档 3.1）：{消费方: {提供方.schema.表, ...}}
+# 跨库只读白名单（约定文档 3.1）：{消费方: {提供方.表, ...}}
 ALLOWED_CROSS_READS = {
     "cooperation-main": {
         "admin.t_admin_physician", "admin.t_admin_credential", "admin.t_admin_cred_type",
         "admin.t_admin_incident", "admin.t_admin_policy", "admin.t_admin_superv_plan",
         "admin.t_admin_superv_rec",
+        "public.audit_log",    # 审计日志查询页（audit_service 只读）
+        "public.sys_config",   # V-2 待下线：配置读写统一走 uaca-pre
     },
     "quota": {
         "drg.t_drg_mr", "drg.t_drg_cn_catalog", "drg.t_drg_dept_dict", "drg.t_drg_perf_ind",
         "drg.t_drg_single_disease", "drg.t_drg_surgery_catalog",
+        # 医疗数据分析页（medical_analytics_service）对 DRG 结果层的直读
+        "drg.medical_record_fact", "drg.t_drg_cn_drg", "drg.t_drg_cn_drg_weight",
+        "drg.t_drg_cn_mdc", "drg.t_drg_group", "drg.t_drg_hqms_single_disease",
+        "drg.v_drg_mr_wide",
+        "admin.t_admin_physician",  # 科室医师计数/在职校验
     },
     "bern-drg": {"quota.t_quota_qc_data", "quota.t_quota_qc_ind"},
+    "uaca-pre": {"admin.t_admin_physician"},  # 科室删除前计数医师
     # 各服务对 public 公共表的读由 PUBLIC_READABLE 覆盖
 }
 PUBLIC_READABLE = {
@@ -69,36 +81,72 @@ KNOWN_VIOLATIONS = {
         "V-1 quota 的 department 写路径待下线（保留 GET，写走 administration API）",
     ("cooperation-main", "public.sys_config"):
         "V-2 cooperation-main 的 sys_config 写路径待下线（配置修改走 uaca-pre）",
+    ("quota", "drg.t_drg_surgery_catalog"):
+        "V-3 quota 的目录导入器 seed_catalogs 直写 drg 域表（待迁到 bern-drg 或独立运维脚本）",
 }
 
 # 仅触发器可写的对象（任何服务的直接 DML 都违规）
 TRIGGER_ONLY = {"audit_log"}
 
 # ---------------------------------------------------------------- 扫描引擎
-RE_WRITE = re.compile(
-    r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+([a-z_][a-z0-9_]*)", re.I)
-RE_READ = re.compile(r"\b(?:FROM|JOIN)\s+([a-z_][a-z0-9_]*)", re.I)
 RE_WRITE_LINE = re.compile(
-    r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+([a-z_][a-z0-9_]*)", re.I)
+    r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(`?[a-z_][a-z0-9_]*`?(?:\.`?[a-z_][a-z0-9_]*`?)?)",
+    re.I)
+RE_READ = re.compile(
+    r"\b(?:FROM|JOIN)\s+(`?[a-z_][a-z0-9_]*`?(?:\.`?[a-z_][a-z0-9_]*`?)?)", re.I)
+# 迁移脚本里的建表：限定名 `库`.`表`（跨域公共表）与裸名（落本服务默认库）
+RE_CREATE_Q = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?`(\w+)`\.`(\w+)`", re.I)
+RE_CREATE_BARE = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?`(\w+)`\s*\(", re.I)
+RE_USE = re.compile(r"^USE\s+`?(\w+)`?\s*;$", re.I)
+# 少数模块自带连接（如 quota 的 seed_catalogs 直连 drg 库），裸名按它自己的库解析
+RE_CONN_DB = re.compile(r"(?:connect_kwargs|create_database)\(\s*[\"'](\w+)[\"']")
 
 
 def load_all_tables() -> set[tuple[str, str]]:
-    """从初始化脚本收集 (schema, table) 全集，用于裸表名解析。"""
-    init = (ROOT / "docs" / "数据库初始化脚本.sql").read_text()
-    return set(re.findall(r'CREATE TABLE IF NOT EXISTS "(\w+)"\."(\w+)"', init))
+    """(库, 表) 全集——取自各服务将要落地的 MySQL 迁移脚本，不连库。
+
+    迁移脚本按 `USE \`库\`;` 分段（公共表落 public，业务表落本域库），
+    所以裸名建表要归到当前 USE 的库，不能一律算成服务默认库。
+    """
+    tables: set[tuple[str, str]] = set()
+    for svc in SERVICES:
+        for f in sorted((ROOT / "services" / svc / "backend" / "db" / "migration").glob("*.sql")):
+            cur_db = DEFAULT_DB[svc]
+            for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+                use = RE_USE.match(line.strip())
+                if use:
+                    cur_db = use.group(1).lower()
+                    continue
+                q = RE_CREATE_Q.search(line)
+                if q:
+                    tables.add((q.group(1).lower(), q.group(2).lower()))
+                    continue
+                bare = RE_CREATE_BARE.search(line)
+                if bare:
+                    tables.add((cur_db, bare.group(1).lower()))
+    return tables
 
 
 TABLES = load_all_tables()
+DB_BY_TABLE: dict[str, set[str]] = {}
+for _db, _tbl in TABLES:
+    DB_BY_TABLE.setdefault(_tbl, set()).add(_db)
 
 
-def resolve(table: str, svc: str) -> tuple[str, str] | None:
-    """按服务 search_path 解析表名 -> (schema, table)。"""
-    if "." in table:
-        sch, t = table.split(".", 1)
-        return (sch, t) if (sch, t) in TABLES or sch in SCHEMA_OWNER else None
-    for s in SEARCH_PATH[svc]:
-        if (s, table) in TABLES:
-            return (s, table)
+def resolve(table: str, base_db: str) -> tuple[str, str] | None:
+    """表名 -> (库, 表)。MySQL 没有 search_path：裸名只能按连接的默认库解析。
+
+    裸名在默认库里没有、却在别的域库存在时，返回那个库；调用方据此报
+    "未加库名限定的跨库引用"——这类写法在 PG 时代靠 search_path 兜底能跑，换 MySQL 必报表不存在。
+    """
+    name = table.replace("`", "").lower()
+    if "." in name:
+        sch, tbl = name.split(".", 1)
+        return (sch, tbl)
+    if (base_db, name) in TABLES:
+        return (base_db, name)
+    for db in sorted(DB_BY_TABLE.get(name, ())):
+        return (db, name)
     return None
 
 
@@ -116,21 +164,34 @@ def main() -> int:
     knowns: list[str] = []
     warns: list[str] = []
 
+    def unqualified(svc: str, base_db: str, raw: str, resolved: tuple[str, str], loc: str) -> bool:
+        """裸名却解析到了别的域库 = MySQL 上必报表不存在；命中则记 ERROR 并返回 True。"""
+        if "." in raw or resolved[0] == base_db:
+            return False
+        errors.append(f"[ERROR] {svc} -> {resolved[0]}.{resolved[1]} : "
+                      f"跨库引用未加库名限定（MySQL 无 search_path，需写 `{resolved[0]}`.`{resolved[1]}`） @ {loc}")
+        return True
+
     for svc in SERVICES:
         base = ROOT / "services" / svc / "backend" / "src"
         reads: set[tuple[str, str]] = set()
         for f in sorted(p for p in base.rglob("*.py") if "__pycache__" not in p.parts):
-            for ln, line in enumerate(f.read_text().splitlines(), 1):
+            src = f.read_text(encoding="utf-8", errors="ignore")
+            own = RE_CONN_DB.search(src)
+            base_db = own.group(1).lower() if own else DEFAULT_DB[svc]
+            for ln, line in enumerate(src.splitlines(), 1):
                 for m in RE_WRITE_LINE.finditer(line):
-                    resolved = resolve(m.group(1), svc)
+                    resolved = resolve(m.group(1), base_db)
                     if not resolved:
                         continue
                     sch, tbl = resolved
+                    loc = f"{f.relative_to(ROOT)}:{ln}"
+                    if unqualified(svc, base_db, m.group(1), resolved, loc):
+                        continue
                     owner = owner_of(sch, tbl)
                     if owner is None:
                         continue
                     obj = f"{sch}.{tbl}"
-                    loc = f"{f.relative_to(ROOT)}:{ln}"
                     if tbl in TRIGGER_ONLY:
                         errors.append(f"[ERROR] {svc} -> {obj} : 直接 DML（仅允许触发器写入） @ {loc}")
                     elif owner != svc:
@@ -138,10 +199,13 @@ def main() -> int:
                             if (svc, obj) in KNOWN_VIOLATIONS else \
                             f"[ERROR] {svc} -> {obj} : 写操作，owner={owner} @ {loc}"
                         (knowns if (svc, obj) in KNOWN_VIOLATIONS else errors).append(msg)
-            for m in RE_READ.findall(f.read_text()):
-                r = resolve(m, svc)
-                if r:
-                    reads.add(r)
+            for m in RE_READ.findall(src):
+                r = resolve(m, base_db)
+                if not r:
+                    continue
+                if unqualified(svc, base_db, m, r, f"{f.relative_to(ROOT)}"):
+                    continue
+                reads.add(r)
 
         # 跨域读白名单检查
         for sch, tbl in sorted(reads):
@@ -152,7 +216,7 @@ def main() -> int:
             if sch == "public" and tbl in PUBLIC_READABLE:
                 continue
             if obj not in ALLOWED_CROSS_READS.get(svc, set()):
-                warns.append(f"[WARN] {svc} -> {obj} : 新增跨 schema 读取，未在约定 3.1 白名单（需评审）")
+                warns.append(f"[WARN] {svc} -> {obj} : 新增跨库读取，未在约定 3.1 白名单（需评审）")
 
     print("=" * 78)
     print("Schema 所有权检查（依据 docs/数据库Schema所有权与变更约定.md）")

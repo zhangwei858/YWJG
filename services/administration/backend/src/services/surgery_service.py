@@ -20,25 +20,24 @@ STATUS_MAP = {0: "待审批", 1: "已批准", 2: "已拒绝", 3: "已归档"}
 
 async def apply_surgery_report(req: SurgeryReportApply, user_id: int, org_id: int) -> dict:
     """提交重大手术报告。"""
-    report_no = await db.fetchval("SELECT fn_generate_surgery_report_no()")
+    report_no = await db.fetchval("SELECT public.fn_generate_surgery_report_no()")
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "surgery")
-        row = await conn.fetchrow(
+        report_id = await conn.insert(
             """
             INSERT INTO t_admin_surg_rep (
                 report_no, physician_id, dept_id, surgery_name, surgery_level,
                 surgery_date, anesthesiologist_id, assistant_ids, report_reason,
                 status, org_id, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11)
-            RETURNING id, report_no
             """,
             report_no, req.physician_id, req.dept_id, req.surgery_name, req.surgery_level,
             req.surgery_date, req.anesthesiologist_id,
             json.dumps(req.assistant_ids) if req.assistant_ids else None,
             req.report_reason, org_id, user_id,
         )
-    logger.info("手术报告提交: id=%s no=%s level=%s", row["id"], report_no, req.surgery_level)
-    return {"report_id": row["id"], "report_no": report_no, "status": 0, "status_name": "待审批"}
+    logger.info("手术报告提交: id=%s no=%s level=%s", report_id, report_no, req.surgery_level)
+    return {"report_id": report_id, "report_no": report_no, "status": 0, "status_name": "待审批"}
 
 
 async def get_surgery_report(report_id: int) -> dict:
@@ -50,9 +49,9 @@ async def get_surgery_report(report_id: int) -> dict:
                u.real_name AS approver_name
         FROM t_admin_surg_rep s
         LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON s.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON s.dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN t_admin_physician p2 ON s.anesthesiologist_id = p2.id AND p2.is_deleted = 0
-        LEFT JOIN sys_user u ON s.approved_by = u.id
+        LEFT JOIN `public`.`sys_user` u ON s.approved_by = u.id
         WHERE s.id = $1 AND s.is_deleted = 0
         """,
         report_id,
@@ -88,7 +87,7 @@ async def list_surgery_reports(req: SurgeryQuery, org_id: int | None = None) -> 
                p.name AS physician_name, d.dept_name
         FROM t_admin_surg_rep s
         LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON s.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON s.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY s.surgery_date DESC, s.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -112,10 +111,9 @@ async def approve_surgery_report(report_id: int, req: SurgeryApprove, user_id: i
     new_status = 1 if req.approved else 2
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "surgery")
-        # 注：status 列为 SMALLINT，显式 cast 避免类型推断冲突
         await conn.execute(
             """
-            UPDATE t_admin_surg_rep SET status = $2::smallint, approve_comment = $3, approved_by = $4,
+            UPDATE t_admin_surg_rep SET status = $2, approve_comment = $3, approved_by = $4,
                 approved_at = NOW(), updated_by = $5, updated_at = NOW()
             WHERE id = $1
             """,

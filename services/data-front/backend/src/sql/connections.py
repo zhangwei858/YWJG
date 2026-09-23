@@ -25,15 +25,15 @@ async def get_connection(db, conn_id: int):
 
 async def create_connection(db, *, conn_name, db_type, host, port, service_name,
                             username, password_enc, created_by):
-    return await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO datafront.df_connection
             (conn_name, db_type, host, port, service_name, username, password_enc, created_by)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        RETURNING id
         """,
         conn_name, db_type, host, port, service_name, username, password_enc, created_by,
     )
+    return {"id": new_id}
 
 
 async def update_connection(db, *, conn_id, conn_name, db_type, host, port,

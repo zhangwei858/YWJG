@@ -82,24 +82,23 @@ async def create_plan(req: SupervisionPlanCreate, user_id: int) -> dict:
     """创建督导计划。"""
     import json
     # 查询操作者的 org_id
-    org_id = await db.fetchval("SELECT org_id FROM sys_user WHERE id = $1", user_id)
+    org_id = await db.fetchval("SELECT org_id FROM `public`.`sys_user` WHERE id = $1", user_id)
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "supervision")
-        row = await conn.fetchrow(
+        plan_id = await conn.insert(
             """
             INSERT INTO t_admin_superv_plan (
                 plan_name, check_type, frequency, start_date, end_date,
                 target_dept_ids, inspector_ids, status, org_id, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
-            RETURNING id
             """,
             req.plan_name, req.check_type, req.frequency, req.start_date, req.end_date,
             json.dumps(req.target_dept_ids) if req.target_dept_ids else None,
             json.dumps(req.inspector_ids) if req.inspector_ids else None,
             org_id, user_id,
         )
-    logger.info("督导计划创建: id=%s name=%s", row["id"], req.plan_name)
-    return {"plan_id": row["id"], "plan_name": req.plan_name}
+    logger.info("督导计划创建: id=%s name=%s", plan_id, req.plan_name)
+    return {"plan_id": plan_id, "plan_name": req.plan_name}
 
 
 async def toggle_plan(plan_id: int, status: int, user_id: int) -> None:
@@ -168,7 +167,7 @@ async def list_records(req: SupervisionRecordQuery, org_id: int | None = None) -
                d.dept_name, sp.plan_name
         FROM t_admin_superv_rec r
         LEFT JOIN t_admin_physician p ON r.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON r.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON r.dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN t_admin_superv_plan sp ON r.plan_id = sp.id
         {where}
         ORDER BY r.check_date DESC, r.created_at DESC
@@ -303,7 +302,7 @@ async def my_tasks(user_id: int) -> list[dict]:
                r.status, p.name AS physician_name, d.dept_name, sp.plan_name
         FROM t_admin_superv_rec r
         LEFT JOIN t_admin_physician p ON r.physician_id = p.id
-        LEFT JOIN department d ON r.dept_id = d.id
+        LEFT JOIN `public`.`department` d ON r.dept_id = d.id
         LEFT JOIN t_admin_superv_plan sp ON r.plan_id = sp.id
         WHERE r.inspector_id = $1 AND r.status IN (0, 1) AND r.is_deleted = 0
         ORDER BY r.check_date ASC
@@ -336,7 +335,7 @@ async def pending_rectifications() -> list[dict]:
                (r.rectification_deadline < CURRENT_DATE) AS is_overdue
         FROM t_admin_superv_rec r
         LEFT JOIN t_admin_physician p ON r.physician_id = p.id
-        LEFT JOIN department d ON r.dept_id = d.id
+        LEFT JOIN `public`.`department` d ON r.dept_id = d.id
         LEFT JOIN t_admin_superv_plan sp ON r.plan_id = sp.id
         WHERE r.status = 2 AND r.is_deleted = 0
         ORDER BY r.rectification_deadline ASC

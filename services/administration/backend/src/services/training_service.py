@@ -29,13 +29,15 @@ STATUS_MAP = {0: "未开始", 1: "进行中", 2: "已结束"}
 # =====================================================
 async def create_course(req: CourseCreate, user_id: int) -> dict:
     """创建课程。"""
-    row = await db.fetchrow(
-        sql.COURSE_INSERT,
-        req.course_code, req.course_name, req.course_type, req.description,
-        req.cover_image_url, req.duration_minutes, req.difficulty_level,
-        req.max_enrollment, req.start_date, req.end_date, req.pass_score,
-        req.status, user_id,
-    )
+    async with db.transaction() as conn:
+        new_id = await conn.insert(
+            sql.COURSE_INSERT,
+            req.course_code, req.course_name, req.course_type, req.description,
+            req.cover_image_url, req.duration_minutes, req.difficulty_level,
+            req.max_enrollment, req.start_date, req.end_date, req.pass_score,
+            req.status, user_id,
+        )
+        row = await conn.fetchrow(sql.COURSE_GET, new_id)
     logger.info("创建课程: id=%s code=%s name=%s operator=%s", row["id"], req.course_code, req.course_name, user_id)
     return _format_course(row)
 
@@ -74,22 +76,24 @@ async def update_course(course_id: int, req: CourseUpdate, user_id: int) -> dict
     if not existing:
         raise NotFoundError("课程不存在")
 
-    row = await db.fetchrow(
-        sql.COURSE_UPDATE,
-        course_id,
-        req.course_name or existing["course_name"],
-        req.course_type or existing["course_type"],
-        req.description if req.description is not None else existing["description"],
-        req.cover_image_url or existing["cover_image_url"],
-        req.duration_minutes or existing["duration_minutes"],
-        req.difficulty_level or existing["difficulty_level"],
-        req.max_enrollment or existing["max_enrollment"],
-        req.start_date or existing["start_date"],
-        req.end_date or existing["end_date"],
-        req.pass_score if req.pass_score is not None else existing["pass_score"],
-        req.status if req.status is not None else existing["status"],
-        user_id,
-    )
+    async with db.transaction() as conn:
+        await conn.execute(
+            sql.COURSE_UPDATE,
+            course_id,
+            req.course_name or existing["course_name"],
+            req.course_type or existing["course_type"],
+            req.description if req.description is not None else existing["description"],
+            req.cover_image_url or existing["cover_image_url"],
+            req.duration_minutes or existing["duration_minutes"],
+            req.difficulty_level or existing["difficulty_level"],
+            req.max_enrollment or existing["max_enrollment"],
+            req.start_date or existing["start_date"],
+            req.end_date or existing["end_date"],
+            req.pass_score if req.pass_score is not None else existing["pass_score"],
+            req.status if req.status is not None else existing["status"],
+            user_id,
+        )
+        row = await conn.fetchrow(sql.COURSE_GET, course_id)
     logger.info("更新课程: id=%s operator=%s", course_id, user_id)
     return _format_course(row)
 
@@ -123,12 +127,14 @@ async def create_question(req: QuestionCreate, course_id: int) -> dict:
     if not course:
         raise NotFoundError("课程不存在")
 
-    row = await db.fetchrow(
-        sql.QUESTION_INSERT,
-        course_id, req.question_text, req.question_type,
-        req.option_a, req.option_b, req.option_c, req.option_d,
-        req.correct_answer, req.explanation, req.difficulty, req.sort_order,
-    )
+    async with db.transaction() as conn:
+        new_id = await conn.insert(
+            sql.QUESTION_INSERT,
+            course_id, req.question_text, req.question_type,
+            req.option_a, req.option_b, req.option_c, req.option_d,
+            req.correct_answer, req.explanation, req.difficulty, req.sort_order,
+        )
+        row = await conn.fetchrow(sql.QUESTION_GET, new_id)
     logger.info("添加题目: question_id=%s course_id=%s", row["id"], course_id)
     return _format_question(row)
 
@@ -162,20 +168,22 @@ async def update_question(question_id: int, req: QuestionUpdate) -> dict:
     if not existing:
         raise NotFoundError("题目不存在")
 
-    row = await db.fetchrow(
-        sql.QUESTION_UPDATE,
-        question_id,
-        req.question_text or existing["question_text"],
-        req.question_type or existing["question_type"],
-        req.option_a or existing["option_a"],
-        req.option_b or existing["option_b"],
-        req.option_c or existing["option_c"],
-        req.option_d or existing["option_d"],
-        req.correct_answer or existing["correct_answer"],
-        req.explanation or existing["explanation"],
-        req.difficulty or existing["difficulty"],
-        req.sort_order if req.sort_order is not None else existing["sort_order"],
-    )
+    async with db.transaction() as conn:
+        await conn.execute(
+            sql.QUESTION_UPDATE,
+            question_id,
+            req.question_text or existing["question_text"],
+            req.question_type or existing["question_type"],
+            req.option_a or existing["option_a"],
+            req.option_b or existing["option_b"],
+            req.option_c or existing["option_c"],
+            req.option_d or existing["option_d"],
+            req.correct_answer or existing["correct_answer"],
+            req.explanation or existing["explanation"],
+            req.difficulty or existing["difficulty"],
+            req.sort_order if req.sort_order is not None else existing["sort_order"],
+        )
+        row = await conn.fetchrow(sql.QUESTION_GET, question_id)
     logger.info("更新题目: id=%s", question_id)
     return _format_question(row)
 
@@ -206,10 +214,10 @@ async def enroll_course(course_id: int, physician_id: int) -> dict:
     if existing:
         return {"enrollment_id": existing["id"], "message": "已报名"}
 
-    row = await db.fetchrow(sql.ENROLLMENT_INSERT, course_id, physician_id)
-    if row:
-        logger.info("报名课程: enrollment_id=%s course_id=%s physician_id=%s", row["id"], course_id, physician_id)
-        return {"enrollment_id": row["id"], "message": "报名成功"}
+    new_id = await db.insert(sql.ENROLLMENT_INSERT, course_id, physician_id)
+    if new_id:
+        logger.info("报名课程: enrollment_id=%s course_id=%s physician_id=%s", new_id, course_id, physician_id)
+        return {"enrollment_id": new_id, "message": "报名成功"}
     return {"enrollment_id": None, "message": "已存在报名记录"}
 
 
@@ -281,22 +289,21 @@ async def submit_exam(enrollment_id: int, physician_id: int, req: ExamSubmit) ->
             correct_count += 1
 
     score = int(correct_count / total * 100) if total > 0 else 0
-    passed = 1 if score >= enrollment["pass_score"] else 0 if False else 0
 
-    # 获取课程及格线
+    # 及格线在课程表上（t_admin_train_course.pass_score），报名记录没有该列
     course = await db.fetchrow(sql.COURSE_GET, enrollment["course_id"])
     passed = 1 if score >= course["pass_score"] else 0
 
     # 保存成绩
     now = datetime.now()
-    row = await db.fetchrow(
+    exam_id = await db.insert(
         sql.EXAM_INSERT,
         enrollment_id, score, passed, now, 0,
     )
 
-    logger.info("提交考试: exam_id=%s enrollment_id=%s score=%d passed=%d", row["id"], enrollment_id, score, passed)
+    logger.info("提交考试: exam_id=%s enrollment_id=%s score=%d passed=%d", exam_id, enrollment_id, score, passed)
     return {
-        "exam_id": row["id"],
+        "exam_id": exam_id,
         "score": score,
         "passed": passed == 1,
         "total_questions": total,

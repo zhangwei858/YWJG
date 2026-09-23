@@ -50,9 +50,9 @@ SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
        c.involved_physician_id, p.name AS physician_name,
        c.handler_id, u.real_name AS handler_name, c.created_at
 FROM t_admin_complaint c
-LEFT JOIN department d ON d.id = c.dept_id
+LEFT JOIN `public`.`department` d ON d.id = c.dept_id
 LEFT JOIN t_admin_physician p ON p.id = c.involved_physician_id
-LEFT JOIN sys_user u ON u.id = c.handler_id
+LEFT JOIN `public`.`sys_user` u ON u.id = c.handler_id
 WHERE c.is_deleted = 0%(where)s
 ORDER BY c.created_at DESC, c.id DESC
 LIMIT %(page_size)s OFFSET %(offset)s
@@ -67,11 +67,11 @@ SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
        cb.real_name AS created_by_name, ub.real_name AS updated_by_name,
        c.created_at, c.updated_at
 FROM t_admin_complaint c
-LEFT JOIN department d ON d.id = c.dept_id
+LEFT JOIN `public`.`department` d ON d.id = c.dept_id
 LEFT JOIN t_admin_physician p ON p.id = c.involved_physician_id
-LEFT JOIN sys_user u ON u.id = c.handler_id
-LEFT JOIN sys_user cb ON cb.id = c.created_by
-LEFT JOIN sys_user ub ON ub.id = c.updated_by
+LEFT JOIN `public`.`sys_user` u ON u.id = c.handler_id
+LEFT JOIN `public`.`sys_user` cb ON cb.id = c.created_by
+LEFT JOIN `public`.`sys_user` ub ON ub.id = c.updated_by
 WHERE c.id = $1 AND c.is_deleted = 0
 """
 
@@ -83,10 +83,10 @@ SELECT t.id, t.complaint_id,
        t.reason, t.transferred_by, tb.real_name AS transferred_by_name,
        t.transferred_at
 FROM t_admin_complaint_xfer t
-LEFT JOIN department fd ON fd.id = t.from_dept_id
-LEFT JOIN department td ON td.id = t.to_dept_id
-LEFT JOIN sys_user th ON th.id = t.to_handler_id
-LEFT JOIN sys_user tb ON tb.id = t.transferred_by
+LEFT JOIN `public`.`department` fd ON fd.id = t.from_dept_id
+LEFT JOIN `public`.`department` td ON td.id = t.to_dept_id
+LEFT JOIN `public`.`sys_user` th ON th.id = t.to_handler_id
+LEFT JOIN `public`.`sys_user` tb ON tb.id = t.transferred_by
 WHERE t.complaint_id = $1 AND t.is_deleted = 0
 ORDER BY t.transferred_at DESC, t.id DESC
 """
@@ -95,18 +95,17 @@ ORDER BY t.transferred_at DESC, t.id DESC
 async def create_complaint(req: ComplaintCreate, user_id: int) -> dict:
     """创建投诉记录，返回编号与 id。"""
     complaint_no = await db.fetchval(
-        "SELECT 'CPL' || TO_CHAR(NOW(), 'YYYYMMDDHH24MISS')"
+        "SELECT 'CPL' || DATE_FORMAT(NOW(), '%Y%m%d%H%i%s')"
     )
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_complaint")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_complaint (
                 complaint_no, title, complainant_name, complaint_type,
                 dept_id, involved_physician_id, severity_level,
                 description, status, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9)
-            RETURNING id, complaint_no, status
             """,
             complaint_no,
             req.title,
@@ -120,10 +119,10 @@ async def create_complaint(req: ComplaintCreate, user_id: int) -> dict:
         )
     logger.info(
         "创建投诉: id=%s no=%s creator=%s title=%s",
-        row["id"], complaint_no, user_id, req.title,
+        new_id, complaint_no, user_id, req.title,
     )
     return {
-        "id": row["id"],
+        "id": new_id,
         "complaint_no": complaint_no,
         "status": 0,
         "status_name": STATUS_MAP[0],
@@ -213,14 +212,14 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
         params.append(req.description)
         param_idx += 1
     if req.status is not None:
-        set_clauses.append(f"status = ${param_idx}::smallint")
+        set_clauses.append(f"status = ${param_idx}")
         params.append(req.status)
         param_idx += 1
         # 结案/归档时自动记录时间
         if req.status in (2, 3):
             set_clauses.append("resolved_at = NOW()")
     if req.severity_level is not None:
-        set_clauses.append(f"severity_level = ${param_idx}::smallint")
+        set_clauses.append(f"severity_level = ${param_idx}")
         params.append(req.severity_level)
         param_idx += 1
     if req.handler_id is not None:
@@ -228,7 +227,7 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
         params.append(req.handler_id)
         param_idx += 1
         if existing["status"] == 0:
-            set_clauses.append("status = 1::smallint")
+            set_clauses.append("status = 1")
             set_clauses.append("assigned_at = NOW()")
 
     params.append(complaint_id)
@@ -259,13 +258,12 @@ async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int) 
     from_dept_id = existing["dept_id"]
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_complaint")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_complaint_xfer (
                 complaint_id, from_dept_id, to_dept_id, to_handler_id,
                 reason, transferred_by, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING id, transferred_at
             """,
             complaint_id,
             from_dept_id,
@@ -274,6 +272,10 @@ async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int) 
             req.reason,
             user_id,
             user_id,
+        )
+        # transferred_at 由库侧默认值生成，需在事务内回读
+        row = await conn.fetchrow(
+            "SELECT id, transferred_at FROM t_admin_complaint_xfer WHERE id = $1", new_id
         )
     logger.info(
         "转办投诉: id=%s from_dept=%s to_dept=%s operator=%s",

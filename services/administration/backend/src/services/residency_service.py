@@ -44,8 +44,8 @@ async def list_residency(req: ResidencyQuery) -> dict:
                u.real_name AS approver_name
         FROM t_admin_residency r
         LEFT JOIN t_admin_physician p ON r.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON r.dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN sys_user u ON r.approved_by = u.id
+        LEFT JOIN `public`.`department` d ON r.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u ON r.approved_by = u.id
         {where}
         ORDER BY r.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -63,16 +63,15 @@ async def apply_residency(req: ResidencyApply, user_id: int) -> dict:
         raise ValidationError("结束日期必须晚于开始日期")
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "residency")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_residency (physician_id, dept_id, start_date, end_date, status, created_by)
             VALUES ($1, $2, $3, $4, 0, $5)
-            RETURNING id
             """,
             req.physician_id, req.dept_id, req.start_date, req.end_date, user_id,
         )
-    logger.info("住院总申请: id=%s t_admin_physician=%s", row["id"], req.physician_id)
-    return {"residency_id": row["id"], "status": 0, "status_name": "待审批"}
+    logger.info("住院总申请: id=%s t_admin_physician=%s", new_id, req.physician_id)
+    return {"residency_id": new_id, "status": 0, "status_name": "待审批"}
 
 
 async def approve_residency(residency_id: int, req: ResidencyApprove, user_id: int) -> dict:
@@ -87,10 +86,9 @@ async def approve_residency(residency_id: int, req: ResidencyApprove, user_id: i
     new_status = 1 if req.approved else 2
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "residency")
-        # 注：status 列为 SMALLINT，显式 cast 避免类型推断冲突
         await conn.execute(
             """
-            UPDATE t_admin_residency SET status = $2::smallint, approve_comment = $3, approved_by = $4,
+            UPDATE t_admin_residency SET status = $2, approve_comment = $3, approved_by = $4,
                 approved_at = NOW(), updated_by = $5, updated_at = NOW()
             WHERE id = $1
             """,

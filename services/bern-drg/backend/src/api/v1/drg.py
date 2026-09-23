@@ -92,7 +92,7 @@ async def get_statistics(
 # 医务监管指标报表（委托quota服务的medical_analytics_service）
 # =====================================================
 
-# 直接从quota服务import（同一数据库，search_path含drg/quota/public）
+# 直接从quota服务import（跨域表在 SQL 内显式限定 `quota`.`t_quota_*` 等库名前缀）
 # 注：费用控制/医疗服务/手术级别查询已整体迁移至 quota 服务（医疗服务分析）。
 from ...services import medical_analytics_service as _ma_svc
 

@@ -488,7 +488,7 @@
   <div class="header animate-in">
     <h1>医院医务监管系统 · 服务架构全景图</h1>
     <p>Medical Administration Supervision System — Service Architecture Overview</p>
-    <div class="badge">更新于 2026-08-19 &nbsp;·&nbsp; 6 个微服务 &nbsp;·&nbsp; 135 张数据表 &nbsp;·&nbsp; PostgreSQL 16</div>
+    <div class="badge">更新于 2026-09-22 &nbsp;·&nbsp; 6 个微服务 &nbsp;·&nbsp; 136 张表 + 2 视图 &nbsp;·&nbsp; MySQL 8.0（按域 5 库）</div>
   </div>
 
   <!-- Architecture Diagram -->
@@ -564,9 +564,9 @@
     <div class="arch-layer">
       <div class="arch-node" style="border-color:rgba(16,185,129,0.4);min-width:280px;">
         <div class="node-icon">🗄️</div>
-        <div class="node-title">PostgreSQL 16</div>
-        <div class="node-subtitle">medical_supervision · 135 张表</div>
-        <div class="node-ports" style="color:var(--accent-green);">localhost:5432</div>
+        <div class="node-title">MySQL 8.0</div>
+        <div class="node-subtitle">按域 5 库 public / admin / quota / drg / datafront · 136 表 + 2 视图</div>
+        <div class="node-ports" style="color:var(--accent-green);">localhost:3306</div>
       </div>
     </div>
   </div>
@@ -822,7 +822,7 @@
         <div class="flow-arrow">→</div>
         <div class="flow-step">
           <div class="step-icon">🗄️</div>
-          <div class="step-name">PostgreSQL</div>
+          <div class="step-name">MySQL 8.0</div>
           <div class="step-label">datafront.ods_* 落地</div>
         </div>
         <div class="flow-arrow">→</div>
@@ -864,7 +864,7 @@
       <div class="arch-node amber animate-in">
         <div class="node-icon">🗂️</div>
         <div class="node-title">历史表隔离</div>
-        <div class="node-subtitle">schema_migrations_{service} 版本/sha256/耗时</div>
+        <div class="node-subtitle">public.schema_migrations_{service} 版本/sha256/耗时</div>
       </div>
       <div class="arch-node green animate-in">
         <div class="node-icon">🔒</div>
@@ -873,7 +873,7 @@
       </div>
       <div class="arch-node blue animate-in">
         <div class="node-icon">⚡</div>
-        <div class="node-title">pg_advisory_lock 全局串行</div>
+        <div class="node-title">GET_LOCK 全局串行</div>
         <div class="node-subtitle">多服务同时启动排队，避免 DDL 并发冲突</div>
       </div>
       <div class="arch-node cyan animate-in">
@@ -902,18 +902,19 @@
     </div>
 
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-top:20px;">
-      <div style="font-size:14px;font-weight:600;margin-bottom:12px;color:var(--accent-amber);">📊 各服务 V1 基线内容</div>
+      <div style="font-size:14px;font-weight:600;margin-bottom:12px;color:var(--accent-amber);">📊 各服务 MySQL 基线内容（V1 建表 / V2 例程）</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
-        <div>• <strong style="color:var(--accent-blue);">uaca-pre</strong>：sys_* / dict_item / department / institution / audit_log 分区</div>
-        <div>• <strong style="color:var(--accent-rose);">administration</strong>：admin 域 43 张表 + 触发器/函数/视图</div>
-        <div>• <strong style="color:var(--accent-green);">quota</strong>：quota 域 16 张表</div>
-        <div>• <strong style="color:var(--accent-purple);">bern-drg</strong>：drg 域 24 张表（V4 宽表拆分：主表+diag/oper/fee 子表+兼容视图）</div>
-        <div>• <strong style="color:var(--accent-cyan);">cooperation-main</strong>：institution 等 owned 对象</div>
-        <div>• <strong style="color:var(--accent-rose);">data-front</strong>：datafront 域 34 张表（df_* 元数据 + ods_* 接入表）</div>
-        <div>• <strong style="color:var(--accent-amber);">全部 V2</strong>：fn_generate_survey_code 序列限定修复</div>
+        <div>• <strong style="color:var(--accent-blue);">uaca-pre</strong>：自有 7 张 — sys_* / dict_item / audit_log 月分区（public 共 17 张＝11 业务表＋6 张 schema_migrations_*）；V2 装 17 个触发器</div>
+        <div>• <strong style="color:var(--accent-rose);">administration</strong>：<code>admin</code> 43 张表 + <code>public.department</code>；V2 装 78 个触发器</div>
+        <div>• <strong style="color:var(--accent-green);">quota</strong>：<code>quota</code> 16 张表；V3 另建 <code>drg</code> 9 张 CN-DRG 目录明细表（原由 seed_catalogs.py 运行时建表）；V2 装 20 个触发器</div>
+        <div>• <strong style="color:var(--accent-purple);">bern-drg</strong>：<code>drg</code> 自有 17 张表 + 2 视图（宽表拆分：主表+diag/oper/fee 子表+v_drg_mr_wide；另 9 张 t_drg_cn_* 归 quota V3）；V2 装 32 个触发器</div>
+        <div>• <strong style="color:var(--accent-cyan);">cooperation-main</strong>：<code>public</code> 自有对象（institution 等）；V2 装 4 个触发器</div>
+        <div>• <strong style="color:var(--accent-rose);">data-front</strong>：<code>datafront</code> 34 张表（df_* 元数据 + ods_* 接入表），无审计触发器</div>
+        <div>• <strong style="color:var(--accent-amber);">全部 V2</strong>：9 FUNCTION + 2 PROCEDURE 统一装 <code>public</code>（fn_set_audit / fn_audit_trigger / fn_nextval / sp_audit_log），冗余分发保持一致</div>
+        <div>• <strong style="color:var(--accent-amber);">合计实测</strong>：136 表 + 2 视图 / 482 索引 / 151 触发器 / 11 例程；PG 原脚本归档 <code>db/migration_pg/</code></div>
       </div>
       <div style="margin-top:12px;padding:10px;background:rgba(245,158,11,0.1);border-radius:6px;font-size:11px;color:var(--accent-amber);">
-        ⚠️ V1 一经登记即锁定（校验和监控），任何修复走 V2+ 新版本
+        ⚠️ V1/V2 一经登记即锁定（校验和监控），任何修复走 V3+ 新版本
       </div>
     </div>
   </div>
@@ -1051,11 +1052,11 @@
     <div class="constraints-grid">
       <div class="constraint-card">
         <div class="c-icon">🗄️</div>
-        <div><div class="c-label">数据库</div><div class="c-value">PostgreSQL 16 · 共享库 medical_supervision</div></div>
+        <div><div class="c-label">数据库</div><div class="c-value">MySQL 8.0 · 按业务域拆 5 库（public/admin/quota/drg/datafront）</div></div>
       </div>
       <div class="constraint-card">
         <div class="c-icon">⚙️</div>
-        <div><div class="c-label">后端</div><div class="c-value">Python 3.11+ / FastAPI / asyncpg / 原生明文 SQL</div></div>
+        <div><div class="c-label">后端</div><div class="c-value">Python 3.11+ / FastAPI / aiomysql / 原生明文 SQL</div></div>
       </div>
       <div class="constraint-card">
         <div class="c-icon">🎨</div>

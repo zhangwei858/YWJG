@@ -18,31 +18,31 @@ SELECT c.id AS credential_id,
        c.scope AS credential_scope,
        c.expiry_date,
        c.effective_date,
-       (c.expiry_date - CURRENT_DATE) AS days_remaining,
+       DATEDIFF(c.expiry_date, CURRENT_DATE) AS days_remaining,
        CASE
            WHEN c.expiry_date < CURRENT_DATE THEN 0
-           WHEN c.expiry_date <= (CURRENT_DATE + INTERVAL '7 days') THEN 1
-           WHEN c.expiry_date <= (CURRENT_DATE + INTERVAL '30 days') THEN 2
-           WHEN c.expiry_date <= (CURRENT_DATE + INTERVAL '90 days') THEN 3
+           WHEN c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY) THEN 1
+           WHEN c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 30 DAY) THEN 2
+           WHEN c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 90 DAY) THEN 3
            ELSE NULL
        END AS alert_level,
        CASE
            WHEN c.expiry_date < CURRENT_DATE THEN '已过期'
-           WHEN c.expiry_date <= (CURRENT_DATE + INTERVAL '7 days') THEN '紧急预警'
-           WHEN c.expiry_date <= (CURRENT_DATE + INTERVAL '30 days') THEN '警告预警'
-           WHEN c.expiry_date <= (CURRENT_DATE + INTERVAL '90 days') THEN '提醒预警'
+           WHEN c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY) THEN '紧急预警'
+           WHEN c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 30 DAY) THEN '警告预警'
+           WHEN c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 90 DAY) THEN '提醒预警'
            ELSE NULL
        END AS alert_level_name
 FROM t_admin_credential c
 JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
-LEFT JOIN department d ON p.dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`department` d ON p.dept_id = d.id AND d.is_deleted = 0
 WHERE c.status = 1 AND c.is_deleted = 0
-  AND c.expiry_date <= (CURRENT_DATE + INTERVAL '90 days')
+  AND c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 90 DAY)
 """
 
 CREDENTIAL_EXPIRY_COUNT = """
 SELECT COUNT(*) FROM t_admin_credential c
 JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
 WHERE c.status = 1 AND c.is_deleted = 0
-  AND c.expiry_date <= (CURRENT_DATE + INTERVAL '90 days')
+  AND c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 90 DAY)
 """

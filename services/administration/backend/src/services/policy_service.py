@@ -24,7 +24,7 @@ async def list_policies(req: PolicyQuery) -> dict:
     if req.is_active is not None:
         where += f" AND p.is_active = ${idx}"; args.append(req.is_active); idx += 1
     if req.keyword:
-        where += f" AND (p.title ILIKE ${idx} OR p.doc_code ILIKE ${idx})"
+        where += f" AND (p.title LIKE ${idx} OR p.doc_code LIKE ${idx})"
         args.append(f"%{req.keyword}%"); idx += 1
 
     total = await db.fetchval(
@@ -32,15 +32,16 @@ async def list_policies(req: PolicyQuery) -> dict:
     )
     # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
     offset = (req.page - 1) * req.page_size
+    # MySQL 的 DESC 排序本身把 NULL 排在末尾，等价于 PG 的 NULLS LAST
     rows = await db.fetch(
         f"""
         SELECT p.id, p.doc_code, p.category, p.title, p.version, p.publish_date,
                p.expire_date, p.is_active, p.created_at, p.updated_at,
                u.real_name AS publisher_name
         FROM t_admin_policy p
-        LEFT JOIN sys_user u ON p.publisher_id = u.id
+        LEFT JOIN `public`.`sys_user` u ON p.publisher_id = u.id
         {where}
-        ORDER BY p.publish_date DESC NULLS LAST, p.created_at DESC
+        ORDER BY p.publish_date DESC, p.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
         """,
         *args, req.page_size, offset,
@@ -68,7 +69,7 @@ async def get_policy(policy_id: int) -> dict:
         """
         SELECT p.*, u.real_name AS publisher_name
         FROM t_admin_policy p
-        LEFT JOIN sys_user u ON p.publisher_id = u.id
+        LEFT JOIN `public`.`sys_user` u ON p.publisher_id = u.id
         WHERE p.id = $1 AND p.is_deleted = 0
         """,
         policy_id,
@@ -92,18 +93,17 @@ async def create_policy(req: PolicyCreate, user_id: int) -> dict:
     """发布制度。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "policy")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_policy (doc_code, category, title, version, content, file_path,
                 publish_date, expire_date, is_active, publisher_id, created_by)
             VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, CURRENT_DATE), $8, 1, $9, $10)
-            RETURNING id
             """,
             req.doc_code, req.category, req.title, req.version, req.content,
             req.file_path, req.publish_date, req.expire_date, user_id, user_id,
         )
-    logger.info("制度发布: id=%s code=%s title=%s", row["id"], req.doc_code, req.title)
-    return {"policy_id": row["id"], "doc_code": req.doc_code}
+    logger.info("制度发布: id=%s code=%s title=%s", new_id, req.doc_code, req.title)
+    return {"policy_id": new_id, "doc_code": req.doc_code}
 
 
 async def update_policy(policy_id: int, req: PolicyCreate, user_id: int) -> dict:

@@ -17,19 +17,25 @@ async def my_tasks(db, service: str):
 
 
 async def claim_triggered(db, service: str):
-    return await db.fetch(
-        """
-        UPDATE datafront.df_consume_task
-        SET trigger_requested=0, updated_at=now(), version=version+1
-        WHERE id IN (
-            SELECT id FROM datafront.df_consume_task
+    async with db.transaction() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, task_code FROM datafront.df_consume_task
             WHERE consumer_service=$1 AND enabled=1 AND trigger_requested=1
             FOR UPDATE SKIP LOCKED
+            """,
+            service,
         )
-        RETURNING id, task_code
-        """,
-        service,
-    )
+        if rows:
+            ids = [r["id"] for r in rows]
+            ph = ", ".join(f"${i+1}" for i in range(len(ids)))
+            await conn.execute(
+                f"UPDATE datafront.df_consume_task "
+                f"SET trigger_requested=0, updated_at=NOW(), version=version+1 "
+                f"WHERE id IN ({ph})",
+                *ids,
+            )
+        return rows
 
 
 async def depends_ok(db, sync_task_code: str) -> bool:
@@ -48,13 +54,14 @@ async def depends_ok(db, sync_task_code: str) -> bool:
 
 
 async def create_batch(db, *, task_id: int, trigger_type: str):
-    return await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO datafront.df_batch (task_type, task_id, trigger_type)
-        VALUES ('consume', $1, $2) RETURNING id
+        VALUES ('consume', $1, $2)
         """,
         task_id, trigger_type,
     )
+    return {"id": new_id}
 
 
 async def finish_batch(db, *, batch_id, status, rows, duration_ms, error):
@@ -97,9 +104,9 @@ async def set_state(db, *, task_code, watermark, rows_total):
         """
         INSERT INTO quota.t_quota_consume_state (task_code, watermark_value, rows_processed)
         VALUES ($1, $2, $3)
-        ON CONFLICT (task_code) DO UPDATE
-        SET watermark_value=EXCLUDED.watermark_value, rows_processed=EXCLUDED.rows_processed,
-            updated_at=now()
+        ON DUPLICATE KEY UPDATE
+            watermark_value=VALUES(watermark_value), rows_processed=VALUES(rows_processed),
+            updated_at=NOW()
         """,
         task_code, watermark, rows_total,
     )
@@ -111,30 +118,30 @@ async def set_state(db, *, task_code, watermark, rows_total):
 async def upsert_monthly_metrics(db) -> int:
     """按出院月聚合：病案量 MR_COUNT / 平均总费用 AVG_TOTAL_FEE（全院口径）。
 
-    幂等：UNIQUE(indicator_code, dept_id, period_start) ON CONFLICT 覆盖。
+    幂等：UNIQUE(indicator_code, dept_id, period_start) ON DUPLICATE KEY UPDATE 覆盖。
     """
     return await db.execute(
         """
+        INSERT INTO quota.t_quota_qc_data
+            (indicator_code, dept_id, period_start, period_end, value, unit, source_note)
+        -- MySQL 的 WITH 不能放在 INSERT 之前，只能在 INSERT 头之后接 SELECT 部分
         WITH agg AS (
-          SELECT date_trunc('month', cysj) AS mon,
-                 count(*) AS cnt,
-                 avg(zfy) AS avg_fee
+          SELECT CAST(DATE_FORMAT(cysj, '%Y-%m-01') AS DATE) AS mon,
+                 COUNT(*) AS cnt,
+                 AVG(zfy) AS avg_fee
           FROM datafront.ods_ba_index
           WHERE org_id=1 AND is_revoked=0 AND cysj IS NOT NULL
           GROUP BY 1
         )
-        INSERT INTO quota.t_quota_qc_data
-            (indicator_code, dept_id, period_start, period_end, value, unit, source_note)
-        SELECT 'MR_COUNT', NULL, mon::date, (mon + interval '1 month - 1 day')::date,
+        SELECT 'MR_COUNT', 0, mon, LAST_DAY(mon),
                cnt, '例', 'data-front:ods_ba_index'
         FROM agg
         UNION ALL
-        SELECT 'AVG_TOTAL_FEE', NULL, mon::date, (mon + interval '1 month - 1 day')::date,
-               round(avg_fee, 2), '元', 'data-front:ods_ba_index'
+        SELECT 'AVG_TOTAL_FEE', 0, mon, LAST_DAY(mon),
+               ROUND(avg_fee, 2), '元', 'data-front:ods_ba_index'
         FROM agg WHERE avg_fee IS NOT NULL
-        ON CONFLICT (indicator_code, dept_id, period_start) DO UPDATE
-        SET value=EXCLUDED.value, period_end=EXCLUDED.period_end,
-            source_note=EXCLUDED.source_note, updated_at=now(), is_deleted=0
+        ON DUPLICATE KEY UPDATE value=VALUES(value), period_end=VALUES(period_end),
+            source_note=VALUES(source_note), updated_at=NOW(), is_deleted=0
         """
     )
 
@@ -145,19 +152,19 @@ async def upsert_monthly_metrics(db) -> int:
 async def upsert_doc_counts(db) -> int:
     return await db.execute(
         """
+        -- 同上：WITH 必须跟在 INSERT 头之后
+        INSERT INTO quota.t_quota_qc_data
+            (indicator_code, dept_id, period_start, period_end, value, unit, source_note)
         WITH agg AS (
-          SELECT date_trunc('month', create_date) AS mon, count(*) AS cnt
+          SELECT CAST(DATE_FORMAT(create_date, '%Y-%m-01') AS DATE) AS mon, COUNT(*) AS cnt
           FROM datafront.ods_mr_doc
           WHERE org_id=1 AND is_revoked=0 AND create_date IS NOT NULL
           GROUP BY 1
         )
-        INSERT INTO quota.t_quota_qc_data
-            (indicator_code, dept_id, period_start, period_end, value, unit, source_note)
-        SELECT 'MR_DOC_COUNT', NULL, mon::date, (mon + interval '1 month - 1 day')::date,
+        SELECT 'MR_DOC_COUNT', 0, mon, LAST_DAY(mon),
                cnt, '份', 'data-front:ods_mr_doc'
         FROM agg
-        ON CONFLICT (indicator_code, dept_id, period_start) DO UPDATE
-        SET value=EXCLUDED.value, source_note=EXCLUDED.source_note,
-            updated_at=now(), is_deleted=0
+        ON DUPLICATE KEY UPDATE value=VALUES(value), source_note=VALUES(source_note),
+            updated_at=NOW(), is_deleted=0
         """
     )

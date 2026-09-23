@@ -13,14 +13,14 @@ SELECT
     c.system_code,
     c.system_name,
     c.category,
-    COALESCE(c.check_items->>'frequency', '定期') AS check_frequency,
-    COALESCE(c.check_items->>'requirement', '') AS requirement,
+    COALESCE(c.check_items->>'$.frequency', '定期') AS check_frequency,
+    COALESCE(c.check_items->>'$.requirement', '') AS requirement,
     c.sort_order,
     c.is_active,
     c.description,
-    COUNT(e.id) FILTER (WHERE e.is_deleted = 0) AS exec_count,
-    ROUND(AVG(CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END)
-          FILTER (WHERE e.is_deleted = 0), 1) AS avg_completion
+    COALESCE(SUM(CASE WHEN e.is_deleted = 0 THEN 1 ELSE 0 END), 0) AS exec_count,
+    ROUND(AVG(CASE WHEN e.is_deleted = 0 THEN (CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END) END)
+          , 1) AS avg_completion
 FROM t_admin_core_cfg c
 LEFT JOIN t_admin_core_exec e ON e.system_config_id = c.id AND e.is_deleted = 0
 WHERE c.is_deleted = 0
@@ -35,8 +35,8 @@ CORE_SYSTEM_STATS_BY_CATEGORY = """
 SELECT
     c.category,
     COUNT(c.id) AS system_count,
-    ROUND(AVG(CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END)
-          FILTER (WHERE e.is_deleted = 0), 1) AS avg_completion
+    ROUND(AVG(CASE WHEN e.is_deleted = 0 THEN (CASE WHEN e.check_result = 1 THEN 100.0 ELSE 0.0 END) END)
+          , 1) AS avg_completion
 FROM t_admin_core_cfg c
 LEFT JOIN t_admin_core_exec e ON e.system_config_id = c.id AND e.is_deleted = 0
 WHERE c.is_deleted = 0
@@ -50,8 +50,8 @@ ORDER BY c.category
 CORE_SYSTEM_CONFIG_DETAIL = """
 SELECT
     id, system_code, system_name, category, description,
-    COALESCE(check_items->>'frequency', '定期') AS check_frequency,
-    COALESCE(check_items->>'requirement', '') AS requirement,
+    COALESCE(check_items->>'$.frequency', '定期') AS check_frequency,
+    COALESCE(check_items->>'$.requirement', '') AS requirement,
     sort_order, is_active,
     created_at, updated_at
 FROM t_admin_core_cfg
@@ -81,8 +81,8 @@ SELECT
     e.created_at
 FROM t_admin_core_exec e
 JOIN t_admin_core_cfg c ON c.id = e.system_config_id AND c.is_deleted = 0
-LEFT JOIN department d ON e.exec_dept_id = d.id AND d.is_deleted = 0
-LEFT JOIN sys_user u ON e.exec_physician_id = u.id
+LEFT JOIN `public`.`department` d ON e.exec_dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u ON e.exec_physician_id = u.id
 WHERE e.is_deleted = 0
 """
 
@@ -109,7 +109,6 @@ INSERT INTO t_admin_core_exec (
     check_result,
     created_by
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, system_config_id, exec_date, check_result, created_at
 """
 
 # =====================================================

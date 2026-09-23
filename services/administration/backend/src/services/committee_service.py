@@ -24,20 +24,19 @@ async def create_committee(req: CommitteeCreate, creator_id: int) -> dict:
     """创建委员会。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, creator_id, None, "t_admin_committee")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_committee (
                 committee_code, committee_name, committee_type, description,
                 chair_id, meeting_cycle, quorum_count, status, created_by, updated_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
-            RETURNING id, committee_code, committee_name, status
             """,
             req.committee_code, req.committee_name, req.committee_type,
             req.description, req.chair_id, req.meeting_cycle,
             req.quorum_count, creator_id, creator_id,
         )
-    logger.info("委员会创建: id=%s code=%s name=%s creator=%s", row["id"], row["committee_code"], row["committee_name"], creator_id)
-    return {"id": row["id"], "committee_code": row["committee_code"], "committee_name": row["committee_name"]}
+    logger.info("委员会创建: id=%s code=%s name=%s creator=%s", new_id, req.committee_code, req.committee_name, creator_id)
+    return {"id": new_id, "committee_code": req.committee_code, "committee_name": req.committee_name}
 
 
 async def get_committee(committee_id: int) -> dict:
@@ -59,7 +58,7 @@ async def list_committees(req: CommitteeQuery) -> dict:
         parts.append("AND c.committee_type = $%d" % (len(args) + 1))
         args.append(req.committee_type)
     if req.keyword:
-        parts.append("AND (c.committee_name ILIKE $%d OR c.committee_code ILIKE $%d)" % (len(args) + 1, len(args) + 2))
+        parts.append("AND (c.committee_name LIKE $%d OR c.committee_code LIKE $%d)" % (len(args) + 1, len(args) + 2))
         args.extend([f"%{req.keyword}%", f"%{req.keyword}%"])
 
     # 基础 SQL 已含 WHERE，过滤条件以 AND 追加
@@ -95,7 +94,7 @@ async def list_meetings(committee_id: int, req: CommitteeMeetingQuery) -> dict:
         parts.append("AND m.meeting_type = $%d" % (len(args) + 1))
         args.append(req.meeting_type)
     if req.keyword:
-        parts.append("AND (m.title ILIKE $%d OR m.meeting_no ILIKE $%d)" % (len(args) + 1, len(args) + 2))
+        parts.append("AND (m.title LIKE $%d OR m.meeting_no LIKE $%d)" % (len(args) + 1, len(args) + 2))
         args.extend([f"%{req.keyword}%", f"%{req.keyword}%"])
 
     # 基础 SQL 已含 WHERE，过滤条件以 AND 追加
@@ -139,22 +138,21 @@ async def create_meeting(committee_id: int, req: CommitteeMeetingCreate, creator
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, creator_id, None, "t_admin_committee")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_committee_meet (
                 committee_id, meeting_no, title, meeting_date, meeting_type,
                 location, attendees, agenda, minutes, decisions,
                 status, created_by, updated_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12)
-            RETURNING id, meeting_no, status
             """,
             committee_id, meeting_no, req.title, req.meeting_date, req.meeting_type,
             req.location, req.attendees, req.agenda, req.minutes, req.decisions,
             creator_id, creator_id,
         )
     logger.info("委员会会议创建: id=%s meeting_no=%s committee_id=%s creator=%s",
-                row["id"], meeting_no, committee_id, creator_id)
-    return {"id": row["id"], "meeting_no": meeting_no, "status": 0, "status_name": "草稿"}
+                new_id, meeting_no, committee_id, creator_id)
+    return {"id": new_id, "meeting_no": meeting_no, "status": 0, "status_name": "草稿"}
 
 
 # =====================================================

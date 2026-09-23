@@ -1,9 +1,16 @@
 -- =====================================================
--- 医疗监管系统 数据库初始化脚本
+-- 医疗监管系统 数据库初始化脚本【已废弃 — 仅作 PG 时代结构留档】
 -- 数据库: medical_supervision (PostgreSQL 16)
 -- 生成日期: 2026-08-16
 -- 用法: psql -U med_admin -d medical_supervision -f db_init.sql
 -- 前提: 已创建用户 med_admin 和数据库 medical_supervision
+--
+-- ⚠️ 2026-09-22 起本脚本不再参与任何部署：项目数据库已整体切换到 MySQL 8.0，
+--    建库建表由 6 个服务各自的 `services/<svc>/backend/db/migration/V1__mysql_baseline.sql`
+--    + `V2__mysql_routines.sql` 负责（启动期 Runner 自动执行），本地/CI 一次性落地用
+--    `tools/mysql-migration/apply_baselines.py`，结构核对用 `verify_baselines.py`。
+--    本文件的 PG 方言（BIGSERIAL / TIMESTAMPTZ / jsonb / search_path / 物化视图）在
+--    MySQL 上不可执行，请勿再挂载到 docker-entrypoint-initdb.d。
 -- =====================================================
 
 BEGIN;

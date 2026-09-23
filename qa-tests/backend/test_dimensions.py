@@ -5,6 +5,7 @@ D01 响应格式统一性  D02 分页契约  D03 时间字段格式
 D04 敏感字段脱敏    D05 性能基线  D06 审计日志链路  D07 跨表数据一致性
 """
 import json
+import os
 import re
 import time
 
@@ -133,12 +134,31 @@ def test_d06_audit_trail_on_login():
 
 
 def _audit_count() -> int:
-    import subprocess
-    out = subprocess.run(
-        ["psql", "-U", "med_admin", "-d", "medical_supervision", "-t", "-c",
-         "SELECT COUNT(*) FROM audit_log"],
-        capture_output=True, text=True, timeout=10)
-    return int(out.stdout.strip() or 0)
+    """MySQL 直查 audit_log 行数（迁移后 PG 的 psql 依赖已失效）。"""
+    import pymysql
+
+    cnf = os.path.expanduser("~/.ywjg/mysql-client.cnf")
+    try:
+        from ywjg_common.config import get_settings
+        s = get_settings()
+        defaults = s.db_defaults_file or (cnf if os.path.exists(cnf) else "")
+        host, port = s.db_host, s.db_port
+    except Exception:
+        defaults = cnf if os.path.exists(cnf) else ""
+        host = os.environ.get("DB_HOST", "127.0.0.1")
+        port = int(os.environ.get("DB_PORT", "3306"))
+    kw = {"read_default_file": defaults} if defaults else {
+        "user": os.environ.get("DB_USER", "root"),
+        "password": os.environ.get("DB_PASSWORD", ""),
+    }
+    conn = pymysql.connect(host=host, port=int(port),
+                           database="public", charset="utf8mb4", **kw)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM audit_log")
+            return int(cur.fetchone()[0])
+    finally:
+        conn.close()
 
 
 # D07 跨服务数据一致性（同一张 department 表，展开树形后各服务总数应一致）

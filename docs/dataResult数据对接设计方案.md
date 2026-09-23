@@ -1,13 +1,13 @@
 # datafront 数据对接与跑批设计方案（原 dataResult 方案，v1.2 更名）
 
 > 版本：v1.2（2026-08-18）
-> **命名演进（v1.2，用户已确认）**：贴源层 schema 由旧名 dataresult 更名为 `datafront`；owner 服务由规划中的 data-ingest 定型为 `data-front`（配置化数据接入服务，前后端独立）。本文正文已全部更新；服务详细设计见《docs/data-front服务设计方案.md》。
+> **命名演进（v1.2，用户已确认）**：贴源层库由旧名 dataresult 更名为 `datafront`；owner 服务由规划中的 data-ingest 定型为 `data-front`（配置化数据接入服务，前后端独立）。本文正文已全部更新；服务详细设计见《docs/data-front服务设计方案.md》。
 > 范围：外部系统（HIS/EMR/LIS/PACS/病理/医保/DRG 绩效平台）原始数据接入 datafront 贴源层的设计，以及各微服务从 datafront 拉取 + 跑批加工的数据流设计。本文只做设计，不含实现代码。
 > 依据文档：
 > - 《外部对接文档/艾登协作平台接口字段说明.xlsx》（21 个 HIS/EMR 侧视图规范，下称"艾登规范"）
 > - 《外部对接文档/DRG:DIP绩效对接字段.docx》（CMS_V_BRXX 病例级、CMS_V_KSZS 科室月度 2 个绩效接口，下称"绩效回传"）
 > - 《外部对接文档/第三方数据对接规范.xlsx》（本项目按自身业务表结构生成的 10 个对接视图，由 docs/生成对接规范.py 产出，下称"自产规范"）
-> - 《docs/数据库结构说明.md》（4 Schema、83 表现状）、《docs/数据库Schema所有权与变更约定.md》（所有权与只读契约）
+> - 《docs/数据库结构说明.md》（5 个域库、136 表 + 2 视图现状）、《docs/数据库Schema所有权与变更约定.md》（所有权与只读契约）
 
 ---
 
@@ -25,12 +25,12 @@
 
 各服务覆盖度评估：
 
-| 服务 | Schema | 数据需求性质 | 艾登规范覆盖度 | 说明 |
+| 服务 | 域库 | 数据需求性质 | 艾登规范覆盖度 | 说明 |
 |------|--------|-------------|---------------|------|
 | bern-drg | drg | 病案首页/诊断/手术/费用/分组结果 | 高 | 住院主线视图 + 绩效回传几乎全覆盖 |
 | quota | quota | 质控指标分子分母、首页/文书质控 | 高 | 病案 + 医嘱 + ICU + 输血 + 检验 + 文书全覆盖；院感类指标缺源 |
 | administration | admin | 医师/资质/排班等管理数据 + 用药/手术临床数据 | 中 | 临床侧可自动（字典/医嘱/手术/费用）；管理侧本院录入为主 |
-| cooperation-main | public | 门户聚合、审计 | 不依赖 | 全部来自库内各 schema，无需外部数据 |
+| cooperation-main | public | 门户聚合、审计 | 不依赖 | 全部来自库内各域库，无需外部数据 |
 | uaca-pre | public | 用户/角色/权限/字典/机构 | 不依赖 | 全部本院维护 |
 
 ---
@@ -40,10 +40,10 @@
 1. **一次对接（One ODS）**：外部原始数据统一落地 datafront 贴源层，任何服务不直连 HIS/EMR 源库。
 2. **贴源不动语义**：datafront 保留源系统字段原名原值（含"医院原值域"），语义清洗、代码转换、行转列全部在消费服务的跑批中完成。好处：字段规范升级（如艾登 2021 年多次"修改定义/新增字段"）只影响贴源层加列。
 3. **遵守库内既有约定**：
-   - 新增 schema 名统一小写 `datafront`（与 owner 服务 data-front 同名，PostgreSQL 默认折叠小写，与 admin/drg/quota 命名一致；v1.2 前曾称 datafront）；
+   - 新增域库名统一小写 `datafront`（与 owner 服务 data-front 同名，与 admin/drg/quota 命名一致；v1.2 前曾称 dataresult）；
    - DDL 一律走 Migration Runner（`services/<owner>/backend/db/migration/V{n}__*.sql`），禁止手工 DDL；
-   - 全程原生 SQL（psycopg2/asyncpg），SQL 集中在 `sql/*.py`，严禁 ORM；
-   - 跨 schema 访问只读白名单制，消费方不得在 datafront 上建视图/物化视图/触发器（约定 3.2.4）。
+   - 全程原生 SQL（aiomysql），SQL 集中在 `sql/*.py`，严禁 ORM；
+   - 跨库访问只读白名单制（MySQL 无 search_path，引用必须写 `` `datafront`.`表` ``），消费方不得在 datafront 库内建视图/触发器；MySQL 无物化视图，原"物化视图"一律改为消费方自有汇总表 + 刷新过程（如 quota 的 `public.sp_refresh_mv_quality_trend_monthly`）（约定 3.2.4）。
 4. **敏感数据落库即加密**：身份证号、电话等按项目现行 AES-256-GCM 方式加密存储，明文不落 datafront。
 5. **T+1 为主、小时级补充**：出院病案按艾登约定凌晨批量；在院患者列表（CMS_V_BA_INDEX/CMS_V_BALB）支持小时级轮询。
 
@@ -63,8 +63,8 @@
                                │ 定时增量拉取（UPDATE_DATE 水位 + UNIQ 幂等）
                                ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ datafront schema（贴源 ODS 层，owner：data-front 数据接入服务）           │
-│  23 张业务贴源表 + 4 张元数据表（批次/水位/对账/值域映射）                    │
+│ datafront 库（贴源 ODS 层，owner：data-front 数据接入服务）                   │
+│  23 张业务贴源表 + 11 张元数据表（连接/视图/映射/任务/水位/批次/对账/DDL/导入） │
 └──────┬──────────────────┬──────────────────┬─────────────────────────────┘
        │ 只读 SELECT（白名单）│                  │
        ▼                  ▼                  ▼
@@ -78,7 +78,7 @@
 
 数据流职责：
 
-| 角色 | 对 datafront 的权限 | 对自己 schema 的权限 |
+| 角色 | 对 datafront 库的权限 | 对自己域库的权限 |
 |------|---------------------|---------------------|
 | data-front（新增第 6 个轻量服务，datafront 的 owner） | 全部 DML/DDL（唯一写者） | — |
 | bern-drg | 只读 SELECT（白名单登记） | drg 全部 DML |
@@ -86,7 +86,7 @@
 | administration | 只读 SELECT（白名单登记） | admin 全部 DML |
 | cooperation-main / uaca-pre | 不访问 | public 各自对象 |
 
-> owner 选型说明：按《Schema 所有权约定》"每对象唯一 owner 服务"的要求，datafront 需要独立 owner。推荐新建轻量数据接入服务 data-front（连接源库、水位管理、对账、监控页面）；若暂不加服务，可先由 uaca-pre 代管（系统级基础设施属性），但需在约定文档中登记，避免第二个"sys_config 式共有写者"。
+> owner 选型说明：按《数据库Schema所有权与变更约定》"每对象唯一 owner 服务"的要求，datafront 需要独立 owner。推荐新建轻量数据接入服务 data-front（连接源库、水位管理、对账、监控页面）；若暂不加服务，可先由 uaca-pre 代管（系统级基础设施属性），但需在约定文档中登记，避免第二个"sys_config 式共有写者"。
 
 ---
 
@@ -133,15 +133,15 @@
 
 | 列 | 类型 | 说明 |
 |----|------|------|
-| `_id` | BIGSERIAL | 技术主键 |
+| `_id` | BIGINT AUTO_INCREMENT | 技术主键 |
 | `org_id` | bigint | 机构 ID（多院区） |
-| `source_system` | varchar(32) | 来源标识（HIS/EMR/LIS/PACS/PATH/DIP） |
-| `sync_batch_id` | bigint | 同步批次号（关联 sync_batch） |
-| `synced_at` | timestamptz | 入库时间 |
-| `raw_json` | jsonb | 原始行留档（可选列，大表可关闭） |
+| `source_system` | varchar(64) | 来源标识（HIS/EMR/LIS/PACS/PATH/DIP） |
+| `sync_batch_id` | bigint | 同步批次号（关联 df_batch） |
+| `synced_at` | datetime(3) | 入库时间（DEFAULT CURRENT_TIMESTAMP(3)） |
+| `raw_json` | json | 原始行留档（设计项，当前基线未建此列） |
 | `is_revoked` | smallint | 源侧撤销标记（退结算 JSZT、退费 TFXH 等），0 正常 |
 
-业务列保持源字段原名（如 `RELATION_FIELD`、`ZFY`、`DIAG_CODE`），类型宽松（varchar/numeric/timestamptz），强类型转换在消费侧完成。身份证/电话类字段只落密文列（`SFZH_ENC`），不落明文。
+业务列保持源字段原名（如 `RELATION_FIELD`、`ZFY`、`DIAG_CODE`），类型宽松（varchar/decimal/datetime(3)/text），强类型转换在消费侧完成。身份证/电话类字段只落密文列（`SFZH_ENC`），不落明文。
 
 ### 5.2 表清单与源视图映射（23 张业务表）
 
@@ -175,10 +175,10 @@
 
 | 表 | 用途 |
 |----|------|
-| sync_watermark | 每源表的高水位（last UPDATE_DATE）、上次同步时间、状态 |
-| sync_batch | 批次日志：起止时间、行数、状态（批次级审计，代替逐行 audit 触发器——见 5.5） |
-| sync_check_result | 对账结果：行数对账、金额三方对账、孤儿行、唯一键冲突 |
-| value_map | 医院原值域 → 国标码映射（性别、离院方式、切口等级等，艾登规范大量字段"建议填写医院原值域"，映射一次、全库复用） |
+| df_watermark | 每源表的高水位（last UPDATE_DATE）、上次同步时间、状态 |
+| df_batch | 批次日志：起止时间、行数、状态（批次级审计，代替逐行审计触发器——见 5.5） |
+| df_check_result | 对账结果：行数对账、金额三方对账、孤儿行、唯一键冲突 |
+| df_value_map | 医院原值域 → 国标码映射（性别、离院方式、切口等级等，艾登规范大量字段"建议填写医院原值域"，映射一次、全库复用） |
 
 ### 5.4 分区与索引
 
@@ -188,7 +188,7 @@
 
 ### 5.5 与审计约定的关系
 
-datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会放大写放大），改以 sync_batch 批次级审计（谁、何时、从哪个源、拉了多少行、对账结论）。此例外需写入《Schema 所有权约定》并同步 schema_check.py 规则。
+datafront 为批量写入场景，**不挂**逐行审计触发器（会放大写放大），改以 df_batch 批次级审计（谁、何时、从哪个源、拉了多少行、对账结论）。此例外已写入《数据库Schema所有权与变更约定》并同步 schema_check.py 规则。
 
 ---
 
@@ -219,10 +219,10 @@ datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会
 
 ### 7.1 同步算法（每源表统一）
 
-1. 读 sync_watermark 取上次高水位 `W`；
+1. 读 df_watermark 取上次高水位 `W`；
 2. `SELECT ... WHERE UPDATE_DATE > W ORDER BY UPDATE_DATE LIMIT n`（分页，n≈5000）；
-3. 逐页 upsert：`ON CONFLICT (幂等键) DO UPDATE`，写 sync_batch_id/synced_at；
-4. 页内记录最大 UPDATE_DATE 为新水位，批次结束写 sync_batch；
+3. 逐页 upsert：`INSERT ... ON DUPLICATE KEY UPDATE`（幂等键即 ods 表的 `UNIQUE (org_id, 幂等列)`），写 sync_batch_id/synced_at；
+4. 页内记录最大 UPDATE_DATE 为新水位，批次结束写 df_batch；
 5. 源侧撤销（退结算/退费）不物理删，置 is_revoked=1，消费侧按撤销处理；
 6. 明细视图（DIAG/OPER/FEE/ICU/BLOODTRANS）在艾登原规范中**没有 UNIQ_FIELD/UPDATE_DATE 字段**（仅 RELATION_FIELD）：若厂商按对外规范封面要求补齐这两个字段，则走统一水位增量；否则降级为**主表驱动整组刷新**——以 ods_ba_index/ods_ba 的水位圈定增量病案的 RELATION_FIELD 清单，按清单重拉全部明细并整组替换（按 RELATION_FIELD delete+insert）。
 
@@ -253,7 +253,7 @@ datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会
 
 ## 八、各服务消费映射矩阵（核心）
 
-### 8.1 bern-drg（写 drg schema）
+### 8.1 bern-drg（写 drg 库）
 
 | 目标表 | 来源 ods 表 | 加工逻辑要点 |
 |--------|------------|--------------|
@@ -275,7 +275,7 @@ datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会
 > v_drg_mr_wide（仅读主表字段的 group_analysis 与 consume 写入路径保留 t_drg_mr，前者更快、后者本就只写主表列）。
 > 后续 ods_diag/ods_oper/ods_fee 接入后按本节"平移直灌"映射灌子表。
 
-### 8.2 quota（写 quota schema）
+### 8.2 quota（写 quota 库）
 
 | 目标表 | 来源 | 典型指标示例（字段级） |
 |--------|------|----------------------|
@@ -284,7 +284,7 @@ datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会
 | t_quota_rec_qc（记录质控） | ods_mr_doc | 按 BAMC（入院记录/首次病程/手术记录/出院记录等）存在性 + 时限性（CREATE_DATE vs RYSJ/CYSJ）自动核查，人工复核留 checker |
 | t_quota_acc_*（等级评审） | 上述结果 | 复用指标，不新增源 |
 
-### 8.3 administration（写 admin schema）
+### 8.3 administration（写 admin 库）
 
 | 目标表 | 来源 | 说明 |
 |--------|------|------|
@@ -298,7 +298,7 @@ datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会
 
 不消费 datafront。门户聚合继续走既有白名单（cooperation-main → admin/drg/quota 各表），审计走 public.audit_log 触发器。
 
-### 8.5 跨 schema 白名单登记（新增至《Schema 所有权约定》3.1）
+### 8.5 跨库白名单登记（新增至《数据库Schema所有权与变更约定》3.1）
 
 | 消费方 → 提供方 | 依赖表 | 用途 |
 |----------------|--------|------|
@@ -383,11 +383,11 @@ datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会
 
 **容量**（三甲规模年增量，供分区与保留策略参考）：ods_fee_detail 1,000–3,000 万行/年；ods_lab_report 300–800 万行/年；ods_mr_doc 文本约 20–50GB/年；其余合计 <500 万行/年。贴源层永久保留（即数据档案），靠分区控制活跃索引大小。
 
-**性能**：拉取分页 5,000 行/页；HIS 侧索引为硬性前提；跑批窗口（02:00–06:00）与服务高峰错开；物化视图只在消费方自己 schema 内创建（约定 3.2.4）。
+**性能**：拉取分页 5,000 行/页；HIS 侧索引为硬性前提；跑批窗口（02:00–06:00）与服务高峰错开；汇总结果表只落在消费方自己域库（MySQL 无物化视图，以表 + 刷新过程代替，约定 3.2.4）。
 
 **安全**：SFZH/DH/电话 AES-256-GCM 加密落库，密钥走环境变量；对外展示走脱敏视图（datafront 不建消费方视图，脱敏在服务侧 SQL 层做，与现行列表脱敏约定一致）；datafront 数据库账号按服务拆分（data-front 读写、三消费账号只读白名单表）。
 
-**监控**：sync_batch/sync_check_result 驱动数据质量看板（准时性、行数、对账差额、必填率），连续 2 批失败触发通知（复用项目通知渠道）。
+**监控**：df_batch/df_check_result 驱动数据质量看板（准时性、行数、对账差额、必填率），连续 2 批失败触发通知（复用项目通知渠道）。
 
 ---
 
@@ -395,7 +395,7 @@ datafront 为批量写入场景，**不挂** fn_audit_trigger 逐行审计（会
 
 | 阶段 | 内容 | 交付物 |
 |------|------|--------|
-| P0 | datafront schema 建库（23+4 表）、data-front 骨架、三键与水位机制、HIS 住院主线 8 视图接入（BA_INDEX/BA_CHS/DIAG_CHS/OPER_CHS/FEE/FEE_YB/BALB/FY） | ods 层可用，bern-drg 跑批切换到 ods 源 |
+| P0 | datafront 库建立（11 元数据表 + 23 ods 表）、data-front 骨架、三键与水位机制、HIS 住院主线 8 视图接入（BA_INDEX/BA_CHS/DIAG_CHS/OPER_CHS/FEE/FEE_YB/BALB/FY） | ods 层可用，bern-drg 跑批切换到 ods 源 |
 | P1 | 绩效回传 2 接口接入 + drg 全量跑批（t_drg_mr/medical_record_fact/group/perf/anomaly） | DRG/DIP 看板数据自动化 |
 | P2 | quota 跑批（指标/首页质控/文书质控，接入 QBA/ICU/BLOOD/JYBG/BLJCBG） | 质控模块数据自动化 |
 | P3 | administration 跑批（医师字典含资质/合理用药含 DDD 强度/手术报告补全含 ASA 与出血输血量）+ 新增 4 视图接入（院感/排班/手术扩展/药品DDD） | 医政模块与院感指标数据自动化 |

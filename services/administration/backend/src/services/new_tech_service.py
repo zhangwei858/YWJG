@@ -45,22 +45,21 @@ async def create_new_tech(req: NewTechCreate, user_id: int) -> dict:
     apply_no = await _gen_apply_no()
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "new_tech")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_new_tech (
                 apply_no, title, tech_category, apply_physician_id, dept_id,
                 tech_description, literature_ref, risk_assessment,
                 expected_benefit, status, created_by, updated_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11)
-            RETURNING id, apply_no, status
             """,
             apply_no, req.tech_name, req.tech_category,
             req.applicant_id, req.apply_dept_id,
             req.application, req.literature_ref, req.risk_assessment,
             req.expected_benefit, user_id, user_id,
         )
-    logger.info("新技术申请创建: id=%s no=%s applicant=%s", row["id"], apply_no, user_id)
-    return {"id": row["id"], "apply_no": apply_no, "status": 0, "status_name": STATUS_MAP[0]}
+    logger.info("新技术申请创建: id=%s no=%s applicant=%s", new_id, apply_no, user_id)
+    return {"id": new_id, "apply_no": apply_no, "status": 0, "status_name": STATUS_MAP[0]}
 
 
 async def get_new_tech(tech_id: int) -> dict:
@@ -82,7 +81,7 @@ async def list_new_techs(req: NewTechQuery) -> dict:
         parts.append("AND t.status = $%d" % (len(args) + 1))
         args.append(req.status)
     if req.tech_name:
-        parts.append("AND t.title ILIKE $%d" % (len(args) + 1))
+        parts.append("AND t.title LIKE $%d" % (len(args) + 1))
         args.append(f"%{req.tech_name}%")
     if req.dept_id:
         parts.append("AND t.dept_id = $%d" % (len(args) + 1))
@@ -91,14 +90,13 @@ async def list_new_techs(req: NewTechQuery) -> dict:
         parts.append("AND (t.org_id = $%d OR t.org_id IS NULL)" % (len(args) + 1))
         args.append(req.org_id)
 
-    where = (" WHERE " + " ".join(parts)) if parts else ""
-    safe_where = where.replace("AND", "\nAND") if parts else ""
+    where = (" ".join(parts)) if parts else ""
 
-    total = await db.fetchval(sql.TECH_COUNT % {"where": safe_where}, *args)
+    total = await db.fetchval(sql.TECH_COUNT % {"where": where}, *args)
     offset = (req.page - 1) * req.page_size
     rows = await db.fetch(
         sql.TECH_LIST % {
-            "where": safe_where,
+            "where": where,
             "page_size": req.page_size,
             "offset": offset,
         },
@@ -140,14 +138,13 @@ async def update_new_tech(tech_id: int, req: NewTechUpdate, operator_id: int) ->
             """
             UPDATE t_admin_new_tech
             SET status = $2,
-                committee_id = COALESCE($3, committee_id),
-                approved_by = COALESCE($4, approved_by),
-                approval_remark = COALESCE($5, approval_remark),
+                approved_by = COALESCE($3, approved_by),
+                committee_opinion = COALESCE($4, committee_opinion),
                 approved_at = CASE WHEN $2 IN (2, 3) THEN NOW() ELSE approved_at END,
-                updated_by = $6, updated_at = NOW()
+                updated_by = $5, updated_at = NOW()
             WHERE id = $1
             """,
-            tech_id, new_status, req.committee_id, req.approved_by,
+            tech_id, new_status, req.approved_by,
             req.approval_remark, operator_id,
         )
     logger.info("新技术状态流转: id=%s %s -> %s operator=%s", tech_id, STATUS_MAP[tech["status"]], STATUS_MAP[new_status], operator_id)

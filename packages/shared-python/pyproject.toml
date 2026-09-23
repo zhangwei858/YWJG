@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.2",
-    "asyncpg>=0.29",
+    "aiomysql>=0.2",
     "redis>=5.0",
     "cryptography>=42.0",
     "bcrypt>=4.1",

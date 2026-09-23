@@ -52,8 +52,8 @@ async def list_physicians(q: PhysicianListQuery, org_id: int | None = None) -> d
         idx += 1
 
     if q.keyword:
-        # 注意：三个 ILIKE 共用同一个参数（同名占位）
-        where += f" AND (name ILIKE ${idx} OR physician_code ILIKE ${idx} OR practitioner_no ILIKE ${idx}) "
+        # 注意：三个 LIKE 共用同一个参数（同名占位）
+        where += f" AND (name LIKE ${idx} OR physician_code LIKE ${idx} OR practitioner_no LIKE ${idx}) "
         args.append(f"%{q.keyword}%")
         idx += 1
 
@@ -66,7 +66,7 @@ async def list_physicians(q: PhysicianListQuery, org_id: int | None = None) -> d
         args.append(q.title_code)
         idx += 1
     if q.status is not None:
-        where += f" AND physician_status = ${idx} "
+        where += f" AND p.status = ${idx} "
         args.append(q.status)
         idx += 1
 
@@ -201,7 +201,7 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
 
     # 科室存在性
     dept_exists = await db.fetchval(
-        "SELECT id FROM department WHERE id = $1 AND is_deleted = 0", req.dept_id
+        "SELECT id FROM `public`.`department` WHERE id = $1 AND is_deleted = 0", req.dept_id
     )
     if not dept_exists:
         raise ValidationError("科室不存在")
@@ -213,7 +213,7 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
     # 事务：创建医师 + 教育经历 + 注入审计上下文
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
-        row = await conn.fetchrow(
+        physician_id = await conn.insert(
             sql.PHYSICIAN_INSERT,
             code,
             req.practitioner_no,
@@ -235,7 +235,6 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
             operator_id,  # updated_by（创建时与 created_by 一致）
             operator_id,  # org_id（使用操作者的机构）
         )
-        physician_id = row["id"]
         # 写入教育经历
         if req.education:
             for edu in req.education:
@@ -367,7 +366,7 @@ async def create_title_change(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_phys_title_log")
-        log_id = await conn.fetchval(
+        log_id = await conn.insert(
             title_log_sql.TITLE_LOG_INSERT,
             physician_id,
             row["title_code"],
@@ -392,7 +391,7 @@ async def add_education(
         raise NotFoundError("医师不存在")
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
-        edu_id = await conn.fetchval(
+        edu_id = await conn.insert(
             sql.EDUCATION_INSERT,
             physician_id,
             req.education_level,
@@ -411,7 +410,7 @@ async def update_education(
 ) -> None:
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
-        result = await conn.fetchval(
+        result = await conn.execute(
             sql.EDUCATION_UPDATE,
             edu_id,
             req.education_level,
@@ -423,7 +422,7 @@ async def update_education(
             req.is_primary,
             physician_id,
         )
-    if result is None:
+    if result == "UPDATE 0":
         raise NotFoundError("教育经历不存在")
 
 
@@ -456,7 +455,7 @@ async def export_physicians(q: PhysicianListQuery, org_id: int | None = None) ->
         args.append(org_id)
         idx += 1
     if q.keyword:
-        where += f" AND (name ILIKE ${idx} OR physician_code ILIKE ${idx} OR practitioner_no ILIKE ${idx}) "
+        where += f" AND (name LIKE ${idx} OR physician_code LIKE ${idx} OR practitioner_no LIKE ${idx}) "
         args.append(f"%{q.keyword}%")
         idx += 1
     if q.dept_id is not None:
@@ -468,7 +467,7 @@ async def export_physicians(q: PhysicianListQuery, org_id: int | None = None) ->
         args.append(q.title_code)
         idx += 1
     if q.status is not None:
-        where += f" AND physician_status = ${idx} "
+        where += f" AND p.status = ${idx} "
         args.append(q.status)
         idx += 1
 

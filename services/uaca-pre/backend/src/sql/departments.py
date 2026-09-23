@@ -17,5 +17,5 @@ WHERE id = $1 AND is_deleted = 0
 """
 
 DEPARTMENT_PHYSICIAN_COUNT = """
-SELECT COUNT(*) FROM t_admin_physician WHERE dept_id = $1 AND is_deleted = 0
+SELECT COUNT(*) FROM `admin`.t_admin_physician WHERE dept_id = $1 AND is_deleted = 0
 """

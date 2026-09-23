@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-08-16T12:53:55.463465",
+  "generated_at": "2026-09-23T00:48:48.812325",
   "services": {
     "cooperation-main": {
       "base": "http://localhost:8001",
@@ -255,7 +255,7 @@
     },
     "quota": {
       "base": "http://localhost:8003",
-      "count": 58,
+      "count": 62,
       "endpoints": [
         {
           "path": "/api/v1/quota/auth/login",
@@ -293,19 +293,9 @@
           "summary": "Get Disease Groups"
         },
         {
-          "path": "/api/v1/quota/medical-analytics/disease-groups/{dx_code}",
-          "method": "GET",
-          "summary": "Get Disease Group Detail"
-        },
-        {
           "path": "/api/v1/quota/medical-analytics/dept-stats",
           "method": "GET",
           "summary": "Get Dept Stats"
-        },
-        {
-          "path": "/api/v1/quota/medical-analytics/drg-inference",
-          "method": "GET",
-          "summary": "Get Drg Inference"
         },
         {
           "path": "/api/v1/quota/medical-analytics/guokao",
@@ -351,6 +341,36 @@
           "path": "/api/v1/quota/medical-analytics/records/export",
           "method": "GET",
           "summary": "Export Medical Records"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/surgery-level-query",
+          "method": "GET",
+          "summary": "Get Surgery Level Query"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/indicator-reports/cost-control",
+          "method": "GET",
+          "summary": "Get Cost Control Report"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/indicator-reports/medical-service",
+          "method": "GET",
+          "summary": "Get Medical Service Report"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/indicator-reports/drg-structure",
+          "method": "GET",
+          "summary": "Get Drg Structure Report"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/indicator-reports/export",
+          "method": "GET",
+          "summary": "Export Indicator Reports"
+        },
+        {
+          "path": "/api/v1/quota/medical-analytics/hqms-single-disease",
+          "method": "GET",
+          "summary": "Get Hqms Single Disease Report"
         },
         {
           "path": "/api/v1/quota/quality/indicators",
@@ -1327,7 +1347,7 @@
     },
     "bern-drg": {
       "base": "http://localhost:8006",
-      "count": 20,
+      "count": 31,
       "endpoints": [
         {
           "path": "/api/v1/drg/auth/login",
@@ -1355,6 +1375,21 @@
           "summary": "Drg Inference"
         },
         {
+          "path": "/api/v1/drg/analytics-filters",
+          "method": "GET",
+          "summary": "Get Analytics Filters"
+        },
+        {
+          "path": "/api/v1/drg/disease-groups",
+          "method": "GET",
+          "summary": "Get Disease Groups"
+        },
+        {
+          "path": "/api/v1/drg/disease-groups/{dx_code}",
+          "method": "GET",
+          "summary": "Get Disease Group Detail"
+        },
+        {
           "path": "/api/v1/drg/query",
           "method": "GET",
           "summary": "Query Drg"
@@ -1365,9 +1400,14 @@
           "summary": "Get Statistics"
         },
         {
-          "path": "/api/v1/drg/surgery-level-query",
+          "path": "/api/v1/drg/indicator-reports/drg-structure",
           "method": "GET",
-          "summary": "Get Surgery Level Query"
+          "summary": "Get Drg Structure Report"
+        },
+        {
+          "path": "/api/v1/drg/indicator-reports/export",
+          "method": "GET",
+          "summary": "Export Indicator Reports"
         },
         {
           "path": "/api/v1/drg/anomalies",
@@ -1423,6 +1463,212 @@
           "path": "/api/v1/drg/quality/dept-summary",
           "method": "GET",
           "summary": "Get Dept Summary"
+        },
+        {
+          "path": "/api/v1/drg/excel-reports/months",
+          "method": "GET",
+          "summary": "List Months"
+        },
+        {
+          "path": "/api/v1/drg/excel-reports/physician-capability",
+          "method": "GET",
+          "summary": "Physician Capability"
+        },
+        {
+          "path": "/api/v1/drg/excel-reports/medical-safety",
+          "method": "GET",
+          "summary": "Medical Safety"
+        },
+        {
+          "path": "/api/v1/drg/excel-reports/medical-quality",
+          "method": "GET",
+          "summary": "Medical Quality"
+        },
+        {
+          "path": "/api/v1/drg/excel-reports/single-disease",
+          "method": "GET",
+          "summary": "Single Disease"
+        },
+        {
+          "path": "/api/v1/drg/excel-reports/surgery-analysis",
+          "method": "GET",
+          "summary": "Surgery Analysis"
+        },
+        {
+          "path": "/api/v1/drg/excel-reports/export",
+          "method": "GET",
+          "summary": "Export Report"
+        },
+        {
+          "path": "/health",
+          "method": "GET",
+          "summary": "Health"
+        }
+      ]
+    },
+    "data-front": {
+      "base": "http://localhost:8007",
+      "count": 33,
+      "endpoints": [
+        {
+          "path": "/api/v1/df/auth/me",
+          "method": "GET",
+          "summary": "Me"
+        },
+        {
+          "path": "/api/v1/df/auth/refresh",
+          "method": "POST",
+          "summary": "Refresh"
+        },
+        {
+          "path": "/api/v1/df/auth/logout",
+          "method": "POST",
+          "summary": "Logout"
+        },
+        {
+          "path": "/api/v1/df/connections",
+          "method": "GET",
+          "summary": "List Connections"
+        },
+        {
+          "path": "/api/v1/df/connections",
+          "method": "POST",
+          "summary": "Create Connection"
+        },
+        {
+          "path": "/api/v1/df/connections/{conn_id}",
+          "method": "PUT",
+          "summary": "Update Connection"
+        },
+        {
+          "path": "/api/v1/df/connections/{conn_id}",
+          "method": "DELETE",
+          "summary": "Delete Connection"
+        },
+        {
+          "path": "/api/v1/df/connections/{conn_id}/test",
+          "method": "POST",
+          "summary": "Test Connection"
+        },
+        {
+          "path": "/api/v1/df/views",
+          "method": "GET",
+          "summary": "List Views"
+        },
+        {
+          "path": "/api/v1/df/views/{view_id}",
+          "method": "GET",
+          "summary": "Get View"
+        },
+        {
+          "path": "/api/v1/df/views/{view_id}",
+          "method": "PUT",
+          "summary": "Update View"
+        },
+        {
+          "path": "/api/v1/df/views/{view_id}/discover",
+          "method": "POST",
+          "summary": "Discover Fields"
+        },
+        {
+          "path": "/api/v1/df/views/{view_id}/fields",
+          "method": "GET",
+          "summary": "Get Fields"
+        },
+        {
+          "path": "/api/v1/df/views/{view_id}/fields",
+          "method": "POST",
+          "summary": "Replace Fields"
+        },
+        {
+          "path": "/api/v1/df/views/{view_id}/preview-run",
+          "method": "POST",
+          "summary": "Preview Run"
+        },
+        {
+          "path": "/api/v1/df/views/{view_id}/generate-ddl",
+          "method": "POST",
+          "summary": "Generate Ddl"
+        },
+        {
+          "path": "/api/v1/df/tasks/sync",
+          "method": "GET",
+          "summary": "List Sync"
+        },
+        {
+          "path": "/api/v1/df/tasks/sync/{task_id}",
+          "method": "PUT",
+          "summary": "Update Sync"
+        },
+        {
+          "path": "/api/v1/df/tasks/sync/{task_id}/run",
+          "method": "POST",
+          "summary": "Run Sync Now"
+        },
+        {
+          "path": "/api/v1/df/tasks/scheduler/reload",
+          "method": "POST",
+          "summary": "Scheduler Reload"
+        },
+        {
+          "path": "/api/v1/df/tasks/consume",
+          "method": "GET",
+          "summary": "List Consume"
+        },
+        {
+          "path": "/api/v1/df/tasks/consume/{task_id}",
+          "method": "PUT",
+          "summary": "Update Consume"
+        },
+        {
+          "path": "/api/v1/df/tasks/consume/{task_id}/trigger",
+          "method": "POST",
+          "summary": "Trigger Consume"
+        },
+        {
+          "path": "/api/v1/df/batches",
+          "method": "GET",
+          "summary": "List Batches"
+        },
+        {
+          "path": "/api/v1/df/batches/stats",
+          "method": "GET",
+          "summary": "Batch Stats"
+        },
+        {
+          "path": "/api/v1/df/batches/{batch_id}/checks",
+          "method": "GET",
+          "summary": "Batch Checks"
+        },
+        {
+          "path": "/api/v1/df/batches/{batch_id}/check",
+          "method": "POST",
+          "summary": "Run Checks"
+        },
+        {
+          "path": "/api/v1/df/batches/{batch_id}/rerun",
+          "method": "POST",
+          "summary": "Rerun Batch"
+        },
+        {
+          "path": "/api/v1/df/preview/tables",
+          "method": "GET",
+          "summary": "List Tables"
+        },
+        {
+          "path": "/api/v1/df/preview/{table_name}",
+          "method": "GET",
+          "summary": "Preview Table"
+        },
+        {
+          "path": "/api/v1/df/imports",
+          "method": "GET",
+          "summary": "List Imports"
+        },
+        {
+          "path": "/api/v1/df/imports/{view_code}",
+          "method": "POST",
+          "summary": "Upload Import"
         },
         {
           "path": "/health",

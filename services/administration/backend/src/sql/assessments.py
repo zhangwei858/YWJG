@@ -13,8 +13,8 @@ SELECT
     u_create.real_name AS created_by_name
 FROM t_admin_phys_assess a
 LEFT JOIN t_admin_physician p ON a.physician_id = p.id AND p.is_deleted = 0
-LEFT JOIN sys_user u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
-LEFT JOIN sys_user u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
 %(where)s
 ORDER BY a.created_at DESC
 LIMIT %(page_size)s OFFSET %(offset)s
@@ -37,8 +37,8 @@ SELECT
     u_create.real_name AS created_by_name
 FROM t_admin_phys_assess a
 LEFT JOIN t_admin_physician p ON a.physician_id = p.id AND p.is_deleted = 0
-LEFT JOIN sys_user u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
-LEFT JOIN sys_user u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
 WHERE a.physician_id = $1 AND a.is_deleted = 0
 ORDER BY a.created_at DESC
 """

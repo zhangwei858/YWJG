@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import Any
 
 from ..core.exceptions import NotFoundError, ValidationError
@@ -45,15 +46,8 @@ async def list_indicators(req: QualityIndicatorQuery) -> list[dict]:
                is_active, created_at, updated_at
         FROM t_quota_qc_ind
         {where}
-        ORDER BY category, sort_order NULLS LAST, id
-        """.replace("sort_order NULLS LAST, id", "id") if False else
-        f"""
-        SELECT id, indicator_code, indicator_name, category, formula, data_source,
-               target_value, threshold_low, threshold_high, unit, refresh_cycle,
-               is_active, created_at, updated_at
-        FROM t_quota_qc_ind
-        {where}
-        ORDER BY category, id
+        -- t_quota_qc_ind 无 sort_order 列，按编码稳定排序
+        ORDER BY category, indicator_code, id
         """,
         *args,
     )
@@ -82,7 +76,7 @@ async def list_quality_data(req: QualityDataQuery) -> list[dict]:
                d.dept_name
         FROM t_quota_qc_data qd
         LEFT JOIN t_quota_qc_ind qi ON qd.indicator_code = qi.indicator_code
-        LEFT JOIN department d ON qd.dept_id = d.id
+        LEFT JOIN `public`.`department` d ON qd.dept_id = d.id
         {where}
         ORDER BY qd.period_start DESC, qd.indicator_code
         """,
@@ -95,7 +89,7 @@ async def list_quality_data(req: QualityDataQuery) -> list[dict]:
             "indicator_name": r["indicator_name"] or "",
             "category": r["category"] or "",
             "category_name": CATEGORY_MAP.get(r["category"], r["category"] or ""),
-            "dept_id": r["dept_id"],
+            "dept_id": r["dept_id"] or None,
             "dept_name": r["dept_name"] or "全院",
             "period_start": r["period_start"].isoformat() if r["period_start"] else None,
             "period_end": r["period_end"].isoformat() if r["period_end"] else None,
@@ -124,25 +118,24 @@ async def create_quality_data(req: QualityDataCreate, user_id: int) -> dict:
         raise NotFoundError(f"指标 {req.indicator_code} 不存在")
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_quota_qc_data")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_quota_qc_data (indicator_code, dept_id, period_start, period_end, value, unit, source_note, created_by)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (indicator_code, dept_id, period_start)
-            DO UPDATE SET value = EXCLUDED.value, unit = EXCLUDED.unit, source_note = EXCLUDED.source_note,
-                          updated_at = NOW(), updated_by = $8
-            RETURNING id
+            ON DUPLICATE KEY UPDATE value = VALUES(value), unit = VALUES(unit), source_note = VALUES(source_note),
+                          updated_at = NOW(), id = LAST_INSERT_ID(id)
             """,
-            req.indicator_code, req.dept_id, req.period_start, req.period_end,
+            req.indicator_code, req.dept_id if req.dept_id is not None else 0,
+            req.period_start, req.period_end,
             req.value, req.unit or indicator["unit"], req.source_note, user_id,
         )
-    logger.info("质量数据录入: id=%s code=%s value=%s", row["id"], req.indicator_code, req.value)
+    logger.info("质量数据录入: id=%s code=%s value=%s", new_id, req.indicator_code, req.value)
     # 同步刷新物化视图
     try:
-        await db.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_quality_trend_monthly")
+        await db.execute("CALL public.sp_refresh_mv_quality_trend_monthly()")
     except Exception as e:
         logger.warning("物化视图刷新失败（不影响主流程）: %s", e)
-    return {"data_id": row["id"], "indicator_code": req.indicator_code}
+    return {"data_id": new_id, "indicator_code": req.indicator_code}
 
 
 async def get_trends(req: QualityTrendQuery) -> dict:
@@ -162,13 +155,13 @@ async def get_trends(req: QualityTrendQuery) -> dict:
     rows = await db.fetch(
         """
         SELECT indicator_code, dept_id, month, avg_value, max_value, min_value
-        FROM mv_quality_trend_monthly
+        FROM `public`.`mv_quality_trend_monthly`
         WHERE indicator_code = $1
-            AND (dept_id = $2 OR ($2 IS NULL AND dept_id IS NULL))
-            AND month >= DATE_TRUNC('month', CURRENT_DATE - ($3 || ' months')::interval)
+            AND dept_id = COALESCE($2, 0)
+            AND month >= $3
         ORDER BY month ASC
         """,
-        req.indicator_code, req.dept_id, str(req.months),
+        req.indicator_code, req.dept_id, _month_cutoff(req.months),
     )
     return {
         "indicator_code": req.indicator_code,
@@ -201,21 +194,20 @@ async def get_dept_summary(req: QualityDeptSummaryQuery) -> dict:
 
     rows = await db.fetch(
         f"""
-        WITH latest AS (
-            SELECT DISTINCT ON (qd.indicator_code, qd.dept_id)
-                   qd.indicator_code, qd.dept_id, qd.period_start, qd.period_end,
+        WITH ranked AS (
+            SELECT qd.indicator_code, qd.dept_id, qd.period_start, qd.period_end,
                    qd.value, qd.unit,
                    qi.indicator_name, qi.category, qi.target_value,
                    qi.threshold_low, qi.threshold_high,
-                   d.dept_name
+                   d.dept_name,
+                   ROW_NUMBER() OVER (PARTITION BY qd.indicator_code, qd.dept_id ORDER BY qd.period_start DESC) rn
             FROM t_quota_qc_data qd
             LEFT JOIN t_quota_qc_ind qi ON qd.indicator_code = qi.indicator_code
-            LEFT JOIN department d ON qd.dept_id = d.id
+            LEFT JOIN `public`.`department` d ON qd.dept_id = d.id
             {where}
-            ORDER BY qd.indicator_code, qd.dept_id, qd.period_start DESC
         )
-        SELECT * FROM latest
-        ORDER BY category, indicator_code, dept_name NULLS FIRST
+        SELECT * FROM ranked WHERE rn = 1
+        ORDER BY category, indicator_code, (dept_name IS NOT NULL), dept_name
         """,
         *args,
     )
@@ -225,7 +217,7 @@ async def get_dept_summary(req: QualityDeptSummaryQuery) -> dict:
             "indicator_name": r["indicator_name"] or "",
             "category": r["category"] or "",
             "category_name": CATEGORY_MAP.get(r["category"], r["category"] or ""),
-            "dept_id": r["dept_id"],
+            "dept_id": r["dept_id"] or None,
             "dept_name": r["dept_name"] or "全院",
             "period_start": r["period_start"].isoformat() if r["period_start"] else None,
             "period_end": r["period_end"].isoformat() if r["period_end"] else None,
@@ -239,6 +231,16 @@ async def get_dept_summary(req: QualityDeptSummaryQuery) -> dict:
         for r in rows
     ]
     return {"items": items, "total": len(items)}
+
+
+def _month_cutoff(months: int) -> date:
+    """N个月前的月初日期（替代 PG 的 DATE_TRUNC + INTERVAL）。"""
+    today = date.today()
+    y, m = today.year, today.month - months
+    while m <= 0:
+        m += 12
+        y -= 1
+    return date(y, m, 1)
 
 
 def _eval_status(value, low, high) -> str:

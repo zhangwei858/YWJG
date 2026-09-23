@@ -56,14 +56,13 @@ async def import_file(view: dict, filename: str, content: bytes, uploader_id: in
         return {"status": "rejected", "imported": 0,
                 "errors": [f"文件已导入过（记录 #{existing['id']}，状态 {existing['status']}）"]}
 
-    rec = await db.fetchrow(
+    import_id = await db.insert(
         """
         INSERT INTO datafront.df_import_file (view_def_id, file_name, file_hash, uploader_id, status)
-        VALUES ($1,$2,$3,$4,'parsing') RETURNING id
+        VALUES ($1,$2,$3,$4,'parsing')
         """,
         view["id"], filename, file_hash, uploader_id,
     )
-    import_id = rec["id"]
     batch = await batch_sql.create_batch(
         db, task_type="sync", task_id=0, view_def_id=view["id"], trigger_type="manual",
     )
@@ -83,10 +82,12 @@ async def import_file(view: dict, filename: str, content: bytes, uploader_id: in
         cols = ["org_id", "source_system", "sync_batch_id"] + [_safe(m["target_column"]) for m in maps]
         ph = ", ".join(f"${i}" for i in range(1, len(cols) + 1))
         uniq = _safe(view["uniq_field"])
+        # ods 表只有 (org_id, uniq_field) 一个唯一键，故不写冲突目标列的 ON DUPLICATE KEY 等价原行为
         sql = (
-            f"INSERT INTO datafront.{_safe(view['target_table'])} ({', '.join(cols)}) VALUES ({ph}) "
-            f"ON CONFLICT (org_id, {uniq}) DO UPDATE SET "
-            + ", ".join(f"{c}=EXCLUDED.{c}" for c in cols if c not in ("org_id", uniq))
+            f"INSERT INTO datafront.{_safe(view['target_table'])} "
+            f"({', '.join(f'`{c}`' for c in cols)}) VALUES ({ph}) "
+            f"ON DUPLICATE KEY UPDATE "
+            + ", ".join(f"`{c}`=VALUES(`{c}`)" for c in cols if c not in ("org_id", uniq))
         )
         errors: list[str] = []
         imported = 0
@@ -95,8 +96,7 @@ async def import_file(view: dict, filename: str, content: bytes, uploader_id: in
                 vals = [1, view["view_code"], batch["id"]] + [
                     row.get(m["source_field"].lower()) for m in maps
                 ]
-                async with db.transaction():
-                    await db.execute(sql, *vals)
+                await db.execute(sql, *vals)  # 单语句自带原子性，无需事务包裹
                 imported += 1
             except Exception as e:  # noqa: BLE001 - 单行失败收集回执继续
                 errors.append(f"第 {n} 行: {type(e).__name__}: {str(e)[:120]}")

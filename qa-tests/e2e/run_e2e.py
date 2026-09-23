@@ -18,6 +18,8 @@ os.makedirs(SCREEN_DIR, exist_ok=True)
 
 QA_USER = os.environ.get("QA_USER", "user_admin")
 QA_PASS = os.environ.get("QA_PASS", "Admin@2026!")
+# 这对凭据由 qa-tests/seed_test_data.sql 的 0b 段建（id 9002，角色 admin → is_admin 绕过权限点）；
+# 重建库跑完该种子文件才能登录。生产库不存在此账号，也不得把该口令当真实凭据。
 
 # 5 个前端 × 主要路由（从各前端 src/router/index.ts 真实提取）
 # backend: 该前端对应后端端口（API 登录用）
@@ -203,7 +205,14 @@ def test_portal_cards(browser, results):
                 card.click()
             sub = pop.value
             sub.wait_for_load_state("domcontentloaded", timeout=15000)
-            sub.wait_for_timeout(1500)  # 等 SSO postMessage 注入 + 路由跳转
+            # 轮询等 SSO postMessage 注入 + Vue 挂载出真实内容（固定 sleep 会偶发抢跑）
+            try:
+                sub.wait_for_function(
+                    "document.body && document.body.innerText.trim().length > 10",
+                    timeout=10000)
+            except Exception:
+                pass
+            sub.wait_for_timeout(500)
             url = sub.url
             body = sub.locator("body").inner_text(timeout=5000).strip()
             ok = url.startswith(expect_prefix) and len(body) > 10

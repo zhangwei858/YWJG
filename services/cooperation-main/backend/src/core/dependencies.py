@@ -77,7 +77,7 @@ async def get_current_user(
         """
         SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,
                u.dept_id, u.org_id, r.role_code, r.role_name,
-               array_agg(p.perm_code) FILTER (WHERE p.perm_code IS NOT NULL) AS perms
+               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms
         FROM sys_user u
         JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
         LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
@@ -100,7 +100,7 @@ async def get_current_user(
         role_name=row["role_name"],
         dept_id=row["dept_id"],
         org_id=row["org_id"],
-        permissions=list(row["perms"] or []),
+        permissions=[p for p in (row["perms"] or []) if p is not None],
         is_admin=(row["role_code"] == "admin"),
     )
 

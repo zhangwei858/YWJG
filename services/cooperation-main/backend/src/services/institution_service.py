@@ -30,27 +30,29 @@ async def create_institution(data: InstitutionCreate, created_by: int) -> dict:
         from ..core.exceptions import ValidationError
         raise ValidationError(f"机构编码 {data.org_code} 已存在")
 
-    row = await db.fetchrow(
+    new_id = await db.insert(
         sql.INSTITUTION_INSERT,
         data.org_code, data.org_name, data.org_level, data.org_type,
         data.bed_count, data.contact_phone, data.address,
         data.logo_url, data.status, created_by,
     )
+    row = await db.fetchrow(sql.INSTITUTION_GET, new_id)
     return dict(row)
 
 
 async def update_institution(institution_id: int, data: InstitutionUpdate, updated_by: int) -> dict:
     """更新机构。"""
-    row = await db.fetchrow(
+    result = await db.execute(
         sql.INSTITUTION_UPDATE,
         institution_id,
         data.org_name, data.org_level, data.org_type,
         data.bed_count, data.contact_phone, data.address,
         data.logo_url, data.status, updated_by,
     )
-    if row is None:
+    if result == "UPDATE 0":
         from ..core.exceptions import NotFoundError
         raise NotFoundError("机构不存在")
+    row = await db.fetchrow(sql.INSTITUTION_GET, institution_id)
     return dict(row)
 
 

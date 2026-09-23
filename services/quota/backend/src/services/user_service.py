@@ -76,7 +76,7 @@ async def list_users(
     args: list[Any] = []
     idx = 1
     if keyword:
-        where.append(f"(u.username ILIKE ${idx} OR u.real_name ILIKE ${idx})")
+        where.append(f"(u.username LIKE ${idx} OR u.real_name LIKE ${idx})")
         args.append(f"%{keyword}%")
         idx += 1
     if role_id:
@@ -89,7 +89,7 @@ async def list_users(
         idx += 1
 
     where_sql = " AND ".join(where)
-    total = await db.fetchval(f"SELECT COUNT(*) FROM sys_user u WHERE {where_sql}", *args)
+    total = await db.fetchval(f"SELECT COUNT(*) FROM `public`.`sys_user` u WHERE {where_sql}", *args)
 
     offset = (page - 1) * page_size
     args.extend([page_size, offset])
@@ -99,9 +99,9 @@ async def list_users(
                u.email, u.phone_encrypted, u.status, u.last_login_at,
                u.password_expired_at, u.created_at,
                r.role_code, r.role_name, d.dept_name
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id
-        LEFT JOIN department d ON u.dept_id = d.id AND d.is_deleted = 0
+        FROM `public`.`sys_user` u
+        JOIN `public`.`sys_role` r ON u.role_id = r.id
+        LEFT JOIN `public`.`department` d ON u.dept_id = d.id AND d.is_deleted = 0
         WHERE {where_sql}
         ORDER BY u.id
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -119,9 +119,9 @@ async def get_user(user_id: int) -> UserOut:
                u.email, u.phone_encrypted, u.status, u.last_login_at,
                u.password_expired_at, u.created_at,
                r.role_code, r.role_name, d.dept_name
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id
-        LEFT JOIN department d ON u.dept_id = d.id AND d.is_deleted = 0
+        FROM `public`.`sys_user` u
+        JOIN `public`.`sys_role` r ON u.role_id = r.id
+        LEFT JOIN `public`.`department` d ON u.dept_id = d.id AND d.is_deleted = 0
         WHERE u.id = $1 AND u.is_deleted = 0
         """,
         user_id,

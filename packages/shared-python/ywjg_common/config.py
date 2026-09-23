@@ -21,11 +21,20 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development", alias="APP_ENV")
     app_debug: bool = Field(default=False, alias="APP_DEBUG")
 
-    db_host: str = Field(default="localhost", alias="DB_HOST")
-    db_port: int = Field(default=5432, alias="DB_PORT")
-    db_name: str = Field(default="medical_supervision", alias="DB_NAME")
+    db_host: str = Field(default="127.0.0.1", alias="DB_HOST")
+    db_port: int = Field(default=3306, alias="DB_PORT")
+    # 服务默认库：由各服务 shim 显式指定（create_database("quota")），env 仅作兜底
+    db_name: str = Field(default="public", alias="DB_NAME")
     db_user: str = Field(default="med_admin", alias="DB_USER")
     db_password: str = Field(default="", alias="DB_PASSWORD")
+    # 本地开发/CI 可指向 mysql 客户端选项文件（[client] user/password），
+    # 设置后账号密码从该文件读取，不走环境变量、不进仓库
+    db_defaults_file: str = Field(default="", alias="DB_DEFAULTS_FILE")
+    # 迁移 Runner 启动前确保存在的域库（MySQL 无 schema，一域一库）
+    db_domains: List[str] = Field(
+        default=["public", "admin", "quota", "drg", "datafront"], alias="DB_DOMAINS"
+    )
+    db_pool_recycle: int = Field(default=3600, alias="DB_POOL_RECYCLE")
 
     redis_host: str = Field(default="redis", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")

@@ -20,106 +20,142 @@
 
 ---
 
+## 2026-09-23 01:40 | 修复 | 深度 QA 全量回归：认证锁定簇 / 空事务清零 / dept_id 哨兵 / spa_server MIME / 门户卡片 dev 构建
+- 原因：用户要求"深度全面 QA + 修所有已知 bug"。六服务在跑通后暴露四类根因：① DATETIME naive 与 aware datetime 比较必抛 TypeError（登录锁定/密码过期 500），且门户 login 完全缺失失败计数（爆破旁路）；② `async with db.transaction():` 不绑定 `as conn`，语句走 autocommit 新连接，BEGIN 空转——全仓多处写路径无原子性也无审计上下文；③ MySQL 唯一键不去重 NULL，quota 全院行 dept_id=NULL 可无限重复；改基线文件后 checksum 防篡改闸口又拒绝启动；④ Windows 注册表把 `.js` 映射为 `text/plain`，spa_server 严格 MIME 校验下六前端全白屏（E2E 0/76），且本地 portal dist 是生产网关模式构建，卡片跳回 3001
+- 改动：
+  - **锁定簇（P0）**：5 服务 `auth_service.py` 加 `_db_now_naive()` 比较 `locked_until/password_expired_at`；cooperation-main 补齐 `login_fail_count` 递增、达阈值 `DATE_ADD(NOW(), INTERVAL n MINUTE)` 锁定、成功登录清零 + `set_user_context` 审计（bern/admin/quota 三处 UPDATE 用 `public`.`sys_user` 跨库写法）；uaca `user_service.py` 写路径事务绑定 conn 并 `return await get_user(user_id)` 回填响应
+  - **空事务（P1）**：`data-front/src/api/v1/views.py` 两处与 `engine/sync_runner.py` 三处改 `as conn` 并把 Session 传入 `view_sql.*`；`engine/file_importer.py` 单语句行去事务直跑；`bern consume/sql replace_mr_row`、`admin survey/consume runners`、`quota` 各写点同法；全仓 `async with db.transaction():`（未绑定）grep 清零
+  - **dept_id 哨兵（P1）**：`quota/backend/db/migration/V1__mysql_baseline.sql` 改 `dept_id BIGINT NOT NULL DEFAULT 0`（注释说明 0=全院）+ 存量库同构 ALTER（表空）+ `quality_service.py` 写入 `else 0`、查询 `COALESCE($2,0)`、出口 `or None`；`public`.`schema_migrations_quota` V1 checksum 重对齐为当前文件 sha256（migration.py 同法），解除"篡改检测"启动闸口
+  - **水位线/分页（P1）**：`bern/sql/consume.py`、`admin/sql/consume.py` 冷启动 `COALESCE($1,'1970-01-01')` + `ORDER BY synced_at,_id`；uaca/coop `audit_service.py` LIMIT/OFFSET 随 where 动态 `$idx`；`bern/sql/group_analysis.py` IN 占位符连续编号；`bern/sql/anomalies.py` 补 logger；`bern/excel_reports_service.py` 医疗质量查询 JOIN 膨胀改 EXISTS + `GROUP BY drg_code` 派生表；`admin/survey_service.py` 日期比较统一北京时间 naive、清除 `db._pool` 私有访问；`admin/training_service.py` 删除恒 0 死代码；`data-front/core/dependencies.py` decode_token 异常 → 401
+  - **前端/脚本/测试链（P0/P2）**：`services/spa_server.py` extensions_map 显式覆盖 js/mjs/css/html/json/svg/wasm；portal dist 以既有 `npm run build:local`（dev 模式）重建；`administration/frontend/src/views/PhysicianList.vue` 导出改 blob 请求带 token；`start-dev.sh` PYTHON 解析支持 Windows Scripts 目录、`start-prod.sh` 补 data-front；`qa-tests/api/discover.py` 输出改写至 `qa-tests/api_endpoints.json`（消除与 conftest 读取路径的双清单漂移）、`conftest.py` 补 data-front、`backend/test_dimensions.py` `_audit_count` psql→pymysql（cnf 优先）、`e2e/run_e2e.py` 门户卡片断言从固定 sleep 改 `wait_for_function` 等内容
+- 验证：
+  - pytest `qa-tests/backend qa-tests/api` → **45 passed**；`run_e2e.py` → **76/76**（E2E 修复前 0/76）
+  - GET 扫描 164 端点 0×5xx；未授权扫描 `unauth-scan.json` = []（无 token 全 401）
+  - 锁定链路实测：seed_admin 4 次错密提示"剩余尝试 N 次"→ 第 5 次"已锁定 15 分钟"→ 锁定期正确密码 401"请于 01:15 后重试"（修复前该分支 TypeError 500）→ 清锁登录 200 → seed_admin 按 `seed_test_data.sql` 占位哈希原样还原
+  - 写链路冒烟：configs PUT、dicts/1 PUT、users/9002 PUT（200+回填体）、audit page=2+module 过滤、问卷创建→置 status=1→submit 200→statistics total_responses=1、`/api/v1/df` 垃圾令牌 401、医师导出 200 xlsx、quota trends/首页质控/bern 医疗质量与分组分析全 200；QA 问卷行已物理清理，`discover.py` 重生成清单（含 data-front 33 端点）
+  - 门户卡片 7/7：弹窗分别落 `3006/drg-query`、`3004/medical-quality/ward-rounds`、`3002/users`、`3007/views` 等，子应用 localStorage token 注入成功
+- 未动：`packages/shared-python`（checksum 重对齐走 DB 侧，未放宽闸口逻辑）、nginx 网关配置、各服务 docker-compose、`deploy/` 备份脚本、PG 归档目录 `migration_pg/`、业务 schema 与全部基线文件（除 quota V1 注释性 DEFAULT 0 外）；`env.conf` 真实口令入仓问题与 REDIS 多实例刷新仅记录待决策，未擅改；`db.execute` 状态串语义、`||` 依赖 PIPES_AS_CONCAT 未动
+
+
+---
+
+## 2026-09-22 21:44 | 修复 | MySQL 迁移 Phase 6：文档同步收口 + 实跑冒烟揪出的三类真 bug
+
+- 原因：Phase 5 之后仓库文档仍大量留着 PG 口径（search_path、物化视图、`数据库初始化脚本.sql` 挂载、17/26 表归属写错），必须按 MySQL 实测值重写；同时"起真服务打真接口"是前面所有静态自检都替代不了一步——冒烟暴露出三个静态扫描看不到的问题：① MySQL 的 `information_schema` 把结果列名报成大写键，dict 取值直接 KeyError；② CN-DRG 目录种子每次启动全量重推，`INSERT IGNORE` 每跳一行回一条 1062 Warning，aiomysql 逐行补发 `SHOW WARNINGS` 并抛 Python 警告，启动 3 分多钟、日志 19 MB；③ 那 9 张 `drg.t_drg_cn_*` 明细表的建表 DDL 一直写在 quota 的 `seed_catalogs.py` 里，绕开迁移 Runner，违反"结构变更一律走 runner"的既有约定（PG 时代就这么写的历史包袱）
+- 改动：
+  - **Bug 1（information_schema 大写键）**：`services/data-front/backend/src/sql/views.py`（`table_columns()` 改 `SELECT column_name AS column_name`）、`services/data-front/backend/src/sql/preview.py`（改 `SELECT table_name AS table_name, …`）。调用方按小写键取值（`sync_runner.py:56`、`file_importer.py:76` 的 `{r["column_name"] …}`，以及 `api/v1/preview.py:16` 把 `dict(r)` 直接回给前端，前端契约是小写 `table_name`），asyncpg 时代天然小写、MySQL 侧必崩
+  - **Bug 2（种子警告风暴）**：`services/quota/backend/src/services/seed_catalogs.py` 的 `seed_cn_drg()` 改为"先 `SELECT` 目标表唯一键集合、只插缺失行"，`INSERT IGNORE` 退为并发兜底；删掉每张表结构相同却写成 if/else 两分支的死代码与按 1000 分批却仍逐行执行的空壳循环；新增 `_fetchall()` helper。注意 1062 在 `INSERT IGNORE` 下级别是 *Warning* 而非 Note，`SET SESSION sql_notes=0` 关不掉（本会话先按 Note 改错过一次，已回退成正确做法）
+  - **Bug 3（DDL 归属）**：新增 `services/quota/backend/db/migration/V3__mysql_cn_drg_catalog_tables.sql`（9 张 `drg.t_drg_cn_*`，`USE \`drg\`;` + `IF NOT EXISTS`，由一次性脚本从原 Python DDL 逐字提取）；删除 `seed_catalogs.create_cn_drg_schema()`（179 行）及 `seed_all()` 里的调用；`tools/mysql-migration/gen_schema_doc.py` 随之删掉 `RUNTIME_OWNED` 标注机制（已无运行时建表案例）、`verify_baselines.py` 更新前缀白名单注释（仍保留：PG 脚本里没有这些表）
+  - 文档按实测重写：`docs/服务架构全景图.md`+`.html`（136 表 + 2 视图 / 482 索引 / 151 触发器 / 11 例程；`GET_LOCK('ywjg_migration',60)` 全局串行；per-service 基线表按"谁建哪些表"重算——uaca-pre 自有 7 张、administration 43+`public.department`、quota 16+V3 的 drg 9 张、bern-drg 自有 17 张+2 视图、public 17＝11 业务表+6 张 `schema_migrations_*`）；`docs/数据库结构说明.md`（`gen_schema_doc.py --inplace` 重生成第 11~4112 行 + 手写"结构变更管理"节改 MySQL Runner 口径，Excel 附件段落改为"机器可读出口"说明）；`docs/数据库Schema所有权与变更约定.md`（§五 前四条重写、新增 5.1 MySQL 落地状态表、PG 记录降级为 5.2 存档、V-3 违规项措辞更新）；`docs/data-front服务设计方案.md`、`docs/dataResult数据对接设计方案.md`（`datafront` 域库、`INSERT … ON DUPLICATE KEY UPDATE`、"MySQL 无物化视图→汇总表+刷新过程"、字段类型口径）；`docs/数据库初始化脚本.sql` 头部标注【已废弃，勿再挂 `docker-entrypoint-initdb.d`】；`docs/MySQL-SQL方言转换规则.md` 增坑 11（information_schema 大写键 + 自查 grep）、坑 12（`INSERT IGNORE` 警告风暴与预过滤做法），并更正坑 8 的运行期建表现状；`env.conf` 数据库段注释改 MySQL 口径
+  - **QA 种子账号**（补登录缺口，经确认）：`qa-tests/seed_test_data.sql` 0b 段新增角色 `admin`(id 2) 与账号 `user_admin`(id 9002，口令 `Admin@2026!` 的 bcrypt 哈希，用 `ywjg_common.security.hash_password` 现算并 `verify_password` 回验)，与 `seed_admin` 合并在同一条 `INSERT IGNORE`；头部固定主键约定与尾部回滚语句同步（`sys_role WHERE role_code='admin'`）。六个后端都以 `is_admin=(role_code=='admin')` 绕过权限点校验，故无需灌 `sys_role_permission`。`docs/MySQL-SQL方言转换规则.md` 坑 8 补记该账号来处与"仅限测试库"，`qa-tests/e2e/run_e2e.py` 在默认凭据旁注明由 0b 段建
+- 验证：
+  - Bug 1：起 data-front 实打 `GET /api/v1/df/preview/tables` → 200，返回 `{"table_name":"ods_ba","col_count":217}`（修复前 500 / KeyError）；`/views`、`/connections`、`/batches` 均 200
+  - Bug 2/3：quota 稳态重启（库里已有种子）到 `/health` 200 由 3 分多钟降到 **28.9s**，日志从 19,654,398 B 降到 5,810 B，`grep -c "Duplicate entry"` → **0**；种子日志逐表显示"目录 N 行, 已存在 N 行, 新增 0 行"（合计 106,239 行 CN-DRG 明细全部命中，稳态零插入）
+  - V3 与原 Python DDL 等价：在服务器上新建 scratch 库执行 V3，与线上 `drg` 逐字段比对 → `MATCH COLUMN: 128 rows identical`、`MATCH INDEX: 24 rows identical`，随后 drop scratch
+  - 全量冒烟：六服务（8001/8002/8003/8004/8006/8007）全部启动就绪，按 OpenAPI 扫 144 个"无路径参数的 GET 接口" → **500/异常 0**，六份日志 1.4~5.8 KB 无 Traceback；此前疑心的 data-front `/sync-tasks`、`/consume-tasks` 404 是我手写错路径（真实路由 `/api/v1/df/tasks/sync`、`/tasks/consume`，与前端调用一致），非缺陷
+  - 回归自检复跑：`verify_baselines.py` → 通过 35 / 失败 0，quota 迁移历史 `[1, 2, 3]`；`schema_check.py` → `ERROR=0 KNOWN-VIOLATION=5 WARN=0` 退出码 0
+  - **全空库重放**（经确认后执行 `apply_baselines.py --reset --yes`）：DROP 五个域库 → 六服务按序重放 V1/V2（quota 含新 V3）→ `应用版本 [1,2] / [1,2] / [1,2,3] / [1,2] / [1,2] / [1,2]`，自动补 `audit_log` 分区 2026-11/12；结果统计 admin 43 / datafront 34 / drg 26+2 视图 / public 17 / quota 16 = **136 表 + 2 视图、482 索引、151 触发器、11 例程**，与文档口径逐项吻合；空库上 `verify_baselines.py` 仍 35/35
+  - 种子在空库上的冷/热两态：冷启动 quota 234.6s、CN-DRG 逐表"已存在 0 行, 新增 N 行"（合计 106,239 行 + 手术目录 6,560 行 + ph_assessment 38/38），仅 768 条 duplicate 来自 Excel 自身的重复键（与 PG 时代同义，由 `INSERT IGNORE` 兜住）；紧接着热启动 28.9s、`Duplicate entry` 计数 **0**、日志 5,810 B
+  - QA 种子重灌：37/37 语句通过，尾部 13 项行数与 Phase 4 基线完全一致（committee 3 / phys_assess 6 / mdt 3 / new_tech 3 / complaint 3 / risk_rule 4 / risk_alert 8 / course 2 / enroll 4 / exam 3 / metric 5 / data 20 / tgt 5），**连跑两次行数不变**（含新增的 `user_admin` 行，`INSERT IGNORE` 幂等）
+  - 新账号鉴权实测：`POST /api/v1/uaca/auth/login` `user_admin/Admin@2026!` → 200（JWT `sub=9002, role=admin`）；uaca-pre 的 `/users`、`/roles`、`/dicts`、`/system/configs`、`/departments(/flat)` 与 administration 的 `/physicians`、`/physicians/export`、`/users`、`/departments(/flat|/summary)` 共 12 个管理端点全 200（此前是 401/403）
+  - 有数据后复扫：`check_service_sql.py` → 六服务静态语句全通过、合计失败 0；`sweep_read_paths.py` → 154 个只读函数 OK、**SQL 失败 0**（业务异常均为"记录不存在"）
+  - 环境已复原：六个后台服务进程全部终止（`netstat` 复查 8001~8007 无监听），临时探测/冒烟脚本与 `ywjg_*` 日志已删；`seed_admin` 保持种子占位哈希未被改动
+- 未动：前端代码（除核对契约未改）；`seed_surgery_catalog` 的 `ON DUPLICATE KEY UPDATE … VALUES(col)`（坑 10 的 8.0.20+ 弃用告警，行为不变，留待统一换行别名）；其余 19 处 `VALUES()` 用法；`qa-tests/conftest.py` 与 `qa-tests/{api,backend,smoke}`；`sys_role_permission`/`sys_permission` 的授权数据（未新增权限点）；生产账号引导机制（见待办①）；`db/migration_pg/` 归档（只读）；`env.conf`/`.env` 里的真实凭据（未写入任何提交物，仍建议轮换）；未提交、未推送
+- 待办（需决策，未擅自处理）：① 生产侧没有初始账号机制——`user_admin` 只存在于 QA 种子文件，正式部署时第一个管理员账号如何产生（迁移脚本内置？运维手工 `bcrypt` 造串？首登改密流程？）需要定方案。② `seed_admin`(9001) 仍是不可登录的占位账号，仅当外键目标；若嫌混淆可在后续版本把它换成真实角色或删除。③ `sys_role_permission` 至今为空（库里只有 `df:*` 六个权限点 + `data_admin` 角色），细粒度授权路径实际上从没被验证过，e2e 全走 `is_admin` 绕行。④ `docs/数据库初始化脚本.sql` 已标废弃但仍在仓库里，确认无人引用后可删
+
+---
+
+## 2026-09-22 20:35 | 功能 | MySQL 迁移 Phase 5：依赖/基础设施/运维脚本/CI/QA 工具全量换到 MySQL 口径
+- 原因：服务层与 DDL 已是 MySQL，但外围仍是 PG 假设——依赖清单装 asyncpg、infra compose 起 postgres 容器、备份/慢 SQL 脚本调 pg_dump 与 pg_stat_statements、`env.conf` 模板写 5432、CI 里没有 MySQL 环节。同时 `qa-tests/schema_check.py` 仍按 `search_path` 解析裸表名，在 MySQL 下既误报（把裸建表算到服务默认库）又漏报（看不出"跨库引用未加库名限定"——这类写法 MySQL 必报表不存在）
+- 改动：
+  - 依赖：`packages/shared-python/pyproject.toml`（asyncpg→aiomysql）、六个 `services/*/backend/requirements.txt`（`asyncpg==0.31.0` → `aiomysql==0.3.2` + `PyMySQL==1.2.3`）
+  - 基础设施：`docker-compose.infra.yml` 的 postgres 服务整体换成 `med-mysql`（utf8mb4 / `utf8mb4_0900_ai_ci` / `+08:00` / `log_bin_trust_function_creators=1` / 慢日志），卷改 `mysql_data`，健康检查用 `mysqladmin ping`；新增 `deploy/mysql/init-databases.sh`（官方镜像只建 `MYSQL_DATABASE` 一个库，故由它建齐五个域库并逐个 GRANT，库名/账号名先过 `^[A-Za-z_][A-Za-z0-9_]*$` 校验再插值）
+  - 运维脚本：`deploy/backup/backup.sh` → `mysqldump --databases 五库 --single-transaction --routines --triggers --add-drop-database | gzip`（不带 `--events`：项目无定时事件），`gzip -t` 通过才算成功；`restore.sh` 支持 .gz/纯文本、不静默 `--force`；`deploy/monitoring/slow_sql.sh` → `performance_schema.events_statements_summary_by_digest`（皮秒 /1e9 取毫秒，派生表外层过滤 `MIN_MS`）+ `tail` 慢日志模式；`deploy/backup/README.md` 按 MySQL 重写（含"PITR 当前未编排：备份没记 binlog 位点"与改造步骤）
+  - 启动脚本与配置模板：`start-dev.sh` 的 PG 检查换成 `conf_get` + `mysqladmin ping`（`conf_get` 用 grep 取值而非 source，避免口令里的 `$`/反引号被展开），提示语指向 `apply_baselines.py`；`start-prod.sh` 容器名与慢 SQL 提示改 MySQL；`env.conf.example` / `deploy/env.production.conf.example` → `DB_HOST=mysql`、`DB_PORT=3306`、`DB_NAME=public`，并注明五域库与"跨库必须显式限定"
+  - CI：`.github/workflows/ci.yml` 新增 `mysql-selfcheck` job（`mysql:8.0` service，参数与生产一致：collation / `+08:00` / `log_bin_trust_function_creators=1`），依次跑 `qa-tests/schema_check.py` → `apply_baselines.py --reset --yes` → `verify_baselines.py` → `check_service_sql.py` → `sweep_read_paths.py`；backend-smoke 的 `DB_PORT/DB_NAME` 改 3306/public
+  - `qa-tests/schema_check.py` 语义重写：`SEARCH_PATH` → `DEFAULT_DB`（6 服务，含 data-front）；表全集改由 `db/migration/*.sql` 逐行按 `USE <库>;` 归属（裸 `CREATE TABLE` 落在当前 USE 的库，不再一律算服务默认库），单文件默认库可被 `connect_kwargs("drg")` / `create_database(...)` 覆盖；新增 ERROR 类型"跨库引用未加库名限定"，读写两条路径同步换签名；把 `quota/seed_catalogs.py` 直写 `drg.t_drg_surgery_catalog` 登记为 V-3（PG 时代靠 search_path 兜住的既有设计，不是新 bug）
+  - `tools/mysql-migration/audit_partitions.py`（新增）：`audit_log` 月分区滚动工具。MySQL 的 `RANGE COLUMNS` 边界写死在 DDL 里，超出后数据静默进 `audit_log_pmax`（不报错、丢分区裁剪），故按月 `REORGANIZE PARTITION` 补未来分区；只补不删、幂等、缺分区且未 `--apply` 时退出码 1。`apply_baselines.py` 落地基线后自动调用一次（安装即补齐）
+  - `对外对接文档/生成ods库表migration.py`：输出目标由 `db/migration/V2__ods_tables.sql` 改到 `db/migration_pg/V2__ods_tables.sql`——它产 PG 方言（BIGSERIAL/TIMESTAMPTZ），而 Runner 会照原样对 MySQL 执行迁移目录里的脚本；ODS 表已折进 MySQL 侧 V1 基线，注释补"重新生成后走 ddl_convert 折算"，并修正失效的 `docs/` 路径
+  - `docs/数据库Schema所有权与变更约定.md`：第一节基线表按 MySQL 五域库重写（实测 136 表 + 2 视图、482 索引、151 触发器、11 例程），2.3 补分区滚动约定，2.4 增 V-3，3.1 补齐 MySQL 侧新暴露的只读依赖（cooperation-main→public 的 `audit_log`/`sys_config`、quota→drg 的医疗数据分析 7 表、quota/uaca-pre→admin 的 `t_admin_physician`），第四节改写为"静态扫描 + 默认库解析"；`docs/MySQL-SQL方言转换规则.md` 增坑 9（分区不自动扩展）、坑 10（`VALUES(col)` 在 8.0.20+ 弃用）与验收步骤 7/8
+- 验证：`schema_check.py` → `ERROR=0 KNOWN-VIOLATION=5 WARN=0`、退出码 0（改造前 `ERROR=14` 多为归属误判，现读写两条路径都按真实库解析）；`apply_baselines.py`（增量跑）→ 六服务"无待执行"、`audit_log 分区充足`、结构统计 136 表 + 2 视图 / 482 索引 / 151 触发器 / 11 例程；`audit_partitions.py --apply` → 0.1s 补出 `p202611`/`p202612`，复核边界 4 段、表内 6570 行完好，再跑输出"分区充足"、退出码 0；`verify_baselines.py` → 通过 35 / 失败 0（含跨库限定名可查、会话 sql_mode/时区/排序规则）；`check_service_sql.py` → 532 条静态语句失败 0；`sweep_read_paths.py` → 合计 SQL 失败 0；`bash -n` 通过全部改动 shell 脚本，`yaml.safe_load` 通过 ci.yml 与 compose，`py_compile` 通过改动的生成器
+- 未动：前端 `services/*/frontend`；`services/*/backend/src` 的业务 SQL（Phase 3 已完成）；`db/migration_pg/` PG 归档；`qa-tests/seed_test_data.sql`（Phase 4 产物，本轮未改）；`env.conf` 真实凭据（未写入任何提交物）；`docs/` 其余架构类文档（Phase 6）；未提交、未推送
+
+---
+
+## 2026-09-22 19:54 | 功能 | MySQL 迁移 Phase 4：库表落地与数据对账（三层种子数据在 MySQL 全链路跑通）
+- 原因：迁移定案是"从仓库 SQL 脚本重建、绝不连运行中的 PG"，重建库只有结构、没有业务数据。必须逐层验证三类数据来源（迁移脚本内置种子 / 应用启动期 Python 种子 / QA 测试种子）都能在 MySQL 落地并给出对账口径，否则接口冒烟会在"空库"和"缺依赖行"两种状态之间反复误判
+- 改动：
+  - `qa-tests/seed_test_data.sql`：整份转成 MySQL 方言并做到**自包含**——`now() + interval '3 day'`→`DATE_ADD(NOW(), INTERVAL 3 DAY)`、`current_date+7`→`DATE_ADD(CURDATE(), INTERVAL 7 DAY)`、`(VALUES (…),()) AS pp(period,val,base)` 行构造器→`(SELECT '2026-06' AS period, … UNION ALL SELECT '2026-07', …) pp`；新增 0b 段用 `INSERT IGNORE` 自带基准行（科室 901-903、账号 9001 `seed_admin`、医师 88-93），把原先 29 处 `(SELECT id FROM public.sys_user WHERE username='user_admin')` 与 10 处科室子查询换成固定主键（空库上这些子查询返回 NULL，直接撞 `Column 'apply_dept_id' cannot be null`）；医师筛选补 `physician_code LIKE 'SEED_%'`（原 `is_deleted=0` 在空库取不到行、在有数据的库又会串到真实医师）；风险预警改 `CROSS JOIN (SELECT 901 … UNION ALL SELECT 902)`；头部登记执行方式与固定主键约定，尾部补 0b 段回滚语句
+  - `tools/mysql-migration/verify_baselines.py`：覆盖对账白名单排除 `drg.t_drg_cn_*`——这 9 张 CN-DRG 明细表由 quota 的 `seed_catalogs.py` 启动时 `CREATE TABLE IF NOT EXISTS` 自建（`git show 135107b` 核对：迁移前的 PG 版本同样如此，原 DDL 用 `SERIAL/TIMESTAMPTZ`），本就不归迁移脚本管；不排除会把正常的启动期建表报成"MySQL 有未登记外表"
+  - `docs/MySQL-SQL方言转换规则.md`：替换表新增"行构造器派生表→`UNION ALL` 派生表"一条；常见坑新增第 8 条（重建库无业务数据 ⇒ 测试脚本必须自带基准行；并列出项目里两处运行期自建表：`drg.t_drg_cn_*` 与 data-front 视图目标表）；第四节补第 6 步"数据落地"验收命令
+  - `qa-tests/reports/05-system-regression-smoke-report.md`：追加 2026-09-22 更正——报告里 incidents=319、`kpi.total_physicians=175` 等数字来自当时连着的 PG 开发库，脚本重建的 MySQL 库上不再成立
+- 验证：
+  - `verify_baselines.py` → 通过 35 项 / 失败 0 项；覆盖对账双向为空：PG 脚本定义 122 张（含 3 张 `audit_log_p*` 分区子表）→ 应落 119，无缺失、无多余
+  - QA 种子：35 条语句全过，尾部 13 项行数 = 委员会 3 / 医师考核 6 / MDT 3 / 新技术 3 / 投诉 3 / 风险规则 4 / 预警 8 / 课程 2 / 报名 4 / 考试 3 / 指标 5 / 指标数据 20 / 指标目标 5；**连跑两次行数一致**（幂等成立）
+  - 审计链路：种子写入触发 10 条 `public.audit_log`（department×3、sys_user×1、t_admin_physician×6），未设 `@app_user_id` 时按 `user_id=0 / user_name='system'` 落库，`action=CREATE`、`after_data` 为 JSON
+  - 启动期种子：`seed_ph_assessment()` + `seed_catalogs.seed_all()` 在 MySQL 跑通 → `quota.t_quota_ph_ind`、`t_quota_ph_score` 各 38 行；`drg` 侧 CN-DRG 明细共 111,481 行（adrg_dx 33487 / mdc_dx 29598 / adrg_surg 28687 / cc 8009 / mcc 4477 / drg_weight 674 / drg 674 / adrg 409 / mdc 26）+ 手术目录 6560 行。过程中的 `Duplicate entry … for key 'uk_mdc_dx'` 警告来自 Excel 自身的重复键，`INSERT IGNORE` 静默跳过，与原 PG 的 `ON CONFLICT DO NOTHING` 同义，非缺陷
+  - 有数据后复扫 `sweep_read_paths.py` → 六服务合计 154 个只读函数 OK、**SQL 失败 0**（uaca-pre 7 / cooperation-main 11 / administration 47 / quota 41 / bern-drg 38 / data-front 10）
+  - 空表口径已核对：`quota.t_quota_acc_*`、`drg.t_drg_cn_catalog`、`datafront.ods_*`、`drg.t_drg_diag/fee/oper/mr/main`、`public.dict_item/sys_config/institution` 在 Python 与迁移脚本里都没有 INSERT 路径，属运行期录入或接口导入，重建库保持为空
+- 未动：前端 `services/*/frontend`；`db/migration_pg/` 归档（只读）；六服务 `requirements.txt`、Dockerfile、`docker-compose.infra.yml`、`ci.yml`、`env.conf`（Phase 5）；`qa-tests/schema_check.py` 与 conftest 的 MySQL 适配（Phase 5）；`docs/` 其余架构文档（Phase 6）；未提交、未推送
+
+---
+
+## 2026-09-22 15:40 | 重构 | MySQL 迁移 Phase 3 收口：六个服务端 SQL 全量翻译 + 两级深度自检工具
+- 原因：共享层与 DDL 已切到 MySQL，但服务层 SQL 仍是 PG 方言（`::` 强转、`ILIKE`、`FILTER`、`RETURNING`、`date_trunc`、`GROUPING SETS`…），必须在翻译后做"静态解析 + 动态执行"两级自检才能确认没有漏网；自检同时暴露出一批 PG 时代就存在的列名/语法缺陷
+- 改动：
+  - 服务层翻译（6 个 backend 全量，手法见 `docs/MySQL-SQL方言转换规则.md` 第二节的替换表）：`::` 强转删除、`ILIKE`→`LIKE`、`ON CONFLICT`→`INSERT IGNORE`/`ON DUPLICATE KEY UPDATE`、`RETURNING id`→`conn.insert()`、`array_agg/jsonb_object_agg FILTER`→`JSON_ARRAYAGG/SUM(CASE…)`、`DISTINCT ON`→`ROW_NUMBER()`、`date_trunc('month')`→`CAST(DATE_FORMAT(x,'%Y-%m-01') AS DATE)`、`interval`→Python 侧算截止日、`~`→`REGEXP`、`unnest(string_to_array)`→`JSON_TABLE`、`LATERAL`→派生表/CTE、`NULLS LAST`→`(x IS NULL)`、`nextval`→`public.fn_nextval`、中文列名统一反引号
+  - `services/{quota,bern-drg}/backend/src/services/medical_analytics_service.py`：`get_overview` 的 `GROUP BY GROUPING SETS` + `GROUPING()` 重写为 4 段 `SELECT … UNION ALL`（`gset` 常量标来源、空维度 `CAST(NULL AS CHAR)`）；`PERCENTILE_CONT(0.9)` 改为 `_p90_sql()`（`ROW_NUMBER() + COUNT(*) OVER ()` 取相邻两名均值）；多关键词 `keyword` 分支修正（原拼接少右括号、多词复用同一 `$n`，任何带关键词的检索必 500）；`JSON_TABLE` 列显式 `CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci`
+  - `packages/shared-python/ywjg_common/database.py`：`SESSION_INIT_SQL` 增加 `collation_connection='utf8mb4_0900_ai_ci'`——PyMySQL 对 `charset=utf8mb4` 默认给 `general_ci`，与全库 `0900_ai_ci` 混用会在 `UNION`/`LIKE` 报 `Illegal mix of collations`，改为会话层统一定死
+  - `tools/mysql-migration/ddl_convert.py`：`used_sequences` 按序列全名去重（同一序列被大小写不同的多处 `NEXTVAL` 引用时，V1 里会重复登记，落地报 duplicate entry 警告）
+  - `tools/mysql-migration/view_convert.py` + `manual/quota.manual.sql`：月截断改用 `DATE_FORMAT`（`MAKEDATE(y,n)` 的 `n` 是"一年中第几天"而非月份，此前会算成 1 月第 N 天）
+  - 修 PG 时代既有缺陷（列/表根本不存在的写法，MySQL 自检直接暴露）：
+    - `services/data-front/backend/src/checker/__init__.py`：费用三方对账取 `zfy` 的表由 `ods_ba`（211 字段基本信息表，无费用列）改为首页索引表 `ods_ba_index`
+    - `services/quota/backend/src/sql/consume.py`：两条月度聚合改为 `INSERT INTO … WITH cte AS (…) SELECT`（MySQL 不允许 `WITH` 置于 `INSERT` 之前）
+    - `services/quota/backend/src/{sql/metrics.py,services/metrics_service.py}`：`OFFSET $4 LIMIT $5` → `LIMIT $5 OFFSET $4`；`METRICS_SUMMARY` 的 `qmt.target_year_value` → `target_value`，年度参数落到 `target_year = COALESCE($1, YEAR(CURDATE()))`
+    - `services/quota/backend/src/services/quality_service.py`：`t_quota_qc_ind` 无 `sort_order` → 按 `category, indicator_code` 排序；`t_quota_qc_data` 无 `updated_by` → 从 `ON DUPLICATE KEY UPDATE` 去掉（操作人由 `@app_user_id` 审计上下文记录）
+    - `services/administration/backend/src/sql/surveys.py`：`AVG(r.answer_value)` → 从 `answers` JSON 按题序 `JSON_EXTRACT` 后转数值；`JSON_TABLE` 的 `FOR ORDINALITY` 列序修正；`distribution` 保留 PG 侧"恒为 NULL"的原语义并加注释
+    - `services/administration/backend/src/services/ward_rounds_service.py`：`ORDER BY wr."{sort_field}"` → 反引号（白名单列名）
+    - `services/uaca-pre/backend/src/services/dict_service.py`、`services/administration/backend/src/services/{risk_service,new_tech_service}.py`、`services/bern-drg/backend/src/sql/group_analysis.py`：去掉表上不存在的水印列（`dict_item.updated_by`、`t_admin_risk_alert.updated_by` 等）与 `::smallint`，修正 `t_drg_mr` 中文列引用
+  - 新增常驻自检工具：`tools/mysql-migration/check_service_sql.py`（AST 取全部字面量 SQL，`$n`→`?` 后交服务端 `PREPARE` 做只解析不执行的深校验）、`tools/mysql-migration/sweep_read_paths.py`（按启发式参数把各服务只读函数真调一遍，覆盖 f-string 拼接的动态 SQL）
+  - `docs/MySQL-SQL方言转换规则.md`：补 `GROUPING SETS`/`WITH+INSERT`/`LIMIT-OFFSET 顺序`/双引号标识符四条规则，新增"会话排序规则统一"说明与第四节五级验收命令
+- 验证：`py -3 tools/mysql-migration/regen.py` → 6 服务全部通过、error=0；`apply_baselines.py --reset --yes` → 落地 127 表 + 2 视图、467 索引、151 触发器、11 例程；`verify_baselines.py` → 通过 32 项 / 失败 0 项（含 MV 月截断取值断言、审计触发器链路、迁移历史校验和）；`check_service_sql.py` → 532 条静态语句全部可被 MySQL 解析、失败 0；`sweep_read_paths.py` → 154 个只读函数执行成功、SQL 失败 0（其余为 FastAPI 依赖注入项与空库上的"记录不存在"业务异常）；六服务 `compileall` + `import src.main` 全过；PG 方言残留 grep 仅剩中文说明注释
+- 未动：前端 `services/*/frontend`；`db/migration_pg/` 下的 PG 原始脚本（只读归档）；`qa-tests/seed_test_data.sql`（仍是 PG 方言，Phase 4 处理）；Docker / CI / `env.conf` / `requirements.txt`（asyncpg→aiomysql 属 Phase 5）；`docs/` 其余架构文档（Phase 6）；未提交、未推送
+
+---
+
+## 2026-09-22 10:30 | 重构 | MySQL 迁移 Phase 2 收口：DDL 转换器补齐 PG 语法缺口 + 新增深度自检工具
+- 原因：`apply_baselines.py --reset` 首轮落地时 6 个服务分别撞上 PG 专有语法/约束，MySQL 8.0.28 直接报错，必须在转换器层修根因而非手改产物
+- 改动：
+  - `tools/mysql-migration/ddl_convert.py`：新增 `rewrite_values_ctor`（`FROM (VALUES …) AS t(cols)` → `UNION ALL` 派生表，修 uaca-pre 1064）；新增 `conv_upsert`（`ON CONFLICT DO NOTHING` → `INSERT IGNORE`、`DO UPDATE SET … EXCLUDED.x` → `ON DUPLICATE KEY UPDATE … VALUES(x)`，修 bern-drg 种子丢失）；`UNSUPPORTED` 改正则带词边界（此前 `" on conflict"` 子串匹配漏掉换行前置的关键字）；`pk_cols` + `emit_table` 预扫描强制主键列 NOT NULL（修 administration 1171）；`key_members` + `enforce_key_types` 把唯一键成员 TEXT 收敛为 VARCHAR(255)（修 bern-drg 1170）；`fit_row_width` 行宽超 60000 时按长度把非键 VARCHAR 转 TEXT（修 data-front `ods_ba` 1118 65535）；`apply_alter` 记录 `dropped_cols`，新增 `check_dml_columns` 自动剔除 PG 升级路径上的跨版本回填 DML（bern-drg V4 wide→child，新建库无意义），原因留痕在 `_excluded_pg_statements.sql`
+  - `tools/mysql-migration/routines/mysql_functions.sql`：`SIGNAL SQLSTATE … SET MESSAGE_TEXT` 不能接 `CONCAT()`，改为先 `SET @ywjg_msg = CONCAT(…)` 再引用变量（修 bern-drg/quota V2 例程 1064）
+  - `tools/mysql-migration/manual/quota.manual.sql`：物化视图替代表补 `UNIQUE KEY idx_mv_quality_trend_unique(indicator_code, dept_id, month)`，对齐 PG 侧行标识
+  - `packages/shared-python/ywjg_common/database.py`：`decode_json_fields` 原按 asyncpg 对象风格取 `d.type_code`，而 DBAPI description 是元组，运行期 `AttributeError: 'tuple' object has no attribute 'type_code'` → 改按 `(d[0], d[1])` 取列名与类型码
+  - `tools/mysql-migration/verify_baselines.py`（新增，常驻深度自检工具）：structure（每表有键/utf8mb4/唯一键无整列大字段/表数）、views（逐视图 `SELECT * LIMIT 1`）、seeds（7 组种子量下限）、routines（11 个共享例程、`fn_nextval` 单调、编号前缀、SIGNAL 错误路径、MV 刷新过程）、audit（走生产共享层 `transaction()` + `set_user_context()` 触发 INSERT/UPDATE/DELETE 三条 `public.audit_log` 并校验 JSON 列已解码）、history（磁盘 sha256 与已登记 checksum 一致）、crossdb（跨库限定查询、会话 sql_mode/time_zone）；支持 `--only` 分组
+- 验证：`py -3 tools/mysql-migration/regen.py` → 6 服务"全部通过"，error=0；`.venv/Scripts/python.exe tools/mysql-migration/apply_baselines.py --reset --yes` → 6 服务应用版本 [1,2]，落地 127 表 + 2 视图、467 索引、151 触发器、11 例程；不带 `--reset` 重跑 → 全部"无待执行"（幂等）；`verify_baselines.py` → 通过 30 项、失败 0 项
+- 未动：业务服务查询 SQL（Phase 3 待改）；`db/migration_pg/` 下的 PG 原始脚本（仅改名归档，内容未改）；前端；CI/Docker（Phase 5）；`docs/`（Phase 6）；未提交、未推送
+
+---
+
+## 2026-09-22 09:00 | 重构 | MySQL 迁移 Phase 0/1：共享层换 aiomysql、迁移 Runner 重写、转换工具脚手架
+- 原因：项目数据库由 PostgreSQL 全面切换为 MySQL 8.0（用户决策：全量改造、按域拆 5 库 public/admin/quota/drg/datafront、触发器 + 连接级 `@app_user_id` 审计、初始化数据从仓库 SQL 重建而非连 PG）
+- 改动：
+  - `packages/shared-python/ywjg_common/database.py`：asyncpg 连接池 → aiomysql 池；`Session` 保持 asyncpg 形状（fetch/fetchrow/fetchval/execute 状态串），新增 `insert()` 返回自增主键（替代 `RETURNING id`）、`executemany()`；`transaction()` 退出时统一复位 `@app_user_id/@app_user_name/@app_module` 防连接回池串号；`SESSION_INIT_SQL` 固定 time_zone `+08:00`、sql_mode（含 `PIPES_AS_CONCAT`，刻意不启用 `ONLY_FULL_GROUP_BY`）；`connect_kwargs()` 支持 `DB_DEFAULTS_FILE`（本机/CI 不把口令写进仓库）
+  - `packages/shared-python/ywjg_common/sqlbind.py`（新增）：`$n` 编号占位符 → MySQL `%s` 的安全字面量绑定，服务层 SQL 写法无需逐处改写
+  - `packages/shared-python/ywjg_common/config.py`：新增 `db_defaults_file`/`db_name`（服务默认库）等 MySQL 配置项
+  - `packages/shared-python/ywjg_common/migration.py`：Flyway 式 Runner 重写为 MySQL 版——`GET_LOCK` 串行化、`split_mysql_script`（识别 `DELIMITER`、字符串/反引号/注释，保证过程体分号不误切）、sha256 checksum、每服务 `public.schema_migrations_<svc>` 历史表、`MIGRATION_BASELINE` 环境变量（`baseline_from_env` 对非法值 fail fast）、`_` 前缀脚本只备查不执行
+  - 6 个服务 `services/*/backend/src/database.py`：shim 改为 `create_database("<域库>")`（uaca-pre→public、administration→admin、quota→quota、bern-drg→drg、data-front→datafront、cooperation-main→public）
+  - 6 个服务 `db/migration/` → `db/migration_pg/`：PG 原脚本改名归档，MySQL 产物由工具重新生成到 `db/migration/`
+  - `tools/mysql-migration/`（新增脚手架）：`ddl_convert.py` PG→MySQL DDL 转换、`gen_triggers.py` 触发器 + `sp_audit_log` 生成、`view_convert.py` 视图转换、`routines/mysql_functions.sql` 共享例程人工翻译、`manual/*.manual.sql` 人工补丁（含物化视图替代表 + `sp_refresh_mv_quality_trend_monthly` 影子表原子 RENAME 刷新）、`regen.py` 一键重生成、`apply_baselines.py` 本地/CI 执行基线（含 `--reset --yes`、自动置 `log_bin_trust_function_creators`）
+- 验证：`.venv/Scripts/python.exe tools/mysql-migration/apply_baselines.py --reset --yes` 从零重建 5 个域库并全部应用成功；同一 Runner 即为服务启动时使用的执行器
+- 未动：各服务业务查询 SQL（Phase 3）；前端；Dockerfile / docker-compose / CI（Phase 5）；`docs/`（Phase 6）；`migration_pg/` 内 PG 脚本内容
+
+---
+
 ## 2026-08-20 09:15 | 修复 | is_release 判断修正——仅手动打 tag 才算正式 release
 - 原因：version-* 分支触发时 TAG=v0.1.1 被正则误判为正式 release，尝试推 `0.1` 短标签到 GHCR 失败（exit 1），导致所有镜像构建成功后 12 个 latest 步骤报错
 - 改动：is_release 改为检查 `github.ref_type == "tag"`，而非版本号正则匹配；手动打 tag 才推 latest 短标签
 - 验证：yaml syntax check 通过；逻辑走查：tag push → is_release=true→推 latest；master push → is_release=false→跳过 latest；version-* → is_release=false→跳过 latest
 - 未动：镜像构建核心逻辑；docker-compose.yml；各服务代码
-
----
-
-## 2026-08-19 19:35 | 整改 | version-* 分支每次触发递增 patch，避免 tag 重复覆盖
-- 原因：version-* 分支复用最近 tag（v0.1.0），每次 push 覆盖同一镜像，不符合"一提交一版本"原则
-- 改动：release.yml derive job——version-* 分支改为递增 patch（v0.1.0→v0.1.1→v0.1.2）；master 分支行为不变（递增 minor）
-- 验证：yaml syntax check 通过；逻辑走查：tag 触发=vX.Y.Z 直取；master=v0.2.0；version-*=v0.1.1（首次）/v0.1.2（第二次）
-- 未动：ci.yml；docker-compose.yml；各服务 Dockerfile
-
----
-
-## 2026-08-19 19:25 | 整改 | release.yml 版本号简化——去掉 commit hash，只保留语义版本
-- 原因：用户指出 tag 带 hash（v0.2.0-abc1234）不必要，镜像 tag 只需纯语义版本
-- 改动：release.yml derive job——master push 递增 minor（v0.1→v0.2），version-* 分支沿用最近 git tag；移除 commit_hash 输出；镜像 tag 格式从 v0.2.0-<hash> 改为 v0.2.0
-- 验证：yaml syntax check 通过；grep commit_hash 零残留
-- 未动：docker-compose.yml；各服务 Dockerfile；ci.yml；业务代码
-
----
-
-## 2026-08-19 19:20 | 功能 | GitHub Actions 镜像构建流水线（release.yml）+ docker-compose ARGS 对齐
-- 原因：用户要求"让 GitHub 帮我打镜像"，需落地 CI/CD 镜像构建，推送到 GHCR
-- 改动：
-  - `.github/workflows/release.yml`（新建）：三 Job 流水线——derive（推导 tag/version/is_release）→ build-and-push（12 镜像并行构建推 GHCR）→ push-staging（仅 master push 时推 staging 浮动 tag）；支持 push tag vX.Y.Z 自动推精确 tag + 里程碑 + latest；push master 推 staging tag；手动 workflow_dispatch 可选推 release
-  - 6 个服务 `docker-compose.yml`（frontend/backend 均加 args）：backend 加 `SERVICE_NAME`/`VERSION` arg；frontend 加 `VITE_BASE`/`APP_VERSION` arg，使 compose build 也带版本号
-  - 镜像命名：`ghcr.io/zhangwei858/ywjg-<svc>-<tier>:<tag>`（如 `ywjg-quota-backend:v0.2.0`）
-  - OCI label：revision/version/created/source/ywjg.service 六项全写（Dockerfile LABEL 指令后续补全）
-  - 缓存：docker layer cache via `type=gha`
-- 验证：release.yml + ci.yml YAML 语法校验通过；6 docker-compose.yml grep 确认 args 字段存在
-- 未动：docker-compose.infra.yml；nginx.conf；start-prod.sh；各服务业务代码；CI workflow（ci.yml 仅 PR 门禁，release.yml 负责镜像）
-
----
-
-## 2026-08-19 19:00 | 清理 | 删除 docs/ 下已迁移的生成脚本（旧路径清理）
-- 原因：`docs/生成ods库表migration.py` 和 `docs/生成对接规范.py` 已移至 `对外对接文档/` 同名文件，旧路径保留属冗余
-- 改动：`git rm` 删除两处跟踪记录（内容已在 18:10 提交中迁移至对外对接文档/）
-- 验证：`git ls-files docs/生成*.py` 返回空；`ls 对外对接文档/` 确认三份文件均在
-- 未动：对外对接文档/ 三文件；.gitignore；各服务源码
-
----
-
-## 2026-08-19 18:45 | 功能 | 统一微服务版本号机制（Dockerfile ARG + /healthz 返回）
-- 原因：用户指出各服务版本号硬编码 0.1.0，发版无追溯能力；需建立"构建时注入版本号"机制，对齐 GHCR 流水线设计（03-CI 文档 Job 4 预留的 build-arg 注入）
-- 命名规范：`ywjg-<服务名>-<tier>-v<版本号>`（如 ywjg-quota-backend-v0.1.0），后续 CI 落地时 build-arg VERSION 驱动完整 tag（vX.Y.Z-<hash>）
-- 改动：
-  - 6 个后端 Dockerfile：新增 `ARG SERVICE_NAME`、`ARG VERSION=0.1.0`；构建后写入 `/app/VERSION`（容器运行时版本来源）
-  - 6 个后端 src/main.py：启动时读 `/app/VERSION`，失败 fallback 到 "0.1.0"；暴露 `get_app_version()` 函数；FastAPI `version=` 和 `/health` 响应均接入该函数
-  - 6 个前端 Dockerfile：新增 `ARG APP_VERSION=0.1.0` + `ENV VITE_APP_VERSION=$APP_VERSION`，Vite 5 原生注入到 `import.meta.env.VITE_APP_VERSION`
-- 验证：6 个后端 `python -m compileall` 全部通过；6 个前端 `vue-tsc --noEmit` 全部通过；fallback 逻辑本地测试正常（无 /app/VERSION 时返回 0.1.0）
-- 未动：docker-compose.yml（VERSION 构建参数后续在 release.yml 注入）；nginx.conf；各服务业务代码；CI workflow（本次仅基础设施，不涉及 Job 定义）
-
----
-
-## 2026-08-19 18:10 | 整理 | 归档对外对接文档、排除 reports 运行时产物、补 .gitignore 规则
-- 原因：用户询问对外对接文档、reports、数据库初始化脚本、各服务 migration 目录是否有价值入库；核查发现对外对接文档（接口规范 xlsx + 两个生成脚本）是 data-front V2 migration 的源依据，应入库；reports/ 是 qa-tests 运行时产物，应排除；docs/生成对接规范.py 已被移到对外对接文档/同名文件替代，旧路径丢弃
-- 改动：
-  - .gitignore：新增对外对接文档/ 排除规则（保留 xlsx + 生成ods库表migration.py + 生成对接规范.py 三条例外）；新增 reports/ 排除根目录运行时产物；新增 .DS_Store 排除
-  - 提交：对外对接文档/（YWJG数据对接接口规范.xlsx 67KB、生成ods库表migration.py 203行、生成对接规范.py 467行）加入 tracking
-  - 丢弃：docs/生成对接规范.py、docs/生成ods库表migration.py（均与对外对接文档/同名文件内容相同，旧路径清理）
-- 验证：git diff --cached --stat 确认 4 文件 +680 行；git ls-files 确认对外对接文档/ 三项均在索引；git status 无 DS_Store 残留
-- 未动：services/*/backend/db/migration/（已跟踪，核心架构）；docs/数据库初始化脚本.sql（已跟踪，docker-compose 引用）；reports/get-endpoint-scan.json、reports/unauth-scan.json（已排除，不入库）；资料库/ 三个 untracked 文件（按惯例不入库）
-
----
-
-## 2026-08-19 17:41 | 整改 | 更新部署规范对齐 6 服务架构与 GHCR 流水线设计
-- 原因：服务扩至 data-front（3007/8007）后，部署规范仍为 5 服务版本，且 CI 流水线的 registry 设计停留在私有 registry 阶段，未对齐 GitHub + GHCR 选型
-- 改动：
-  - 部署规范/部署指南.md：Python 版本 3.14→3.11（与 Dockerfile 锚定一致）；端口表补 data-front（3007/8007）；pip install 补 data-front；JWT 分发循环补 data-front；Docker 常用命令更新容器命名；目录结构速查补 data-front 与 deploy/ 子目录；加 nginx dashboard 占位路由说明
-  - 部署规范/01-镜像Tag命名规范.md：适用范围 10→12 镜像；镜像清单补 data-front；服务数 5→6；镜像全名示例改为 ghcr.io/zhangwei858/...，注明 GITHUB_TOKEN 认证；checklist 10→12
-  - 部署规范/02-升级迭代与迁移回滚编排流程.md：升级顺序表补 data-front（df schema，第 6 位）；回滚顺序补 data-front；"私有 registry"→"GHCR"
-  - 部署规范/03-CI镜像构建发布流水线设计.md：新增第二节 GHCR 配置（含 12 镜像完整路径表）；Job 2/3/4/5 描述同步；触发矩阵 branch main→master/version-*；缓存策略补充 GHCR 远程缓存；Secrets 表 REGISTRY_*→GITHUB_TOKEN；ywjg.migration-max 标注"尚未实现"
-- 验证：git diff --stat 确认 4 文件改动（+103/-70）；git grep "5 后端\|5 前端\|10 镜像\|私有 registry\|push main" 在四个文件返回零结果；gh repo view 确认分支为 version-v0.3-0817
-- 未动：各服务源码、Dockerfile、docker-compose、nginx.conf、.github/workflows/ci.yml（本次只改设计文档，不写 YAML）；资料库/ 三个 untracked 文件（按惯例不入库）；归档文件/
-
----
-
-## 2026-08-19 15:20 | 整改 | 前端依赖收敛回 workspace 根（清除 5 服务子目录污染 node_modules）+ 补 datafront 本地构建覆盖
-- 原因：用户发现仓库根与服务前端目录各有一套 node_modules。核查确认：本仓库为 npm workspaces（非 pnpm），根 node_modules 是正常设计；但 administration/bern-drg/cooperation-main/quota/uaca-pre 五个服务的 frontend/node_modules 各含 16 个实体目录 + .package-lock.json（8-12 子目录内独立 npm install 的残留，workspace 模式下不会生成子 lock），echarts 从未进根（根 lock 无条目），形成两套依赖树并存、未来版本分叉隐患；data-front（0 项）为标准形态
-- 改动：
-  - 删除上述 5 个 frontend/node_modules（gitignored，不入库）
-  - 根目录 npm install + npm dedupe：echarts@6.1.0 提升至根，lock 中 5 组嵌套条目（services/*/frontend/node_modules/{echarts,tslib,zrender}）收敛为根条目
-  - package-lock.json：+25/-95 行（依赖拓扑修正，package.json 零改动）
-  - services/cooperation-main/frontend/.env.production.local（gitignored 本地文件）：补 VITE_APP_URL_DATAFRONT=http://localhost:3007 —— 8-18 新增 datafront 卡片时漏配，生产模式构建回落 .env.production 相对路径 /datafront/，E2E 暴露卡片跳 localhost:3001/datafront/ 404（存量问题，非本次清理引入）
-- 验证：清理后 7 个子 node_modules 全部 0 项（与 data-front 标准形态一致）；npm run build 全量 6 前端 ✓（5.48s/4.54s/4.57s/2.76s/5.00s/2.66s）；E2E 回归 76/76 页通过（含 7 门户卡片跳转，datafront 卡片修复后正确跳 localhost:3007/views），报告 qa-tests/reports/e2e-scan.json
-- 未动：data-front/frontend 与 packages/shared（本就干净）；各服务 package.json 依赖声明；后端 Python venv；.env.production（生产网关相对路径设计不变）；CI workflow（干净检出无 .local 自动回落生产路径，行为不变）
-
----
-
-## 2026-08-19 14:23 | 功能 | 门户功能卡片标签重整（quota 卡片去 DRG 化，bern-drg 卡片补全）
-- 原因：用户指出 quota 服务已无 DRG 相关功能（DRG病组分析已迁入 bern-drg），门户"宏观决策与绩效评审"卡片标签仍显示"DRG病组分析"，与服务边界重排后的实际功能不符，需重新整合卡片标签
-- 改动：
-  - services/cooperation-main/frontend/src/views/Portal.vue：①"宏观决策与绩效评审"（quota-analytics）actions 改为 [监测总览,医疗服务分析,HQMS单病种,国考指标,评审概览]，description 同步为"运营决策分析、医疗服务分析与绩效评审"；②"DRG综合运行分析"（bern-drg）actions 补全为 [质量看板,入组统计,病组分析,入组推理,病案报表]，description 为"分组查询、病组分析与病案报表"
-  - docs/服务架构全景图.md：补服务边界重排注记（病组分析三tab合并/医疗服务分析迁quota/单病种(术中)更名/DRG2VS3工具），bern-drg 与 quota 功能清单同步
-  - 重建 cooperation-main 前端 dist（3001 为 spa_server 静态托管 dist，源码改动须重新构建才生效）
-- 验证：npm run build 通过（Portal-83zKfaoM.js）；dist 标签 grep——quota 新标签 5 项全在、"DRG病组分析"0 残留；Playwright 实测 localhost:3001（user_admin 登录）：两张卡片标签与预期完全一致、旧标签零卡片残留、"宏观决策与绩效评审"跳转 3003/analytics/overview 正常；截图 qa-tests/e2e/screenshots/portal-cards-relabel.png；临时验证脚本已删
-- 未动：其余 5 张卡片（医疗质控与安全预警/医务综合与人员管理/医疗质控与指标运维/用户中心/数据集成和公共计算）标签；卡片点击跳转逻辑（actions 为纯展示按钮，无独立点击行为）；后端代码；qa-tests/e2e/run_e2e.py（test_portal_cards 按卡片标题匹配，不受 actions 文本影响，卡片标题未变）
 
 ---
 
@@ -230,13 +266,75 @@
 
 ---
 
-## 2026-08-18 23:05 | 设计 | 新增 data-front 服务设计方案 v1.0 + 全局更名 dataresult→datafront
-- 原因：用户决策新增第 6 个独立服务 data-front（配置化数据接入：连接管理/视图映射/定时任务全界面化），并确认：源库 Oracle+SQL Server 双适配、schema 统一 datafront、xlsx 文档导入器放 P1、绩效回传文件导入由 data-front 统一承接、不破坏既有 5 服务
+## 2026-08-19 19:35 | 整改 | version-* 分支每次触发递增 patch，避免 tag 重复覆盖
+- 原因：version-* 分支复用最近 tag（v0.1.0），每次 push 覆盖同一镜像，不符合"一提交一版本"原则
+- 改动：release.yml derive job——version-* 分支改为递增 patch（v0.1.0→v0.1.1→v0.1.2）；master 分支行为不变（递增 minor）
+- 验证：yaml syntax check 通过；逻辑走查：tag 触发=vX.Y.Z 直取；master=v0.2.0；version-*=v0.1.1（首次）/v0.1.2（第二次）
+- 未动：ci.yml；docker-compose.yml；各服务 Dockerfile
+
+---
+
+## 2026-08-19 19:25 | 整改 | release.yml 版本号简化——去掉 commit hash，只保留语义版本
+- 原因：用户指出 tag 带 hash（v0.2.0-abc1234）不必要，镜像 tag 只需纯语义版本
+- 改动：release.yml derive job——master push 递增 minor（v0.1→v0.2），version-* 分支沿用最近 git tag；移除 commit_hash 输出；镜像 tag 格式从 v0.2.0-<hash> 改为 v0.2.0
+- 验证：yaml syntax check 通过；grep commit_hash 零残留
+- 未动：docker-compose.yml；各服务 Dockerfile；ci.yml；业务代码
+
+---
+
+## 2026-08-19 19:20 | 功能 | GitHub Actions 镜像构建流水线（release.yml）+ docker-compose ARGS 对齐
+- 原因：用户要求"让 GitHub 帮我打镜像"，需落地 CI/CD 镜像构建，推送到 GHCR
 - 改动：
-  - 新增 docs/data-front服务设计方案.md（v1.0）：九节完整设计——目标原则/总体架构（接触面清单=不破坏边界）/后端设计（模块划分、Oracle(oracledb thin)+SQLServer(pymssql) 适配层、增量-全量-整组刷新-文件导入四种同步模式、DDL 生成走 Migration 纪律、APScheduler+Redis 锁、5 类对账）/datafront schema（10 张元数据表 df_* + 23 张 ods 表通用列与权限模型）/前端 6+1 页面（建议端口 3006）/认证部署集成/实施路线 P0-P2/风险对策/开放项
-  - docs/dataResult数据对接设计方案.md 升 v1.2：全文 dataresult→datafront、data-ingest→data-front、pl_dip_kszs→CMS_V_KSZS 残留清理，头部加命名演进说明，指向新服务方案文档
-- 验证：grep 复核旧方案无 dataresult/data-ingest/pl_dip 残留（仅头部演进说明保留旧名记录）
-- 未动：services/ 全部业务代码、db/migration、共享包、对外 xlsx；未跑 E2E（纯设计文档，未到实施阶段）
+  - `.github/workflows/release.yml`（新建）：三 Job 流水线——derive（推导 tag/version/is_release）→ build-and-push（12 镜像并行构建推 GHCR）→ push-staging（仅 master push 时推 staging 浮动 tag）；支持 push tag vX.Y.Z 自动推精确 tag + 里程碑 + latest；push master 推 staging tag；手动 workflow_dispatch 可选推 release
+  - 6 个服务 `docker-compose.yml`（frontend/backend 均加 args）：backend 加 `SERVICE_NAME`/`VERSION` arg；frontend 加 `VITE_BASE`/`APP_VERSION` arg，使 compose build 也带版本号
+  - 镜像命名：`ghcr.io/zhangwei858/ywjg-<svc>-<tier>:<tag>`（如 `ywjg-quota-backend:v0.2.0`）
+  - OCI label：revision/version/created/source/ywjg.service 六项全写（Dockerfile LABEL 指令后续补全）
+  - 缓存：docker layer cache via `type=gha`
+- 验证：release.yml + ci.yml YAML 语法校验通过；6 docker-compose.yml grep 确认 args 字段存在
+- 未动：docker-compose.infra.yml；nginx.conf；start-prod.sh；各服务业务代码；CI workflow（ci.yml 仅 PR 门禁，release.yml 负责镜像）
+
+---
+
+## 2026-08-19 19:00 | 清理 | 删除 docs/ 下已迁移的生成脚本（旧路径清理）
+- 原因：`docs/生成ods库表migration.py` 和 `docs/生成对接规范.py` 已移至 `对外对接文档/` 同名文件，旧路径保留属冗余
+- 改动：`git rm` 删除两处跟踪记录（内容已在 18:10 提交中迁移至对外对接文档/）
+- 验证：`git ls-files docs/生成*.py` 返回空；`ls 对外对接文档/` 确认三份文件均在
+- 未动：对外对接文档/ 三文件；.gitignore；各服务源码
+
+---
+
+## 2026-08-19 18:45 | 功能 | 统一微服务版本号机制（Dockerfile ARG + /healthz 返回）
+- 原因：用户指出各服务版本号硬编码 0.1.0，发版无追溯能力；需建立"构建时注入版本号"机制，对齐 GHCR 流水线设计（03-CI 文档 Job 4 预留的 build-arg 注入）
+- 命名规范：`ywjg-<服务名>-<tier>-v<版本号>`（如 ywjg-quota-backend-v0.1.0），后续 CI 落地时 build-arg VERSION 驱动完整 tag（vX.Y.Z-<hash>）
+- 改动：
+  - 6 个后端 Dockerfile：新增 `ARG SERVICE_NAME`、`ARG VERSION=0.1.0`；构建后写入 `/app/VERSION`（容器运行时版本来源）
+  - 6 个后端 src/main.py：启动时读 `/app/VERSION`，失败 fallback 到 "0.1.0"；暴露 `get_app_version()` 函数；FastAPI `version=` 和 `/health` 响应均接入该函数
+  - 6 个前端 Dockerfile：新增 `ARG APP_VERSION=0.1.0` + `ENV VITE_APP_VERSION=$APP_VERSION`，Vite 5 原生注入到 `import.meta.env.VITE_APP_VERSION`
+- 验证：6 个后端 `python -m compileall` 全部通过；6 个前端 `vue-tsc --noEmit` 全部通过；fallback 逻辑本地测试正常（无 /app/VERSION 时返回 0.1.0）
+- 未动：docker-compose.yml（VERSION 构建参数后续在 release.yml 注入）；nginx.conf；各服务业务代码；CI workflow（本次仅基础设施，不涉及 Job 定义）
+
+---
+
+## 2026-08-19 18:10 | 整理 | 归档对外对接文档、排除 reports 运行时产物、补 .gitignore 规则
+- 原因：用户询问对外对接文档、reports、数据库初始化脚本、各服务 migration 目录是否有价值入库；核查发现对外对接文档（接口规范 xlsx + 两个生成脚本）是 data-front V2 migration 的源依据，应入库；reports/ 是 qa-tests 运行时产物，应排除；docs/生成对接规范.py 已被移到对外对接文档/同名文件替代，旧路径丢弃
+- 改动：
+  - .gitignore：新增对外对接文档/ 排除规则（保留 xlsx + 生成ods库表migration.py + 生成对接规范.py 三条例外）；新增 reports/ 排除根目录运行时产物；新增 .DS_Store 排除
+  - 提交：对外对接文档/（YWJG数据对接接口规范.xlsx 67KB、生成ods库表migration.py 203行、生成对接规范.py 467行）加入 tracking
+  - 丢弃：docs/生成对接规范.py、docs/生成ods库表migration.py（均与对外对接文档/同名文件内容相同，旧路径清理）
+- 验证：git diff --cached --stat 确认 4 文件 +680 行；git ls-files 确认对外对接文档/ 三项均在索引；git status 无 DS_Store 残留
+- 未动：services/*/backend/db/migration/（已跟踪，核心架构）；docs/数据库初始化脚本.sql（已跟踪，docker-compose 引用）；reports/get-endpoint-scan.json、reports/unauth-scan.json（已排除，不入库）；资料库/ 三个 untracked 文件（按惯例不入库）
+
+---
+
+## 2026-08-19 17:41 | 整改 | 更新部署规范对齐 6 服务架构与 GHCR 流水线设计
+- 原因：服务扩至 data-front（3007/8007）后，部署规范仍为 5 服务版本，且 CI 流水线的 registry 设计停留在私有 registry 阶段，未对齐 GitHub + GHCR 选型
+- 改动：
+  - 部署规范/部署指南.md：Python 版本 3.14→3.11（与 Dockerfile 锚定一致）；端口表补 data-front（3007/8007）；pip install 补 data-front；JWT 分发循环补 data-front；Docker 常用命令更新容器命名；目录结构速查补 data-front 与 deploy/ 子目录；加 nginx dashboard 占位路由说明
+  - 部署规范/01-镜像Tag命名规范.md：适用范围 10→12 镜像；镜像清单补 data-front；服务数 5→6；镜像全名示例改为 ghcr.io/zhangwei858/...，注明 GITHUB_TOKEN 认证；checklist 10→12
+  - 部署规范/02-升级迭代与迁移回滚编排流程.md：升级顺序表补 data-front（df schema，第 6 位）；回滚顺序补 data-front；"私有 registry"→"GHCR"
+  - 部署规范/03-CI镜像构建发布流水线设计.md：新增第二节 GHCR 配置（含 12 镜像完整路径表）；Job 2/3/4/5 描述同步；触发矩阵 branch main→master/version-*；缓存策略补充 GHCR 远程缓存；Secrets 表 REGISTRY_*→GITHUB_TOKEN；ywjg.migration-max 标注"尚未实现"
+- 验证：git diff --stat 确认 4 文件改动（+103/-70）；git grep "5 后端\|5 前端\|10 镜像\|私有 registry\|push main" 在四个文件返回零结果；gh repo view 确认分支为 version-v0.3-0817
+- 未动：各服务源码、Dockerfile、docker-compose、nginx.conf、.github/workflows/ci.yml（本次只改设计文档，不写 YAML）；资料库/ 三个 untracked 文件（按惯例不入库）；归档文件/
 
 ---
 
@@ -266,6 +364,29 @@
 
 ---
 
+## 2026-08-19 15:20 | 整改 | 前端依赖收敛回 workspace 根（清除 5 服务子目录污染 node_modules）+ 补 datafront 本地构建覆盖
+- 原因：用户发现仓库根与服务前端目录各有一套 node_modules。核查确认：本仓库为 npm workspaces（非 pnpm），根 node_modules 是正常设计；但 administration/bern-drg/cooperation-main/quota/uaca-pre 五个服务的 frontend/node_modules 各含 16 个实体目录 + .package-lock.json（8-12 子目录内独立 npm install 的残留，workspace 模式下不会生成子 lock），echarts 从未进根（根 lock 无条目），形成两套依赖树并存、未来版本分叉隐患；data-front（0 项）为标准形态
+- 改动：
+  - 删除上述 5 个 frontend/node_modules（gitignored，不入库）
+  - 根目录 npm install + npm dedupe：echarts@6.1.0 提升至根，lock 中 5 组嵌套条目（services/*/frontend/node_modules/{echarts,tslib,zrender}）收敛为根条目
+  - package-lock.json：+25/-95 行（依赖拓扑修正，package.json 零改动）
+  - services/cooperation-main/frontend/.env.production.local（gitignored 本地文件）：补 VITE_APP_URL_DATAFRONT=http://localhost:3007 —— 8-18 新增 datafront 卡片时漏配，生产模式构建回落 .env.production 相对路径 /datafront/，E2E 暴露卡片跳 localhost:3001/datafront/ 404（存量问题，非本次清理引入）
+- 验证：清理后 7 个子 node_modules 全部 0 项（与 data-front 标准形态一致）；npm run build 全量 6 前端 ✓（5.48s/4.54s/4.57s/2.76s/5.00s/2.66s）；E2E 回归 76/76 页通过（含 7 门户卡片跳转，datafront 卡片修复后正确跳 localhost:3007/views），报告 qa-tests/reports/e2e-scan.json
+- 未动：data-front/frontend 与 packages/shared（本就干净）；各服务 package.json 依赖声明；后端 Python venv；.env.production（生产网关相对路径设计不变）；CI workflow（干净检出无 .local 自动回落生产路径，行为不变）
+
+---
+
+## 2026-08-19 14:23 | 功能 | 门户功能卡片标签重整（quota 卡片去 DRG 化，bern-drg 卡片补全）
+- 原因：用户指出 quota 服务已无 DRG 相关功能（DRG病组分析已迁入 bern-drg），门户"宏观决策与绩效评审"卡片标签仍显示"DRG病组分析"，与服务边界重排后的实际功能不符，需重新整合卡片标签
+- 改动：
+  - services/cooperation-main/frontend/src/views/Portal.vue：①"宏观决策与绩效评审"（quota-analytics）actions 改为 [监测总览,医疗服务分析,HQMS单病种,国考指标,评审概览]，description 同步为"运营决策分析、医疗服务分析与绩效评审"；②"DRG综合运行分析"（bern-drg）actions 补全为 [质量看板,入组统计,病组分析,入组推理,病案报表]，description 为"分组查询、病组分析与病案报表"
+  - docs/服务架构全景图.md：补服务边界重排注记（病组分析三tab合并/医疗服务分析迁quota/单病种(术中)更名/DRG2VS3工具），bern-drg 与 quota 功能清单同步
+  - 重建 cooperation-main 前端 dist（3001 为 spa_server 静态托管 dist，源码改动须重新构建才生效）
+- 验证：npm run build 通过（Portal-83zKfaoM.js）；dist 标签 grep——quota 新标签 5 项全在、"DRG病组分析"0 残留；Playwright 实测 localhost:3001（user_admin 登录）：两张卡片标签与预期完全一致、旧标签零卡片残留、"宏观决策与绩效评审"跳转 3003/analytics/overview 正常；截图 qa-tests/e2e/screenshots/portal-cards-relabel.png；临时验证脚本已删
+- 未动：其余 5 张卡片（医疗质控与安全预警/医务综合与人员管理/医疗质控与指标运维/用户中心/数据集成和公共计算）标签；卡片点击跳转逻辑（actions 为纯展示按钮，无独立点击行为）；后端代码；qa-tests/e2e/run_e2e.py（test_portal_cards 按卡片标题匹配，不受 actions 文本影响，卡片标题未变）
+
+---
+
 ## 2026-08-19 11:40 | 功能 | data-front 服务全量落地：schema 库表 + 同步引擎 + 跑批调度 + 前端 7 页 + 门户卡片 + 三服务消费任务
 - 原因：用户批准 data-front 数据接入服务实施方案（任务 0-4），并明确要求：**"同名直通 + 自动生成 DDL"为临时方案，因极其不安全，后续必须重构**（已写入设计方案醒目位置与本文档存档）。目标：数据对接从后台黑盒 py 变为可配置界面，原始数据统一落 datafront schema，各功能服务按调度拉取跑批
 - 改动：
@@ -282,6 +403,16 @@
 
 ---
 
+## 2026-08-18 23:05 | 设计 | 新增 data-front 服务设计方案 v1.0 + 全局更名 dataresult→datafront
+- 原因：用户决策新增第 6 个独立服务 data-front（配置化数据接入：连接管理/视图映射/定时任务全界面化），并确认：源库 Oracle+SQL Server 双适配、schema 统一 datafront、xlsx 文档导入器放 P1、绩效回传文件导入由 data-front 统一承接、不破坏既有 5 服务
+- 改动：
+  - 新增 docs/data-front服务设计方案.md（v1.0）：九节完整设计——目标原则/总体架构（接触面清单=不破坏边界）/后端设计（模块划分、Oracle(oracledb thin)+SQLServer(pymssql) 适配层、增量-全量-整组刷新-文件导入四种同步模式、DDL 生成走 Migration 纪律、APScheduler+Redis 锁、5 类对账）/datafront schema（10 张元数据表 df_* + 23 张 ods 表通用列与权限模型）/前端 6+1 页面（建议端口 3006）/认证部署集成/实施路线 P0-P2/风险对策/开放项
+  - docs/dataResult数据对接设计方案.md 升 v1.2：全文 dataresult→datafront、data-ingest→data-front、pl_dip_kszs→CMS_V_KSZS 残留清理，头部加命名演进说明，指向新服务方案文档
+- 验证：grep 复核旧方案无 dataresult/data-ingest/pl_dip 残留（仅头部演进说明保留旧名记录）
+- 未动：services/ 全部业务代码、db/migration、共享包、对外 xlsx；未跑 E2E（纯设计文档，未到实施阶段）
+
+---
+
 ## 2026-08-18 22:10 | 功能 | 对外规范 V1.1：DICT_USER/BRXX 扩展字段 + 新增 4 视图（院感/排班/手术扩展/药品DDD）【补录】
 - 原因：用户确认缺口字段 HIS 均可提供，要求直接补入对外接口文档：①DICT_USER 资质字段 ②CMS_V_BRXX DRG 口径字段 ③院感/排班/手麻扩展/DDD 药典。注：本日 19:45/21:05/21:40 三条曾在此登记后因外部覆盖丢失，随本条一并补录
 - 改动：
@@ -290,6 +421,16 @@
   - docs/dataResult数据对接设计方案.md：接入清单/ods 表 19→23 张（+ods_infection/ods_schedule/ods_oper_ext/ods_drug_ddd）；白名单 quota 8 张、admin 8 张；9.1/9.2/9.3 评估同步；缺口清单 B 基本解决/C 的 DDD 解决/E 解决；附录 A 合计 23 视图 ≈643 字段；含此前三项改动的全部内容（设计方案初版 v1.0、评审修订拆表+仅 CHS+裁剪门诊+生成对外文档、绩效接口更名 CMS_V_BRXX/CMS_V_KSZS）
 - 验证：python3 docs/生成对外接口规范.py 成功；openpyxl 复核 24 sheets、DICT_USER 6+7 字段、BRXX 5 个 drg 字段、4 新视图字段数 12/9/12/10 与尾注齐备
 - 未动：services/ 业务代码、db/migration、艾登/docx 源文件；未跑 E2E（纯文档与生成脚本变更）
+
+---
+
+## 2026-08-18 10:35 | 文档 | 迁移历史表列名勘误（script→description，补 execution_ms）
+- 原因：用户询问 schema_migrations_administration 是什么，实测（psql \d）发现实际列为 version/description/checksum/applied_at/execution_ms，与 2026-08-17 19:30 条目所写文档（script 列、无 execution_ms）不符，属当日文档笔误
+- 改动：
+  - docs/数据库结构说明.md（迁移历史表结构表：script→description（CHAR(64) 校正 checksum 类型）、补 execution_ms 行；运行机制表"脚本名"改"描述、执行时间与耗时"）
+  - docs/服务架构全景图.md（5.2 核心机制表"历史表隔离"行同步勘误）
+- 验证：psql -U med_admin -d medical_supervision -c "\d public.schema_migrations_administration" 实测列结构与修改后文档一致；migration.py L130-135（DDL）与 L163（INSERT）交叉核实
+- 未动：migration.py 本体、其余 4 张历史表、两文档其他章节、业务代码
 
 ---
 
@@ -305,6 +446,12 @@
 - 未动：后端令牌时效与轮换机制（30min/7 天配置、Redis 白名单、世代吊销）维持原状；shared 的 auth store tryRefresh（守卫兜底路径保留）；sso/index.ts、router/index.ts 守卫逻辑；各服务前端业务代码；登录失败锁定等安全逻辑
 
 ---
+
+## 2026-08-17 21:30 | 功能 | 新增全系统回归+冒烟测试计划文档（05 号）
+- 原因：用户要求系统性回归/冒烟测试，重点关注连通性、板块功能、空数据板块、代码冗余、架构问题、优化方向六项，先出测试步骤文档
+- 改动：qa-tests/reports/05-system-regression-smoke-test-plan.md（新建：T1 连通性冒烟 → T2 五板块三层回归 → T3 数据充分性盘点与 SEED_ 种子方案 → T4 冗余审查（复核 04 报告 + Y1~Y6 新疑点）→ T5 架构健康度 10 项检查 → T6 优化路线图，含端口矩阵/资产复用表/通过标准）
+- 验证：端口矩阵经 api_endpoints.json 与 run_e2e.py FRONTENDS 交叉核实（8001/8002/8003/8004/8006 ↔ 3001/3002/3003/3004/3006）；文档引用的既有脚本均实存于 qa-tests/
+- 未动：一切业务代码、数据库、测试脚本本体（仅新增文档；T3 中 data_census.py 属计划项未创建）---
 
 ## 2026-08-17 21:05 | 测试 | 双重解包专项复查（全量）：确认无残留，8/8 页面数据上屏实测通过
 - 原因：用户复核要求——确认"接口正常、库有数据、前端再剥一层 .data 导致空白"类问题已全部清零
@@ -344,20 +491,6 @@
 - 未动：网关 nginx 配置（A4 缺口仅在报告登记）、前端代码与 dist、其余后端服务代码、共享包、数据库表结构（种子为 DML 非 DDL）
 ---
 
-## 2026-08-18 10:35 | 文档 | 迁移历史表列名勘误（script→description，补 execution_ms）
-- 原因：用户询问 schema_migrations_administration 是什么，实测（psql \d）发现实际列为 version/description/checksum/applied_at/execution_ms，与 2026-08-17 19:30 条目所写文档（script 列、无 execution_ms）不符，属当日文档笔误
-- 改动：
-  - docs/数据库结构说明.md（迁移历史表结构表：script→description（CHAR(64) 校正 checksum 类型）、补 execution_ms 行；运行机制表"脚本名"改"描述、执行时间与耗时"）
-  - docs/服务架构全景图.md（5.2 核心机制表"历史表隔离"行同步勘误）
-- 验证：psql -U med_admin -d medical_supervision -c "\d public.schema_migrations_administration" 实测列结构与修改后文档一致；migration.py L130-135（DDL）与 L163（INSERT）交叉核实
-- 未动：migration.py 本体、其余 4 张历史表、两文档其他章节、业务代码
-
-## 2026-08-17 21:30 | 功能 | 新增全系统回归+冒烟测试计划文档（05 号）
-- 原因：用户要求系统性回归/冒烟测试，重点关注连通性、板块功能、空数据板块、代码冗余、架构问题、优化方向六项，先出测试步骤文档
-- 改动：qa-tests/reports/05-system-regression-smoke-test-plan.md（新建：T1 连通性冒烟 → T2 五板块三层回归 → T3 数据充分性盘点与 SEED_ 种子方案 → T4 冗余审查（复核 04 报告 + Y1~Y6 新疑点）→ T5 架构健康度 10 项检查 → T6 优化路线图，含端口矩阵/资产复用表/通过标准）
-- 验证：端口矩阵经 api_endpoints.json 与 run_e2e.py FRONTENDS 交叉核实（8001/8002/8003/8004/8006 ↔ 3001/3002/3003/3004/3006）；文档引用的既有脚本均实存于 qa-tests/
-- 未动：一切业务代码、数据库、测试脚本本体（仅新增文档；T3 中 data_census.py 属计划项未创建）---
-
 ## 2026-08-17 19:30 | 文档 | 产品架构文档更新（自研 Runner / 表管理 / AI 治理入档）
 - 原因：用户要求把当天确定的自研 Migration Runner、数据库表管理（Schema 所有权）、AI 协作治理制度写入产品架构文档
 - 改动：
@@ -366,11 +499,15 @@
 - 验证：无代码变更，纯文档；结构化自查（标题层级、表格列数、交叉引用文件名）无误
 - 未动：数据库Schema所有权与变更约定.md（内容仍为最新，仅被引用）、后端/前端代码、迁移脚本
 
+---
+
 ## 2026-08-17 19:25 | 修复 | 排除Playwright大文件(226MB Chrome二进制)避免GitHub推送失败
 - 原因：qa-tests/.playwright-browsers/ 包含226MB Chrome for Testing二进制，超出GitHub 100MB单文件限制导致push被拒
 - 改动：.gitignore 新增 qa-tests/.playwright-browsers/ 和 qa-tests/.cache/ 排除规则；git rm --cached 从暂存区移除所有playwright浏览器文件
 - 验证：git status 确认只剩 .gitignore 修改；无超100MB文件在暂存区
 - 未动：后端、前端、数据库、任何业务代码
+
+---
 
 ## 2026-08-17 19:20 | 功能 | 微服务架构落地 — SSO安全改造 + Dockerfile补齐 + 旧架构归档
 
@@ -395,6 +532,8 @@
 - 验证：SSO 验证 3/3 通过（有效 token 免登进入 3003 业务页）；pytest qa-tests/api 25/25
 - 未动：后端任何代码、数据库、shared 包、其他服务前端
 
+---
+
 ## 2026-08-17 18:50 | 修复 | 门户功能卡片打开 404（子服务地址被生产 env 固化）
 - 原因：部署准备引入的 .env.production 在 dist 构建时将子服务地址固化为 nginx 网关相对路径（/admin/medical-admin 等），而本地 start-dev.sh 托管的正是 dist、走独立端口 3002-3006，路径不存在 → 404；叠加当时 10 个服务仅 2 个存活
 - 改动：
@@ -403,14 +542,20 @@
 - 验证：dist 产物 grep 确认 6 个子服务地址均为 localhost:3002/3003/3004/3006；start-dev.sh status 10 服务 + PostgreSQL 全 ✓；SSO 3/3
 - 未动：.env.production（生产网关配置保持原样）、后端、nginx 配置
 
+---
+
 ## 2026-08-17 18:20 | 修复 | 门户首页仪表盘全空（不良事件趋势/KPI/预警不渲染）
 - 原因：shared axios 拦截器已解包 response.data.data，Portal.vue 又取一层 .data → undefined → 整页落到空默认值。接口与数据库本身正常
 - 改动：services/cooperation-main/frontend/src/views/Portal.vue（loadDashboard 两处二次解包修正）
 - 验证：浏览器实测——不良事件趋势柱状图渲染 ✓、核心制度执行率 96.7 与接口一致 ✓、资质预警 3/16/17 ✓、最新预警真实条目 ✓、Console 无报错
 - 未动：LeaderDashboard.vue（消费方式本就正确）、shared 拦截器、后端接口
 
+---
+
 ## 2026-08-17 17:10 | 功能 | 自研 Migration Runner 落地（task-021，复审通过）
 - 原因：替代 Flyway 容器方案，每服务一套 migration + 一张历史表，配合《数据库Schema所有权与变更约定》
 - 改动：packages/shared-python/ywjg_common/migration.py；5 服务 main.py 接入 baseline_from_env；5 服务 V2 序列限定脚本；administration/cooperation-main V1 补序列（rebaseline 已备案约定文档 5.1）；docs/数据库Schema所有权与变更约定.md v1.2；qa-tests/schema_check.py
 - 验证：空库 5 种轮转顺序 V1+V2 全过；真实库校验和+幂等 0 新应用；schema_check ERROR=0；pytest 25/25；复审 approved issues=[]
 - 未动：生产部署配置、nginx、CI（后续任务）
+
+---

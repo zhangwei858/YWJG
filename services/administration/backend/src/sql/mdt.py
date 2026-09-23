@@ -11,8 +11,8 @@ SELECT c.id, c.mdt_no, c.title, c.disease_diag,
        c.scheduled_time, c.location, c.status,
        c.created_at
 FROM t_admin_mdt c
-LEFT JOIN department d ON c.apply_dept_id = d.id AND d.is_deleted = 0
-LEFT JOIN sys_user u ON c.applicant_id = u.id
+LEFT JOIN `public`.`department` d ON c.apply_dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u ON c.applicant_id = u.id
 WHERE c.is_deleted = 0
 """
 
@@ -30,8 +30,8 @@ SELECT c.id, c.mdt_no, c.title, c.disease_diag,
        c.created_by, c.updated_by,
        c.created_at, c.updated_at
 FROM t_admin_mdt c
-LEFT JOIN department d ON c.apply_dept_id = d.id AND d.is_deleted = 0
-LEFT JOIN sys_user u ON c.applicant_id = u.id
+LEFT JOIN `public`.`department` d ON c.apply_dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u ON c.applicant_id = u.id
 WHERE c.id = $1 AND c.is_deleted = 0
 """
 
@@ -42,7 +42,7 @@ SELECT m.id, m.mdt_consultation_id, m.physician_id,
        m.role, m.opinions, m.confirmed_at, m.created_at
 FROM t_admin_mdt_member m
 LEFT JOIN t_admin_physician p ON m.physician_id = p.id AND p.is_deleted = 0
-LEFT JOIN department md ON m.dept_id = md.id AND md.is_deleted = 0
+LEFT JOIN `public`.`department` md ON m.dept_id = md.id AND md.is_deleted = 0
 WHERE m.mdt_consultation_id = $1 AND m.is_deleted = 0
 ORDER BY m.created_at
 """
@@ -52,7 +52,7 @@ ORDER BY m.created_at
 # =====================================================
 MDT_FILTER_STATUS = " AND c.status = $%d "
 MDT_FILTER_DEPT = " AND c.apply_dept_id = $%d "
-MDT_FILTER_KEYWORD = " AND (c.title ILIKE $%d OR c.disease_diag ILIKE $%d) "
+MDT_FILTER_KEYWORD = " AND (c.title LIKE $%d OR c.disease_diag LIKE $%d) "
 MDT_ORDER = " ORDER BY c.created_at DESC "
 MDT_LIMIT = " LIMIT $%d OFFSET $%d "
 
@@ -64,22 +64,19 @@ INSERT INTO t_admin_mdt (
     mdt_no, title, disease_diag, apply_dept_id, applicant_id,
     consult_purpose, scheduled_time, location, status, created_by
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9)
-RETURNING id, mdt_no
 """
 
 MDT_UPDATE = """
 UPDATE t_admin_mdt
-SET status = $2::smallint, conclusion = $3, follow_up_plan = $4,
+SET status = $2, conclusion = $3, follow_up_plan = $4,
     updated_by = $5, updated_at = NOW()
 WHERE id = $1 AND is_deleted = 0
-RETURNING id, mdt_no, status
 """
 
 MDT_MEMBER_INSERT = """
 INSERT INTO t_admin_mdt_member (
     mdt_consultation_id, physician_id, dept_id, role, opinions
 ) VALUES ($1, $2, $3, $4, $5)
-RETURNING id
 """
 
-MDT_GENERATE_NO = "SELECT fn_generate_mdt_no()"
+MDT_GENERATE_NO = "SELECT `public`.`fn_generate_mdt_no`()"

@@ -39,7 +39,7 @@ ASSESSMENT_OVERVIEW = """
 SELECT
     COUNT(i.id) AS total_indicators,
     SUM(CASE WHEN i.is_national_monitor = 1 THEN 1 ELSE 0 END) AS monitor_count,
-    ROUND(AVG(s.score)::numeric, 1) AS avg_score,
+    ROUND(AVG(s.score), 1) AS avg_score,
     SUM(CASE WHEN s.status = '优秀' THEN 1 ELSE 0 END) AS excellent,
     SUM(CASE WHEN s.status = '达标' THEN 1 ELSE 0 END) AS compliant,
     SUM(CASE WHEN s.status = '待改进' THEN 1 ELSE 0 END) AS need_improve,
@@ -58,7 +58,7 @@ SELECT
     i.dimension,
     COUNT(i.id) AS total,
     SUM(CASE WHEN i.is_national_monitor = 1 THEN 1 ELSE 0 END) AS monitor_count,
-    ROUND(AVG(s.score)::numeric, 1) AS avg_score,
+    ROUND(AVG(s.score), 1) AS avg_score,
     SUM(CASE WHEN s.status = '优秀' THEN 1 ELSE 0 END) AS excellent,
     SUM(CASE WHEN s.status = '达标' THEN 1 ELSE 0 END) AS compliant,
     SUM(CASE WHEN s.status = '待改进' THEN 1 ELSE 0 END) AS need_improve,
@@ -74,7 +74,7 @@ ORDER BY i.dimension
 ASSESSMENT_GRADE = """
 SELECT
     COUNT(i.id) AS total,
-    ROUND(AVG(s.score)::numeric, 1) AS avg_score,
+    ROUND(AVG(s.score), 1) AS avg_score,
     SUM(CASE WHEN s.status = '优秀' THEN 1 ELSE 0 END) AS excellent,
     SUM(CASE WHEN s.status = '达标' THEN 1 ELSE 0 END) AS compliant
 FROM t_quota_ph_ind i

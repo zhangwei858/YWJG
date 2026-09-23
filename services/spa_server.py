@@ -195,6 +195,16 @@ def main() -> None:
     os.chdir(directory)
     SPAServerHandler.directory = directory
     SPAServerHandler.extensions_map = mimetypes.types_map.copy()
+    # Windows 注册表常把 .js 映射为 text/plain，浏览器严格 MIME 校验会拒绝加载 ES module
+    SPAServerHandler.extensions_map.update({
+        ".js": "text/javascript",
+        ".mjs": "text/javascript",
+        ".css": "text/css",
+        ".html": "text/html",
+        ".json": "application/json",
+        ".svg": "image/svg+xml",
+        ".wasm": "application/wasm",
+    })
 
     server = HTTPServer((host, port), SPAServerHandler)
     print(f"SPA Server: http://{host}:{port}  (根目录: {directory})")

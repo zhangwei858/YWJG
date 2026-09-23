@@ -26,21 +26,22 @@ async def list_alerts(
     idx = 1
 
     if level:
-        where += f" AND level = ${idx}"
+        where += f" AND qa.level = ${idx}"
         args.append(level)
         idx += 1
     if status:
-        where += f" AND status = ${idx}"
+        where += f" AND qa.status = ${idx}"
         args.append(status)
         idx += 1
     if dept_id:
-        where += f" AND (department_id = ${idx} OR department_id IS NULL)"
+        where += f" AND (qa.department_id = ${idx} OR qa.department_id IS NULL)"
         args.append(dept_id)
         idx += 1
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM t_admin_qc_alert qa WHERE qa.is_deleted = 0",
+        f"SELECT COUNT(*) as c FROM t_admin_qc_alert qa {where}",
+        *args,
     )
     total = int(count_row[0]["c"]) if count_row else 0
 
@@ -53,8 +54,8 @@ async def list_alerts(
             qa.handler, qa.handled_at, qa.created_at,
             d.dept_name
         FROM t_admin_qc_alert qa
-        LEFT JOIN department d ON d.id = qa.department_id AND d.is_deleted = 0
-        WHERE qa.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON d.id = qa.department_id AND d.is_deleted = 0
+        {where}
         ORDER BY
             CASE qa.level WHEN '红色' THEN 1 WHEN '橙色' THEN 2 WHEN '黄色' THEN 3 END,
             qa.created_at DESC
@@ -78,15 +79,17 @@ async def handle_alert(
     alert_id: int,
     handler: str,
     status: str,
+    user_id: int,
 ) -> bool:
     """处理预警（更新处理人和状态）。"""
-    result = await db.fetch(
-        """
-        UPDATE t_admin_qc_alert
-        SET handler = $1, status = $2, handled_at = NOW()
-        WHERE id = $3 AND is_deleted = 0
-        RETURNING id
-        """,
-        handler, status, alert_id,
-    )
-    return bool(result)
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_qc_alert")
+        result = await conn.execute(
+            """
+            UPDATE t_admin_qc_alert
+            SET handler = $1, status = $2, handled_at = NOW()
+            WHERE id = $3 AND is_deleted = 0
+            """,
+            handler, status, alert_id,
+        )
+    return result != "UPDATE 0"

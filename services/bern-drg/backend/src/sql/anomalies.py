@@ -5,6 +5,8 @@ import logging
 
 from ..database import db as _db
 
+logger = logging.getLogger(__name__)
+
 # 异常类型枚举
 ANOMALY_TYPE_NAMES = {
     "misgroup": "错误入组",
@@ -72,13 +74,13 @@ async def list_anomalies(
             a.status,
             a.review_comment,
             a.created_at,
-            m.\"病案号\",
-            m.\"姓名\" AS patient_name,
-            m.\"性别\",
-            m.\"出院科别\",
-            m.\"出院主要诊断名称\",
-            m.\"实际住院（天）\" AS los_days,
-            m.\"住院总费用\" AS total_cost
+            m.`病案号`,
+            m.`姓名` AS patient_name,
+            m.`性别`,
+            m.`出院科别`,
+            m.`出院主要诊断名称`,
+            m.`实际住院（天）` AS los_days,
+            m.`住院总费用` AS total_cost
         FROM t_drg_anomaly a
         LEFT JOIN v_drg_mr_wide m ON m.id = a.record_id AND m.is_deleted = 0
         WHERE {where}
@@ -134,7 +136,7 @@ async def get_anomaly(anomaly_id: int) -> dict:
             u.real_name AS reviewer_name,
             a.reviewed_at
         FROM t_drg_anomaly a
-        LEFT JOIN sys_user u ON u.id = a.reviewer_id AND u.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u ON u.id = a.reviewer_id AND u.is_deleted = 0
         WHERE a.id = $1 AND a.is_deleted = 0
         """,
         anomaly_id,
@@ -147,23 +149,23 @@ async def get_anomaly(anomaly_id: int) -> dict:
         """
         SELECT
             m.id AS record_id,
-            \"病案号\",
-            \"姓名\" AS patient_name,
-            \"性别\",
-            \"年龄（岁）\" AS age,
-            \"出院科别\",
+            `病案号`,
+            `姓名` AS patient_name,
+            `性别`,
+            `年龄（岁）` AS age,
+            `出院科别`,
             d.dept_name,
-            \"出院主要诊断编码\",
-            \"出院主要诊断名称\",
-            \"主要手术操作名称\",
-            \"实际住院（天）\" AS los_days,
-            \"住院总费用\",
-            \"住院总费用其中自付金额\" AS self_pay,
-            \"入院时间\",
-            \"出院时间\",
-            \"主治医师\"
+            `出院主要诊断编码`,
+            `出院主要诊断名称`,
+            `主要手术操作名称`,
+            `实际住院（天）` AS los_days,
+            `住院总费用`,
+            `住院总费用其中自付金额` AS self_pay,
+            `入院时间`,
+            `出院时间`,
+            `主治医师`
         FROM v_drg_mr_wide m
-        LEFT JOIN t_drg_dept_dict d ON d.dept_code = m.\"出院科别\" AND d.is_deleted = 0
+        LEFT JOIN t_drg_dept_dict d ON d.dept_code = m.`出院科别` AND d.is_deleted = 0
         WHERE m.id = $1 AND m.is_deleted = 0
         """,
         row["record_id"],
@@ -175,7 +177,7 @@ async def get_anomaly(anomaly_id: int) -> dict:
         SELECT r.id, r.drg_code, r.anomaly_type, r.status, r.review_comment,
                r.reviewer_id, u.real_name AS reviewer_name, r.reviewed_at, r.created_at
         FROM t_drg_anomaly r
-        LEFT JOIN sys_user u ON u.id = r.reviewer_id AND u.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u ON u.id = r.reviewer_id AND u.is_deleted = 0
         WHERE r.record_id = $1 AND r.is_deleted = 0
         ORDER BY r.created_at DESC
         """,

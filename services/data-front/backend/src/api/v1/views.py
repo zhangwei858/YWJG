@@ -2,7 +2,7 @@
 
 TEMP 方案声明（用户 2026-08-18 确认为临时实现，后续必须重构）：
   "同名直通 + 自动生成 DDL" 仅作开荒期降低对接门槛用，安全边界依赖
-  列名白名单正则 + pg_catalog 存在性校验 + 参数绑定三重缓解，
+  列名白名单正则 + information_schema 存在性校验 + $n 占位符绑定三重缓解，
   重构方向见 docs/data-front服务设计方案.md 3.4 节。
 """
 from __future__ import annotations
@@ -138,11 +138,11 @@ async def discover_fields(
         (i + 1, f["name"], f["type"], f["name"], None, "direct", 0, 0, None)
         for i, f in enumerate(fields)
     ]
-    async with db.transaction():
-        await view_sql.replace_field_maps(db, view_def_id=view_id, rows=rows)
+    async with db.transaction() as conn:
+        await view_sql.replace_field_maps(conn, view_def_id=view_id, rows=rows)
         if v["status"] == "draft":
             await view_sql.update_view(
-                db, view_id=view_id, source_conn_id=v["source_conn_id"],
+                conn, view_id=view_id, source_conn_id=v["source_conn_id"],
                 source_object=v["source_object"], sync_mode=v["sync_mode"],
                 uniq_field=v["uniq_field"], relation_field=v["relation_field"],
                 watermark_field=v["watermark_field"], status="mapping",
@@ -174,8 +174,8 @@ async def replace_fields(
          m.transform_type, m.required_yn, m.pk_yn, m.remark)
         for m in maps
     ]
-    async with db.transaction():
-        await view_sql.replace_field_maps(db, view_def_id=view_id, rows=rows)
+    async with db.transaction() as conn:
+        await view_sql.replace_field_maps(conn, view_def_id=view_id, rows=rows)
     return success(message=f"已保存 {len(rows)} 列映射")
 
 
@@ -215,23 +215,26 @@ async def generate_ddl(
         f"-- TEMP 自动生成（同名直通）：视图 {v['view_code']} → {v['target_table']}",
         f"-- 生成后请落成 V{{n+1}}__xxx.sql 走 Migration Runner，禁止直接在库上执行",
         f"CREATE TABLE IF NOT EXISTS datafront.{v['target_table']} (",
-        "  _id BIGSERIAL PRIMARY KEY,",
-        "  org_id BIGINT NOT NULL DEFAULT 1,",
-        "  source_system VARCHAR(64),",
-        "  sync_batch_id BIGINT,",
-        "  synced_at TIMESTAMPTZ DEFAULT now(),",
-        "  is_revoked SMALLINT NOT NULL DEFAULT 0,",
+        "  `_id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,",
+        "  `org_id` BIGINT NOT NULL DEFAULT 1,",
+        "  `source_system` VARCHAR(64) NULL,",
+        "  `sync_batch_id` BIGINT NULL,",
+        "  `synced_at` DATETIME(3) NULL DEFAULT CURRENT_TIMESTAMP(3),",
+        "  `is_revoked` SMALLINT NOT NULL DEFAULT 0,",
     ]
-    for m in maps:
-        col = _safe_ident(m["target_column"], "target_column")
-        pg_t = _to_pg_type(m["source_type_raw"])
-        lines.append(f"  {col} {pg_t},")
+    cols = [(_safe_ident(m["target_column"], "target_column"),
+             _to_mysql_type(m["source_type_raw"])) for m in maps]
+    for col, mysql_t in cols:
+        lines.append(f"  `{col}` {mysql_t} NULL,")
     uniq = _safe_ident(v["uniq_field"], "uniq_field")
     if uniq:
-        lines.append(f"  UNIQUE (org_id, {uniq})")
+        # MySQL 不允许整列 TEXT 进索引：唯一键成员为 TEXT 时按 191 字符前缀建（utf8mb4 767 字节安全）
+        key = f"`{uniq}`(191)" if any(c == uniq and t == "TEXT" for c, t in cols) else f"`{uniq}`"
+        lines.append(f"  UNIQUE KEY (`org_id`, {key})")
     else:
         lines[-1] = lines[-1].rstrip(",")
-    lines.append(");")
+    lines.append(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci "
+                 "ROW_FORMAT=DYNAMIC;")
 
     ddl = "\n".join(lines)
     await db.execute(
@@ -244,19 +247,22 @@ async def generate_ddl(
     return success(data={"ddl": ddl}, message="DDL 草稿已生成并登记审计（TEMP）")
 
 
-def _to_pg_type(raw: str | None) -> str:
-    """源类型 → PG 类型（宽松归一，与 docs/生成ods库表migration.py 同规则简化版）。"""
+def _to_mysql_type(raw: str | None) -> str:
+    """源类型 → MySQL 类型（宽松归一，口径同 tools/mysql-migration/ddl_convert.py）。"""
     s = (raw or "").strip().lower()
     if not s:
-        return "text"
+        return "TEXT"
     if "date" in s or "timestamp" in s:
-        return "timestamptz"
+        return "DATETIME(3)"
     if re.match(r"^(?:number|numeric|decimal)\s*\(", s) or s in ("number",):
-        return "numeric"
+        # MySQL 的 DECIMAL 必须带精度：能取到就用源精度，否则按迁移工具口径 20,6
+        mnum = re.match(r"^(?:number|numeric|decimal)\s*\(\s*(\d+)(?:\s*,\s*(\d+))?\s*\)", s)
+        return f"DECIMAL({mnum.group(1)},{mnum.group(2) or 0})" if mnum else "DECIMAL(20,6)"
     if re.match(r"^(?:int|bigint|smallint)", s):
-        return "bigint"
+        return "BIGINT"
     m = re.match(r"^(?:var|nvar)?char2?\s*\(\s*(\d+)\s*\)?", s)
     if m:
         n = int(m.group(1))
-        return "text" if n < 1 or n > 60000 else f"varchar({min(n, 60000)})"
-    return "text"
+        # utf8mb4 下单列 VARCHAR 上限 16383 字符（65535 字节 / 4），超出落 TEXT
+        return "TEXT" if n < 1 or n > 16383 else f"VARCHAR({n})"
+    return "TEXT"

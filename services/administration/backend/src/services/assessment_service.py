@@ -19,16 +19,16 @@ TYPE_NAME_MAP = {"annual": "年度考核", "rotation": "轮转考核", "daily": 
 
 async def list_assessments(req: AssessmentQuery) -> dict:
     """分页查询考核记录列表。"""
-    where_parts = []
+    where_parts = ["a.is_deleted = 0"]
     args: list[Any] = []
     if req.physician_id is not None:
-        where_parts.append("a.physician_id = $%d")
         args.append(req.physician_id)
+        where_parts.append(f"a.physician_id = ${len(args)}")
     if req.assessment_type:
-        where_parts.append("a.assessment_type = $%d")
         args.append(req.assessment_type)
+        where_parts.append(f"a.assessment_type = ${len(args)}")
 
-    where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else "WHERE 1=1"
+    where_sql = "WHERE " + " AND ".join(where_parts)
     offset = (req.page - 1) * req.page_size
 
     total = await db.fetchval(sql_assessments.ASSESSMENT_COUNT % {"where": where_sql}, *args)
@@ -55,7 +55,8 @@ async def create_assessment(req: AssessmentCreate, user_id: int) -> dict:
         raise NotFoundError(f"医师ID {req.physician_id} 不存在")
 
     async with db.transaction() as conn:
-        row = await conn.fetchrow(
+        await db.set_user_context(conn, user_id, None, "t_admin_phys_assess")
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_phys_assess (
                 physician_id, assessment_type, assessment_period,
@@ -63,7 +64,6 @@ async def create_assessment(req: AssessmentCreate, user_id: int) -> dict:
                 research_score, ethics_score, overall_score,
                 assessment_result, comment, assessor_id, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-            RETURNING id
             """,
             req.physician_id, req.assessment_type, req.assessment_period,
             req.clinical_skills, req.medical_quality, req.teaching_score,
@@ -71,8 +71,8 @@ async def create_assessment(req: AssessmentCreate, user_id: int) -> dict:
             req.assessment_result, req.comment, user_id, user_id,
         )
     logger.info("创建医师考核: id=%s physician_id=%s type=%s operator=%s",
-                row["id"], req.physician_id, req.assessment_type, user_id)
-    return await get_assessment(row["id"])
+                new_id, req.physician_id, req.assessment_type, user_id)
+    return await get_assessment(new_id)
 
 
 async def get_assessment(assessment_id: int) -> dict:
@@ -90,8 +90,8 @@ async def get_assessment(assessment_id: int) -> dict:
             u_create.real_name AS created_by_name
         FROM t_admin_phys_assess a
         LEFT JOIN t_admin_physician p ON a.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN sys_user u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
-        LEFT JOIN sys_user u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
         WHERE a.id = $1 AND a.is_deleted = 0
         """,
         assessment_id,

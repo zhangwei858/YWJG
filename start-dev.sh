@@ -8,8 +8,16 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-VENV="$SCRIPT_DIR/services/.venv"
-PYTHON="$VENV/bin/python"
+# 仓库根的 .venv：Linux/macOS 在 bin/，Windows(Git Bash) 在 Scripts/
+VENV="$SCRIPT_DIR/.venv"
+if [ -x "$VENV/Scripts/python.exe" ]; then
+  PYTHON="$VENV/Scripts/python.exe"
+elif [ -x "$VENV/bin/python" ]; then
+  PYTHON="$VENV/bin/python"
+else
+  echo "[ERROR] 找不到 $VENV 虚拟环境（先 python -m venv .venv && 安装依赖）"
+  exit 1
+fi
 LOG_DIR="$SCRIPT_DIR/.logs/dev"
 PID_DIR="$SCRIPT_DIR/.pids/dev"
 
@@ -53,19 +61,37 @@ export JWT_PUBLIC_KEY_PATH="$(pwd)/.secrets.local/jwt-public.pem"
 
 cmd="${1:-start}"
 
+# 从 env.conf 取单个键（只 grep 不 source：口令里有 $ / 反引号时 source 会被 shell 展开）
+conf_get() { grep -E "^[[:space:]]*$1=" env.conf | tail -1 | cut -d= -f2- | tr -d '\r'; }
+
+# MySQL 连通性检查：mysqladmin 不在 PATH 时只告警，不把它当成"数据库挂了"
+db_check() {
+  local host port user pass
+  host="$(conf_get DB_HOST)"; port="$(conf_get DB_PORT)"
+  user="$(conf_get DB_USER)"; pass="$(conf_get DB_PASSWORD)"
+  if ! command -v mysqladmin >/dev/null 2>&1; then
+    echo "[WARN] 未安装 mysqladmin，跳过数据库连通性检查"
+    return 0
+  fi
+  MYSQL_PWD="$pass" mysqladmin ping -h "${host:-127.0.0.1}" -P "${port:-3306}" \
+    -u "${user:-root}" --silent >/dev/null 2>&1
+}
+
 case "$cmd" in
   start)
     echo "========================================"
     echo "  本地开发环境启动"
     echo "========================================"
 
-    # 1. 检查 PostgreSQL
-    if ! psql -U med_admin -d medical_supervision -c "SELECT 1" >/dev/null 2>&1; then
-      echo "[ERROR] PostgreSQL 连接失败（localhost:5432, user=med_admin, db=medical_supervision）"
-      echo "  请先启动 PostgreSQL: brew services start postgresql@16"
+    # 1. 检查 MySQL
+    if ! db_check; then
+      echo "[ERROR] MySQL 连接失败（$(conf_get DB_HOST):$(conf_get DB_PORT), user=$(conf_get DB_USER)）"
+      echo "  请先启动 MySQL：brew services start mysql@8.0"
+      echo "  或用基础设施容器：docker compose -f docker-compose.infra.yml up -d mysql"
+      echo "  新库还需落地基线：.venv/Scripts/python.exe tools/mysql-migration/apply_baselines.py"
       exit 1
     fi
-    echo "[OK] PostgreSQL 连接正常"
+    echo "[OK] MySQL 连接正常"
 
     # 2. 启动后端服务
     echo ""
@@ -115,7 +141,7 @@ case "$cmd" in
         data-front)       PROXY="/api/v1/df:http://localhost:8007" ;;
       esac
 
-      python3 "$SCRIPT_DIR/services/spa_server.py" "$port" "$DIST_DIR" --proxy $PROXY >"$log" 2>&1 &
+      "$PYTHON" "$SCRIPT_DIR/services/spa_server.py" "$port" "$DIST_DIR" --proxy $PROXY >"$log" 2>&1 &
       echo $! > "$pidfile"
       echo "  ✓ $name 前端 (port $port) PID=$!"
     done
@@ -174,7 +200,7 @@ case "$cmd" in
     done
     # 3. 清理 spa_server 和 run.py 残留
     pkill -f "spa_server.py" 2>/dev/null || true
-    pkill -f "services/.venv/bin/python.*run.py" 2>/dev/null || true
+    pkill -f "$VENV/.*/python.*run\.py" 2>/dev/null || true
     echo "全部停止"
     ;;
 
@@ -217,11 +243,11 @@ case "$cmd" in
       fi
     done
     echo ""
-    # PostgreSQL
-    if psql -U med_admin -d medical_supervision -c "SELECT 1" >/dev/null 2>&1; then
-      echo "  ✓ PostgreSQL  localhost:5432"
+    # MySQL
+    if db_check; then
+      echo "  ✓ MySQL  $(conf_get DB_HOST):$(conf_get DB_PORT)"
     else
-      echo "  ✗ PostgreSQL  localhost:5432 (未连接)"
+      echo "  ✗ MySQL  $(conf_get DB_HOST):$(conf_get DB_PORT) (未连接)"
     fi
     echo "========================================"
     ;;

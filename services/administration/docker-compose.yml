@@ -18,7 +18,7 @@ services:
       SERVICE_PORT: 8004
     volumes:
       - ./secrets:/app/secrets:ro
-    # 注：postgresql/redis 在 docker-compose.infra.yml（独立 compose 项目），
+    # 注：mysql/redis 在 docker-compose.infra.yml（独立 compose 项目），
     # 跨文件 depends_on 无效；请先启动 infra，本服务重启策略会自动重试直至就绪
     restart: unless-stopped
     networks:

@@ -76,7 +76,7 @@ async def list_users(
     args: list[Any] = []
     idx = 1
     if keyword:
-        where.append(f"(u.username ILIKE ${idx} OR u.real_name ILIKE ${idx})")
+        where.append(f"(u.username LIKE ${idx} OR u.real_name LIKE ${idx})")
         args.append(f"%{keyword}%")
         idx += 1
     if role_id:

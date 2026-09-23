@@ -1,11 +1,11 @@
-"""共享数据库迁移 Runner（自研，Flyway 模式）。
+"""共享数据库迁移 Runner（自研，Flyway 模式，MySQL 8.0）。
 
 约定（见 docs/数据库Schema所有权与变更约定.md）：
 - 每个服务一套脚本目录：services/<svc>/backend/db/migration/
 - 脚本命名：V<版本号>__<描述>.sql（双下划线），版本号为正整数，按数值升序执行
-- 每个服务一张历史表：schema_migrations_<service>，记录版本/校验和/耗时
+- 每个服务一张历史表：public.schema_migrations_<service>，记录版本/校验和/耗时
 - 已应用脚本内容被修改（校验和不匹配）→ 启动失败，防止环境间结构漂移
-- 多服务并发启动通过全局 advisory lock 串行化（跨服务可能变更共享 public 表）
+- 多服务并发启动通过 GET_LOCK 串行化（跨服务可能变更共享 public 库）
 
 用法（FastAPI lifespan 中，db 连接池建立之前调用）：
 
@@ -16,6 +16,12 @@
 
     await migration.run("quota", Path("db/migration"), baseline_version=1)
     # 登记 <=1 的版本为已应用，不实际执行；仅 >1 的版本正常执行
+
+与 PostgreSQL 版的行为差异（MySQL 语义决定，不是缺陷）：
+- **DDL 在 MySQL 中隐式提交**，脚本无法整体回滚；失败即中断启动，人工修复后重跑
+  （脚本必须幂等：CREATE TABLE IF NOT EXISTS / CREATE OR REPLACE / DROP-then-CREATE）。
+- 脚本内可写 `DELIMITER //` 指令来包裹存储过程/触发器体，Runner 自带切分器识别。
+- 一域一库：脚本必须显式写 `库名`.`表名`（或 USE），Runner 会先确保域库存在。
 """
 from __future__ import annotations
 
@@ -23,18 +29,25 @@ import hashlib
 import logging
 import os
 import re
+import time
 from pathlib import Path
 
-import asyncpg
+import aiomysql
 
 from .config import get_settings
+from .database import connect_kwargs
+from .sqlbind import literal
 
 logger = logging.getLogger(__name__)
 
-# 全局迁移锁（跨服务串行）：bigint advisory lock key，取 "YWJG-MIG" 定值
-_ADVISORY_LOCK_KEY = 0x59574A47_4D4947
+# 全局迁移锁：跨服务串行（MySQL GET_LOCK 为会话级锁，连接断开自动释放）
+_LOCK_NAME = "ywjg_migration"
+_LOCK_TIMEOUT = 60
 
 _FILE_PATTERN = re.compile(r"^V(\d+)__(.+)\.sql$", re.IGNORECASE)
+# 客户端指令：DELIMITER 变更（Runner 自己切分，服务端不认这条）
+_DELIM_RE = re.compile("[ \t]*DELIMITER[ \t]+(\S+)[ \t]*(?:\r?\n|$)", re.IGNORECASE)
+_META_DB = "public"
 
 
 class MigrationError(RuntimeError):
@@ -57,20 +70,21 @@ def baseline_from_env(var: str = "MIGRATION_BASELINE") -> int | None:
 
 
 def _history_table(service: str) -> str:
-    return f"schema_migrations_{service.replace('-', '_')}"
+    return f"`{_META_DB}`.`schema_migrations_{service.replace('-', '_')}`"
 
 
 def discover(sql_dir: Path) -> list[tuple[int, str, Path]]:
     """扫描目录，返回 [(version, description, path)]，按版本升序。
 
     校验：目录必须存在；命名不合规 / 版本号重复 → 报错。
+    以 `_` 开头的 .sql 是转换工具留下的备查文件（如 _deferred_routines.sql），不执行。
     """
     if not sql_dir.is_dir():
         raise MigrationError(f"迁移目录不存在：{sql_dir}（每个服务必须持有 db/migration/）")
 
     found: dict[int, tuple[str, Path]] = {}
     for f in sorted(sql_dir.iterdir()):
-        if not f.is_file():
+        if not f.is_file() or f.suffix != ".sql" or f.name.startswith("_"):
             continue
         m = _FILE_PATTERN.match(f.name)
         if not m:
@@ -86,11 +100,78 @@ def _checksum(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-async def run(
-    service: str,
-    sql_dir: Path | str,
-    baseline_version: int | None = None,
-) -> list[int]:
+# --------------------------------------------------------------------------- 脚本切分
+def split_mysql_script(text: str) -> list[str]:
+    """按 DELIMITER 指令切分 SQL 脚本，识别字符串/反引号/注释，返回语句列表。
+
+    MySQL 客户端的 DELIMITER 是客户端指令而非服务端语法，aiomysql 一次只发一条语句，
+    因此必须由本切分器保证存储过程 / 触发器体内部分号不被误切。
+    """
+    stmts: list[str] = []
+    buf: list[str] = []
+    delim = ";"
+    i, n = 0, len(text)
+    while i < n:
+        # 行首 DELIMITER 指令
+        if not buf or not "".join(buf).strip():
+            m = _DELIM_RE.match(text, i)
+            if m:
+                delim = m.group(1)
+                i = m.end()
+                continue
+        c = text[i]
+        if c == "-" and text[i:i + 2] == "--" and (i + 2 >= n or text[i + 2] in " \t\r\n"):
+            nl = text.find("\n", i)
+            i = nl if nl != -1 else n
+            continue
+        if c == "#" or (c == "/" and text[i:i + 2] == "/*"):
+            if c == "#":
+                nl = text.find("\n", i)
+                i = nl if nl != -1 else n
+            else:
+                end = text.find("*/", i + 2)
+                i = (end + 2) if end != -1 else n
+            continue
+        if c in "'\"`":
+            j = _skip_quoted(text, i)
+            buf.append(text[i:j])
+            i = j
+            continue
+        if text.startswith(delim, i):
+            s = "".join(buf).strip()
+            if s:
+                stmts.append(s)
+            buf = []
+            i += len(delim)
+            continue
+        buf.append(c)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
+def _skip_quoted(s: str, i: int) -> int:
+    """从引号起始位扫到配对的结束引号，返回其后一位下标。"""
+    q = s[i]
+    j, n = i + 1, len(s)
+    while j < n:
+        if q != "`" and s[j] == "\\":
+            j += 2
+            continue
+        if s[j] == q:
+            if q == "'" and j + 1 < n and s[j + 1] == "'":
+                j += 2
+                continue
+            return j + 1
+        j += 1
+    return n
+
+
+# --------------------------------------------------------------------------- 执行
+async def run(service: str, sql_dir: Path | str,
+              baseline_version: int | None = None) -> list[int]:
     """执行迁移，返回本次实际应用的版本号列表。
 
     baseline_version：已有环境首次接入时，<= 该版本只登记不执行。
@@ -99,43 +180,60 @@ async def run(
     migrations = discover(sql_dir)
     settings = get_settings()
 
-    conn = await asyncpg.connect(
-        host=settings.db_host,
-        port=settings.db_port,
-        database=settings.db_name,
-        user=settings.db_user,
-        password=settings.db_password,
+    conn = await aiomysql.connect(
+        # 视图/触发器的 sql_mode 会被记进对象定义，迁移会话必须与服务会话同模式；
+        # 账号口令同样复用 connect_kwargs：配了 DB_DEFAULTS_FILE 就不经环境变量
+        **connect_kwargs(),
     )
     try:
-        # 全局锁：跨服务串行（pg_advisory_lock 为会话级锁，绑定本连接，
-        # 异常断开自动释放；unlock 在 finally 中显式执行）
-        await conn.execute("SELECT pg_advisory_lock($1)", _ADVISORY_LOCK_KEY)
+        await _ensure_domains(conn, settings.db_domains)
+        rows = await _execute(
+            conn, f"SELECT GET_LOCK('{_LOCK_NAME}', {int(_LOCK_TIMEOUT)}) AS ok", fetch=True)
+        if not rows or int(list(rows[0].values())[0]) != 1:
+            raise MigrationError(f"未取得迁移锁 {_LOCK_NAME}（超时 {_LOCK_TIMEOUT}s）")
         try:
-            applied = await _run_locked(conn, service, migrations, baseline_version)
+            return await _run_locked(conn, service, migrations, baseline_version)
         finally:
-            await conn.execute("SELECT pg_advisory_unlock($1)", _ADVISORY_LOCK_KEY)
-        return applied
+            await _execute(conn, f"SELECT RELEASE_LOCK('{_LOCK_NAME}')")
     finally:
-        await conn.close()
+        conn.close()
+
+
+async def _ensure_domains(conn, domains: list[str]) -> None:
+    """一域一库：MySQL 没有 search_path，域库必须先存在才能建表。"""
+    for db in domains:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", db):
+            raise MigrationError(f"非法库名：{db}")
+        await _execute(
+            conn,
+            f"CREATE DATABASE IF NOT EXISTS `{db}` "
+            "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+        )
+
+
+async def _execute(conn, sql: str, fetch: bool = False):
+    async with conn.cursor(aiomysql.DictCursor) as cur:
+        await cur.execute(sql)
+        return list(await cur.fetchall()) if fetch else None
 
 
 async def _run_locked(
-    conn: asyncpg.Connection,
+    conn: aiomysql.Connection,
     service: str,
     migrations: list[tuple[int, str, Path]],
     baseline_version: int | None,
 ) -> list[int]:
     table = _history_table(service)
-    await conn.execute(f"""
-        CREATE TABLE IF NOT EXISTS "{table}" (
-            version      INTEGER PRIMARY KEY,
-            description  TEXT NOT NULL,
+    await _execute(conn, f"""
+        CREATE TABLE IF NOT EXISTS {table} (
+            version      INT PRIMARY KEY,
+            description  VARCHAR(255) NOT NULL,
             checksum     CHAR(64) NOT NULL,
-            applied_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            execution_ms INTEGER
+            applied_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+            execution_ms INT NULL
         )
     """)
-    rows = await conn.fetch(f'SELECT version, checksum FROM "{table}"')
+    rows = await _execute(conn, f"SELECT version, checksum FROM {table}", fetch=True)
     applied_map: dict[int, str] = {r["version"]: r["checksum"] for r in rows}
 
     # 完整性校验：历史表记录的版本必须仍有对应文件且内容未变（防篡改/防误删）
@@ -153,40 +251,35 @@ async def _run_locked(
     for version, desc, path in migrations:
         text = path.read_text(encoding="utf-8")
         checksum = _checksum(text)
-
         if version in applied_map:
             continue
-
-        is_baseline = baseline_version is not None and version <= baseline_version
-        if is_baseline:
-            await conn.execute(
-                f'INSERT INTO "{table}" (version, description, checksum, execution_ms) '
-                f"VALUES ($1, $2, $3, NULL)",
-                version, desc, checksum,
+        if baseline_version is not None and version <= baseline_version:
+            await _execute(
+                conn,
+                f"INSERT INTO {table} (version, description, checksum, execution_ms) "
+                f"VALUES ({int(version)}, {_quote(desc)}, {_quote(checksum)}, NULL)",
             )
             logger.info("[%s] baseline 登记 V%d__%s（不执行）", service, version, desc)
             continue
 
-        import time
         started = time.monotonic()
-        try:
-            async with conn.transaction():
-                # asyncpg 无参数 execute 走简单查询协议，支持多语句脚本
-                await conn.execute(text)
-                await conn.execute(
-                    f'INSERT INTO "{table}" (version, description, checksum, execution_ms) '
-                    f"VALUES ($1, $2, $3, $4)",
-                    version, desc, checksum, 0,
-                )
-        except Exception as exc:
-            raise MigrationError(
-                f"[{service}] 迁移脚本执行失败：V{version}__{desc}（{path.name}）：{exc}") from exc
+        statements = split_mysql_script(text)
+        for idx, stmt in enumerate(statements, start=1):
+            try:
+                await _execute(conn, stmt)
+            except Exception as exc:
+                raise MigrationError(
+                    f"[{service}] V{version}__{desc} 第 {idx}/{len(statements)} 条语句失败："
+                    f"{exc}\n  SQL: {stmt[:300]}") from exc
         elapsed = int((time.monotonic() - started) * 1000)
-        # 事务内无法拿到真实耗时，事后补记（失败不影响正确性）
-        await conn.execute(
-            f'UPDATE "{table}" SET execution_ms=$1 WHERE version=$2', elapsed, version)
+        await _execute(
+            conn,
+            f"INSERT INTO {table} (version, description, checksum, execution_ms) "
+            f"VALUES ({int(version)}, {_quote(desc)}, {_quote(checksum)}, {int(elapsed)})",
+        )
         newly_applied.append(version)
-        logger.info("[%s] 已应用 V%d__%s（%dms）", service, version, desc, elapsed)
+        logger.info("[%s] 已应用 V%d__%s（%d 条语句，%dms）",
+                    service, version, desc, len(statements), elapsed)
 
     if not newly_applied:
         logger.info("[%s] 数据库结构已是最新（共 %d 个版本）", service, len(migrations))
@@ -194,3 +287,7 @@ async def _run_locked(
         logger.info("[%s] 迁移完成：新应用 %d 个版本 -> %s",
                     service, len(newly_applied), newly_applied)
     return newly_applied
+
+
+def _quote(s: str) -> str:
+    return literal(s)

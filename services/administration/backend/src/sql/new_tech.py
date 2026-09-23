@@ -7,7 +7,7 @@ SELECT t.id, t.apply_no, t.title, t.tech_category, t.apply_physician_id,
        p.name AS physician_name, d.dept_name
 FROM t_admin_new_tech t
 LEFT JOIN t_admin_physician p ON t.apply_physician_id = p.id AND p.is_deleted = 0
-LEFT JOIN department d ON t.dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`department` d ON t.dept_id = d.id AND d.is_deleted = 0
 WHERE t.is_deleted = 0
 %(where)s
 ORDER BY t.created_at DESC
@@ -28,11 +28,11 @@ SELECT t.*,
        u2.real_name AS approved_by_name
 FROM t_admin_new_tech t
 LEFT JOIN t_admin_physician p ON t.apply_physician_id = p.id AND p.is_deleted = 0
-LEFT JOIN department d ON t.dept_id = d.id AND d.is_deleted = 0
+LEFT JOIN `public`.`department` d ON t.dept_id = d.id AND d.is_deleted = 0
 LEFT JOIN (
-    SELECT id, real_name AS created_by_name FROM sys_user WHERE is_deleted = 0
+    SELECT id, real_name AS created_by_name FROM `public`.`sys_user` WHERE is_deleted = 0
 ) u ON t.created_by = u.id
-LEFT JOIN sys_user u2 ON t.approved_by = u2.id AND u2.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u2 ON t.approved_by = u2.id AND u2.is_deleted = 0
 WHERE t.id = $1 AND t.is_deleted = 0
 """
 

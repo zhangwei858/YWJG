@@ -32,23 +32,24 @@ async def list_analyses(
         idx += 1
     if dept_id:
         # 通过 t_drg_mr 关联查询有病例的 DRG 编码
-        dept_subq = f"(SELECT DISTINCT drg_code FROM t_drg_group g2 JOIN t_drg_mr m ON m.\"出院科别\" IS NOT NULL WHERE g2.drg_code = g.drg_code AND m.id = ANY (SELECT id FROM t_drg_mr WHERE \"出院科别\" = (SELECT dept_code FROM department WHERE id = ${idx} LIMIT 1) AND is_deleted = 0))"
+        dept_subq = f"(SELECT DISTINCT drg_code FROM t_drg_group g2 JOIN t_drg_mr m ON m.`出院科别` IS NOT NULL WHERE g2.drg_code = g.drg_code AND m.id IN (SELECT id FROM t_drg_mr WHERE `出院科别` = (SELECT dept_code FROM `public`.`department` WHERE id = ${idx} LIMIT 1) AND is_deleted = 0))"
         # 简化：直接按分析周期内病例最多的 DRG 匹配
         # 使用 subquery 方式获取该科室参与的 DRG
         dept_sub = await _db.fetchval(
-            "SELECT dept_code FROM department WHERE id = $1 AND is_deleted = 0",
+            "SELECT dept_code FROM `public`.`department` WHERE id = $1 AND is_deleted = 0",
             dept_id,
         )
         if dept_sub:
             drg_codes = await _db.fetch(
                 """
-                SELECT DISTINCT drg_code FROM t_drg_mr m
-                WHERE m.\"出院科别\" = $1 AND m.is_deleted = 0 AND m.drg_code IS NOT NULL
+                SELECT DISTINCT g.drg_code FROM t_drg_main g
+                JOIN t_drg_mr m ON g.record_id = m.id
+                WHERE m.`出院科别` = $1 AND m.is_deleted = 0 AND g.drg_code IS NOT NULL
                 """,
                 dept_sub,
             )
             if drg_codes:
-                placeholders = ",".join(f"${i + 1}" for i in range(len(drg_codes)))
+                placeholders = ",".join(f"${idx + i}" for i in range(len(drg_codes)))
                 conditions.append(f"g.drg_code IN ({placeholders})")
                 args.extend([dc["drg_code"] for dc in drg_codes])
                 idx += len(drg_codes)

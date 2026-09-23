@@ -36,13 +36,13 @@ async def create_mdt(title: str, disease_type: str | None, apply_dept_id: int,
         mdt_no = f"MDT{datetime.now().strftime('%Y%m%d%H%M%S%f')[:18]}"
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "mdt")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             sql.MDT_INSERT,
             mdt_no, title, disease_type, apply_dept_id, operator_id,
             apply_reason, planned_time, location, operator_id,
         )
-    logger.info("MDT申请: id=%s no=%s dept=%s applicant=%s", row["id"], mdt_no, apply_dept_id, operator_id)
-    return {"id": row["id"], "mdt_no": mdt_no, "status": 0, "status_name": STATUS_MAP[0]}
+    logger.info("MDT申请: id=%s no=%s dept=%s applicant=%s", new_id, mdt_no, apply_dept_id, operator_id)
+    return {"id": new_id, "mdt_no": mdt_no, "status": 0, "status_name": STATUS_MAP[0]}
 
 
 async def list_mdts(page: int = 1, page_size: int = 10,
@@ -59,7 +59,7 @@ async def list_mdts(page: int = 1, page_size: int = 10,
     if apply_dept_id is not None:
         where += f" AND c.apply_dept_id = ${idx}"; args.append(apply_dept_id); idx += 1
     if keyword:
-        where += f" AND (c.title ILIKE ${idx} OR c.disease_diag ILIKE ${idx})"
+        where += f" AND (c.title LIKE ${idx} OR c.disease_diag LIKE ${idx})"
         args.append(f"%{keyword}%"); idx += 1
 
     total = await db.fetchval(
@@ -122,7 +122,7 @@ async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int) -> dict:
         await conn.execute(
             """
             UPDATE t_admin_mdt
-            SET status = $2::smallint, updated_by = $3, updated_at = NOW()
+            SET status = $2, updated_by = $3, updated_at = NOW()
             WHERE id = $1 AND is_deleted = 0
             """,
             mdt_id, new_status, operator_id,
@@ -164,12 +164,12 @@ async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "mdt")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             sql.MDT_MEMBER_INSERT,
             mdt_id, req.physician_id, dept_id, req.role, None,
         )
     logger.info("MDT添加成员: mdt_id=%s physician_id=%s role=%s operator=%s", mdt_id, req.physician_id, req.role, operator_id)
-    return {"id": row["id"], "mdt_id": mdt_id, "physician_id": req.physician_id, "role": req.role}
+    return {"id": new_id, "mdt_id": mdt_id, "physician_id": req.physician_id, "role": req.role}
 
 
 async def complete_mdt(mdt_id: int, req: MdtComplete, operator_id: int) -> dict:
@@ -184,10 +184,11 @@ async def complete_mdt(mdt_id: int, req: MdtComplete, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "mdt")
-        row = await conn.fetchrow(
+        await conn.execute(
             sql.MDT_UPDATE,
             mdt_id, 4, req.conclusion, req.follow_up_date, operator_id,
         )
+        row = await conn.fetchrow(sql.MDT_GET, mdt_id)
     logger.info("MDT完成: id=%s operator=%s", mdt_id, operator_id)
     return {"id": row["id"], "mdt_no": row["mdt_no"], "status": 4, "status_name": STATUS_MAP[4]}
 

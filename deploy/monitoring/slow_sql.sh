@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# 医务监管系统 — 慢 SQL 监控（pg_stat_statements）
+# 医务监管系统 — 慢 SQL 监控（performance_schema 语句摘要 + 慢查询日志）
 #
-# 前提：docker-compose.infra.yml 的 postgres 已带
-#       shared_preload_libraries=pg_stat_statements 并重启过；
-#       本脚本首次运行会自动 CREATE EXTENSION。
+# 前提：MySQL 8.0 的 performance_schema 默认开启，语句摘要表按 SQL 指纹（DIGEST）累计，
+#       实例重启后清零；慢查询日志在 docker-compose.infra.yml 已开
+#       （--slow-query-log=1、--long-query-time=1、--slow-query-log-file=/var/lib/mysql/slow.log）。
 #
 # 用法：
 #   ./slow_sql.sh            # 平均耗时 TOP 20
 #   ./slow_sql.sh 50         # 平均耗时 TOP 50
 #   MIN_MS=100 ./slow_sql.sh # 只看平均 ≥100ms 的语句
+#   ./slow_sql.sh tail       # 直接看慢查询日志尾部 40 行
 set -euo pipefail
 
 TOP="${1:-20}"
 MIN_MS="${MIN_MS:-0}"
-CONTAINER="${PG_CONTAINER:-med-postgres}"
+SLOW_LOG="${SLOW_LOG:-/var/lib/mysql/slow.log}"
+CONTAINER="${MYSQL_CONTAINER:-med-mysql}"
 ENV_CONF="${ENV_CONF:-$(cd "$(dirname "$0")/../.." && pwd)/env.conf}"
 if [ -f "$ENV_CONF" ]; then
   set -a
@@ -22,35 +24,45 @@ if [ -f "$ENV_CONF" ]; then
   set +a
 fi
 : "${DB_USER:?DB_USER 未设置（检查 env.conf）}"
-: "${DB_NAME:?DB_NAME 未设置（检查 env.conf）}"
+: "${DB_PASSWORD:?DB_PASSWORD 未设置（检查 env.conf）}"
 
-docker exec "$CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 <<SQL
--- 首次使用：启用扩展（需 shared_preload_libraries 已加载）
-CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+if [ "$TOP" = "tail" ]; then
+  echo "===== 慢查询日志尾部 40 行（容器内 $SLOW_LOG） ====="
+  docker exec "$CONTAINER" tail -n 40 "$SLOW_LOG"
+  exit 0
+fi
 
-\pset pager off
-\echo '===== 慢 SQL TOP（按平均耗时） ====='
-SELECT
-  round(total_exec_time)::bigint                                       AS total_ms,
-  round(mean_exec_time, 1)                                             AS mean_ms,
-  calls,
-  round(100 * shared_blks_hit / nullif(shared_blks_hit + shared_blks_read, 0), 1) AS cache_hit_pct,
-  left(regexp_replace(query, '[\n\r\t ]+', ' ', 'g'), 120)             AS query
-FROM pg_stat_statements
-WHERE query NOT LIKE '%pg_stat_statements%'
-  AND mean_exec_time >= ${MIN_MS}::double precision
-ORDER BY mean_exec_time DESC
+# TIMER_* 单位是皮秒，/1e9 换算毫秒；派生表里先把列算好，外层才能按 mean_ms 过滤
+docker exec -i -e MYSQL_PWD="$DB_PASSWORD" "$CONTAINER" \
+  mysql -u "$DB_USER" --default-character-set=utf8mb4 -t <<SQL
+SELECT '===== 慢 SQL TOP（按平均耗时） =====' AS '';
+SELECT db, mean_ms, total_ms, calls, rows_examined, query
+FROM (
+  SELECT IFNULL(SCHEMA_NAME, '-')            AS db,
+         ROUND(AVG_TIMER_WAIT / 1e9, 1)      AS mean_ms,
+         ROUND(SUM_TIMER_WAIT / 1e9, 1)      AS total_ms,
+         COUNT_STAR                          AS calls,
+         SUM_ROWS_EXAMINED                   AS rows_examined,
+         LEFT(DIGEST_TEXT, 120)              AS query
+  FROM performance_schema.events_statements_summary_by_digest
+  WHERE DIGEST_TEXT NOT LIKE '%performance_schema%'
+) t
+WHERE t.mean_ms >= ${MIN_MS}
+ORDER BY t.mean_ms DESC
 LIMIT ${TOP};
 
-\echo ''
-\echo '===== 累计耗时 TOP（按总耗时） ====='
-SELECT
-  round(total_exec_time)::bigint AS total_ms,
-  calls,
-  round(mean_exec_time, 1)       AS mean_ms,
-  left(regexp_replace(query, '[\n\r\t ]+', ' ', 'g'), 120) AS query
-FROM pg_stat_statements
-WHERE query NOT LIKE '%pg_stat_statements%'
-ORDER BY total_exec_time DESC
+SELECT '===== 累计耗时 TOP（按总耗时） =====' AS '';
+SELECT db, mean_ms, total_ms, calls, rows_examined, query
+FROM (
+  SELECT IFNULL(SCHEMA_NAME, '-')            AS db,
+         ROUND(AVG_TIMER_WAIT / 1e9, 1)      AS mean_ms,
+         ROUND(SUM_TIMER_WAIT / 1e9, 1)      AS total_ms,
+         COUNT_STAR                          AS calls,
+         SUM_ROWS_EXAMINED                   AS rows_examined,
+         LEFT(DIGEST_TEXT, 120)              AS query
+  FROM performance_schema.events_statements_summary_by_digest
+  WHERE DIGEST_TEXT NOT LIKE '%performance_schema%'
+) t
+ORDER BY t.total_ms DESC
 LIMIT 10;
 SQL

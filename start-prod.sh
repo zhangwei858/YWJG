@@ -3,7 +3,7 @@
 # Docker 生产环境部署脚本（目标：Linux 服务器；本地 Mac 需装 Docker 也可用）
 # 用法：./start-prod.sh [up|down|build|logs|restart|status]
 #
-# 拓扑：infra(postgresql+redis) → 5 服务(backend+frontend) → nginx 网关（唯一 80 入口）
+# 拓扑：infra(mysql+redis) → 5 服务(backend+frontend) → nginx 网关（唯一 80 入口）
 # 注意：5 服务镜像构建依赖 monorepo 共享包 packages/shared-python，
 #       compose 的 build.context 已指向仓库根，勿在 services/X 内单独 docker build
 # =====================================================
@@ -12,7 +12,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-SERVICES=(cooperation-main uaca-pre quota administration bern-drg)
+SERVICES=(cooperation-main uaca-pre quota administration bern-drg data-front)
 
 cmd="${1:-up}"
 
@@ -73,16 +73,16 @@ case "$cmd" in
     docker network create platform-net 2>/dev/null || true
 
     echo ""
-    echo "[1/3] 启动基础设施 (PostgreSQL + Redis)..."
+    echo "[1/3] 启动基础设施 (MySQL + Redis)..."
     DC "${ENV_ARGS[@]}" -f docker-compose.infra.yml up -d
     echo "  等待数据库健康检查..."
     for i in $(seq 1 60); do
-      ST=$(docker inspect -f '{{.State.Health.Status}}' med-postgres 2>/dev/null || echo unknown)
+      ST=$(docker inspect -f '{{.State.Health.Status}}' med-mysql 2>/dev/null || echo unknown)
       [ "$ST" = "healthy" ] && break
       sleep 2
     done
     if [ "$ST" != "healthy" ]; then
-      echo "[ERROR] postgresql 120s 内未就绪，请查日志: docker logs med-postgres"
+      echo "[ERROR] mysql 120s 内未就绪，请查日志: docker logs med-mysql"
       exit 1
     fi
     ST=$(docker inspect -f '{{.State.Health.Status}}' med-redis 2>/dev/null || echo unknown)
@@ -127,7 +127,7 @@ case "$cmd" in
     echo "  容器列表: docker ps --filter \"network=platform-net\""
     echo "  查看日志: ./start-prod.sh logs <service>"
     echo "  建议收尾: crontab 挂 deploy/backup/backup.sh；"
-    echo "            首次执行 deploy/monitoring/slow_sql.sh 前 CREATE EXTENSION pg_stat_statements"
+    echo "            慢 SQL 直接跑 deploy/monitoring/slow_sql.sh（performance_schema 默认开，无需装扩展）"
     echo ""
     [ "$SMOKE_FAIL" = "0" ]
     ;;

@@ -31,7 +31,7 @@ async def list_notices(req: NoticeQuery, org_id: int | None = None) -> dict:
     if req.status is not None:
         where += f" AND n.status = ${idx}"; args.append(req.status); idx += 1
     if req.keyword:
-        where += f" AND (n.title ILIKE ${idx} OR n.content ILIKE ${idx})"
+        where += f" AND (n.title LIKE ${idx} OR n.content LIKE ${idx})"
         args.append(f"%{req.keyword}%"); idx += 1
 
     total = await db.fetchval(
@@ -45,7 +45,7 @@ async def list_notices(req: NoticeQuery, org_id: int | None = None) -> dict:
                n.expire_date, n.read_count, n.created_at, n.publisher_id,
                u.real_name AS publisher_name
         FROM t_admin_notice n
-        LEFT JOIN sys_user u ON n.publisher_id = u.id
+        LEFT JOIN `public`.`sys_user` u ON n.publisher_id = u.id
         {where}
         ORDER BY n.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -77,15 +77,14 @@ async def create_notice(req: NoticeCreate, user_id: int) -> dict:
     status = 2 if req.publish == 1 else 1
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_notice")
-        # 注：published_at 用 SQL 表达式 NOW()，不能作为参数传入（asyncpg 会当作字符串）
-        row = await conn.fetchrow(
+        # 注：published_at 用 SQL 表达式 NOW() 生成，不能作为参数传入
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_notice (title, content, notice_type, target_scope, target_dept_ids,
                 target_role_codes, publisher_id, published_at, status, expire_date, created_by)
             VALUES ($1, $2, $3, $4, $5, $6, $7,
                     CASE WHEN $8 = 2 THEN NOW() ELSE NULL END,
-                    $8::smallint, $9, $10)
-            RETURNING id, status
+                    $8, $9, $10)
             """,
             req.title, req.content, req.notice_type, req.target_scope,
             json.dumps(req.target_dept_ids) if req.target_dept_ids else None,
@@ -93,8 +92,8 @@ async def create_notice(req: NoticeCreate, user_id: int) -> dict:
             user_id,
             status, req.expire_date, user_id,
         )
-    logger.info("通知创建: id=%s status=%s title=%s", row["id"], status, req.title)
-    return {"notice_id": row["id"], "status": status, "status_name": STATUS_MAP.get(status, "")}
+    logger.info("通知创建: id=%s status=%s title=%s", new_id, status, req.title)
+    return {"notice_id": new_id, "status": status, "status_name": STATUS_MAP.get(status, "")}
 
 
 async def get_notice(notice_id: int) -> dict:
@@ -103,7 +102,7 @@ async def get_notice(notice_id: int) -> dict:
         """
         SELECT n.*, u.real_name AS publisher_name
         FROM t_admin_notice n
-        LEFT JOIN sys_user u ON n.publisher_id = u.id
+        LEFT JOIN `public`.`sys_user` u ON n.publisher_id = u.id
         WHERE n.id = $1 AND n.is_deleted = 0
         """,
         notice_id,
@@ -140,8 +139,7 @@ async def mark_read(notice_id: int, user_id: int) -> dict:
         # 已阅记录（UNIQUE 约束保证幂等）
         await conn.execute(
             """
-            INSERT INTO t_admin_notice_read (notice_id, user_id) VALUES ($1, $2)
-            ON CONFLICT (notice_id, user_id) DO NOTHING
+            INSERT IGNORE INTO t_admin_notice_read (notice_id, user_id) VALUES ($1, $2)
             """,
             notice_id, user_id,
         )
@@ -151,7 +149,7 @@ async def mark_read(notice_id: int, user_id: int) -> dict:
             UPDATE t_admin_notice SET read_count = read_count + 1
             WHERE id = $1 AND NOT EXISTS (
                 SELECT 1 FROM t_admin_notice_read
-                WHERE notice_id = $1 AND user_id = $2 AND read_at < NOW() - INTERVAL '1 second'
+                WHERE notice_id = $1 AND user_id = $2 AND read_at < NOW() - INTERVAL 1 SECOND
             )
             """,
             notice_id, user_id,
@@ -170,7 +168,7 @@ async def get_read_stats(notice_id: int) -> dict:
         """
         SELECT nr.user_id, nr.read_at, u.real_name, u.username
         FROM t_admin_notice_read nr
-        JOIN sys_user u ON nr.user_id = u.id
+        JOIN `public`.`sys_user` u ON nr.user_id = u.id
         WHERE nr.notice_id = $1 AND nr.is_deleted = 0
         ORDER BY nr.read_at DESC
         """,

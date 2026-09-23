@@ -68,11 +68,10 @@ async def seed_ph_assessment() -> int:
         INSERT INTO t_quota_ph_ind
             (dimension, indicator_code, indicator_name, unit, target_value, direction, is_national_monitor, weight, sort_order)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        RETURNING id
     """
     inserted_ids: list[int] = []
     for idx, ind in enumerate(PH_ASSESSMENT_INDICATORS):
-        row = await db.fetchrow(
+        new_id = await db.insert(
             insert_ind,
             ind["dim"], ind["code"], ind["name"], ind["unit"],
             ind["target"], ind["dir"],
@@ -80,8 +79,8 @@ async def seed_ph_assessment() -> int:
             ind["weight"],
             idx,
         )
-        if row:
-            inserted_ids.append(int(row["id"]))
+        if new_id:
+            inserted_ids.append(int(new_id))
 
     # 插入成绩（模拟三甲医院水平，baseLevel 0.82）
     insert_score = """

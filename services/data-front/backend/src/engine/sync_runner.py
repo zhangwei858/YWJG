@@ -1,8 +1,8 @@
 """同步执行器：incremental / full / group_refresh 三模式（TEMP 直通映射，重构方向见设计方案 3.4）。
 
 安全缓解（TEMP 期）：
-- 目标列名/表名白名单正则 ^[a-z_][a-z0-9_]{0,62}$ 且必须已存在于 ods 表（pg_catalog 校验）
-- 值全部走 asyncpg 参数绑定
+- 目标列名/表名白名单正则 ^[a-z_][a-z0-9_]{0,62}$ 且必须已存在于 ods 表（information_schema 校验）
+- 标识符过白名单后用反引号拼接；值全部走 $n 占位符，由 ywjg_common.sqlbind 渲染成字面量后发送
 - 水位只在批次成功后推进
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ async def _load_task_context(task: dict) -> dict:
     maps = await view_sql.list_field_maps(db, task["view_def_id"])
     if not maps:
         raise SyncError(f"视图 {task['view_code']} 未配置字段映射")
-    # 目标列必须已存在于 ods 表（pg_catalog 校验，防任意列注入）
+    # 目标列必须已存在于 ods 表（information_schema 校验，防任意列注入）
     table_cols = {r["column_name"] for r in await view_sql.table_columns(db, task["target_table"])}
     bad = [m["target_column"] for m in maps if m["target_column"] not in table_cols]
     if bad:
@@ -60,17 +60,22 @@ async def _load_task_context(task: dict) -> dict:
     return {"cfg": cfg, "maps": maps}
 
 
+def _bt(col: str) -> str:
+    return f"`{_pg_safe(col)}`"
+
+
 def _build_upsert_sql(table: str, maps, uniq_field: str) -> tuple[str, list[str], list]:
-    """构造 upsert（ON CONFLICT 幂等）。返回 (sql, 目标列, transform 元数据)。"""
+    """构造 upsert（ON DUPLICATE KEY 幂等）。返回 (sql, 目标列, transform 元数据)。"""
     cols = ["org_id", "source_system", "sync_batch_id"] + [_pg_safe(m["target_column"]) for m in maps]
     enc_flags = [m["transform_type"] == "encrypt" for m in maps]
     val_idx = [f"${i}" for i in range(1, len(cols) + 1)]
     uniq = _pg_safe(uniq_field)
+    # ods 表只有 (org_id, uniq_field) 一个唯一键，故不指定冲突目标列的 ON DUPLICATE KEY 与原 PG 语义等价
     sql = (
-        f"INSERT INTO datafront.{_pg_safe(table)} ({', '.join(cols)}) "
+        f"INSERT INTO datafront.{_pg_safe(table)} ({', '.join(_bt(c) for c in cols)}) "
         f"VALUES ({', '.join(val_idx)}) "
-        f"ON CONFLICT (org_id, {uniq}) DO UPDATE SET "
-        + ", ".join(f"{c}=EXCLUDED.{c}" for c in cols if c not in ("org_id", uniq))
+        f"ON DUPLICATE KEY UPDATE "
+        + ", ".join(f"{_bt(c)}=VALUES({_bt(c)})" for c in cols if c not in ("org_id", uniq))
     )
     return sql, cols, enc_flags
 
@@ -89,7 +94,7 @@ def _row_values(row: dict, maps, cols: list[str], enc_flags, batch_id: int,
         else:
             m = maps[i - 3]
             v = row.get(m["source_field"].lower())
-            if enc_flags[i] and v:
+            if enc_flags[i - 3] and v:
                 v = aes.encrypt(str(v))
             vals.append(v)
     return vals
@@ -110,9 +115,9 @@ async def _run_incremental(task: dict, ctx: dict, batch_id: int) -> tuple[int, i
         )
         if not rows:
             break
-        async with db.transaction():
+        async with db.transaction() as conn:
             for r in rows:
-                await db.execute(sql, *_row_values(r, ctx["maps"], cols, enc_flags, batch_id, task["view_code"]))
+                await conn.execute(sql, *_row_values(r, ctx["maps"], cols, enc_flags, batch_id, task["view_code"]))
         total += len(rows)
         # 推进最大水位（假定 watermark_field 可比较字符串）
         if task["watermark_field"]:
@@ -141,9 +146,9 @@ async def _run_full(task: dict, ctx: dict, batch_id: int) -> tuple[int, int]:
         )
         if not rows:
             break
-        async with db.transaction():
+        async with db.transaction() as conn:
             for r in rows:
-                await db.execute(sql, *_row_values(r, ctx["maps"], cols, enc_flags, batch_id, task["view_code"]))
+                await conn.execute(sql, *_row_values(r, ctx["maps"], cols, enc_flags, batch_id, task["view_code"]))
         total += len(rows)
         skip += len(rows)
         if task["max_rows_per_run"] and total >= task["max_rows_per_run"]:
@@ -156,8 +161,8 @@ async def _run_group_refresh(task: dict, ctx: dict, batch_id: int) -> tuple[int,
     rel = _pg_safe(task["relation_field"])
     relations = await db.fetch(
         f"""
-        SELECT DISTINCT {rel} FROM datafront.ods_ba
-        WHERE synced_at::date = current_date AND {rel} IS NOT NULL
+        SELECT DISTINCT `{rel}` FROM datafront.ods_ba
+        WHERE DATE(synced_at) = CURDATE() AND `{rel}` IS NOT NULL
         LIMIT 5000
         """
     )
@@ -173,12 +178,12 @@ async def _run_group_refresh(task: dict, ctx: dict, batch_id: int) -> tuple[int,
     cols = [_pg_safe(m["target_column"]) for m in ctx["maps"]]
     enc_flags = [m["transform_type"] == "encrypt" for m in ctx["maps"]]
     aes = get_aes()
-    async with db.transaction():
+    async with db.transaction() as conn:
         # 整组替换：删清单内旧明细再插入
         for i in range(0, len(rel_list), 1000):
             chunk = rel_list[i:i + 1000]
             ph = ", ".join(f"${j}" for j in range(1, len(chunk) + 1))
-            await db.execute(f"DELETE FROM datafront.{table} WHERE org_id=1 AND {rel} IN ({ph})", *chunk)
+            await conn.execute(f"DELETE FROM datafront.{table} WHERE org_id=1 AND `{rel}` IN ({ph})", *chunk)
         for r in rows:
             vals = []
             for m, c, enc in zip(ctx["maps"], cols, enc_flags):
@@ -189,8 +194,9 @@ async def _run_group_refresh(task: dict, ctx: dict, batch_id: int) -> tuple[int,
             all_cols = ["org_id", "source_system", "sync_batch_id"] + cols
             all_vals = [1, task["view_code"], batch_id] + vals
             ph = ", ".join(f"${j}" for j in range(1, len(all_cols) + 1))
-            await db.execute(
-                f"INSERT INTO datafront.{table} ({', '.join(all_cols)}) VALUES ({ph})", *all_vals
+            await conn.execute(
+                f"INSERT INTO datafront.{table} "
+                f"({', '.join(_bt(c) for c in all_cols)}) VALUES ({ph})", *all_vals
             )
     return len(rows), len(rel_list)
 

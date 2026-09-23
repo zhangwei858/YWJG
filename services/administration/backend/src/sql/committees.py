@@ -35,7 +35,7 @@ SELECT m.id, m.committee_id, m.meeting_no, m.title, m.meeting_date,
        u.real_name AS creator_name
 FROM t_admin_committee_meet m
 JOIN t_admin_committee c ON m.committee_id = c.id AND c.is_deleted = 0
-LEFT JOIN sys_user u ON m.created_by = u.id AND u.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u ON m.created_by = u.id AND u.is_deleted = 0
 WHERE m.is_deleted = 0 AND m.committee_id = $1
 %(where)s
 ORDER BY m.meeting_date DESC
@@ -52,6 +52,6 @@ MEETING_DETAIL = """
 SELECT m.*, c.committee_name, u.real_name AS creator_name
 FROM t_admin_committee_meet m
 JOIN t_admin_committee c ON m.committee_id = c.id AND c.is_deleted = 0
-LEFT JOIN sys_user u ON m.created_by = u.id AND u.is_deleted = 0
+LEFT JOIN `public`.`sys_user` u ON m.created_by = u.id AND u.is_deleted = 0
 WHERE m.id = $1 AND m.is_deleted = 0
 """

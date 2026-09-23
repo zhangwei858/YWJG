@@ -32,7 +32,7 @@ async def list_audit_logs(
     if user_id:
         where.append(f"user_id = ${idx}"); args.append(user_id); idx += 1
     if user_name:
-        where.append(f"user_name ILIKE ${idx}"); args.append(f"%{user_name}%"); idx += 1
+        where.append(f"user_name LIKE ${idx}"); args.append(f"%{user_name}%"); idx += 1
     if module:
         where.append(f"module = ${idx}"); args.append(module); idx += 1
     if action:
@@ -60,11 +60,11 @@ async def list_audit_logs(
     """
     if where_sql:
         query_sql += f" WHERE {where_sql} "
-    query_sql += """
+    query_sql += f"""
         ORDER BY created_at DESC
-        LIMIT $1 OFFSET $2
+        LIMIT ${idx} OFFSET ${idx + 1}
     """
-    rows = await db.fetch(query_sql, *args[-2:])
+    rows = await db.fetch(query_sql, *args)
     return {
         "items": [
             {

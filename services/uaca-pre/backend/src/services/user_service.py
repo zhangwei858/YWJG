@@ -82,7 +82,7 @@ async def list_users(
     args: list[Any] = []
     idx = 1
     if keyword:
-        where.append(f"(u.username ILIKE ${idx} OR u.real_name ILIKE ${idx})")
+        where.append(f"(u.username LIKE ${idx} OR u.real_name LIKE ${idx})")
         args.append(f"%{keyword}%")
         idx += 1
     if role_id:
@@ -166,19 +166,18 @@ async def create_user(req: UserCreate, operator_id: int) -> UserOut:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "sys_user")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO sys_user (
                 username, password_hash, real_name, phone_encrypted, email,
                 id_card_encrypted, role_id, physician_id, dept_id, status
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
-            RETURNING id
             """,
             req.username, password_hash, req.real_name, phone_enc, req.email,
             id_card_enc, req.role_id, req.physician_id, req.dept_id,
         )
-    logger.info("用户创建成功: id=%s username=%s operator=%s", row["id"], req.username, operator_id)
-    return await get_user(row["id"])
+    logger.info("用户创建成功: id=%s username=%s operator=%s", new_id, req.username, operator_id)
+    return await get_user(new_id)
 
 
 async def update_user(user_id: int, req: UserUpdate, operator_id: int) -> UserOut:
@@ -221,9 +220,12 @@ async def update_user(user_id: int, req: UserUpdate, operator_id: int) -> UserOu
         f"UPDATE sys_user SET {', '.join(fields)}, updated_at = NOW(), updated_by = ${idx} "
         f"WHERE id = ${idx + 1} AND is_deleted = 0"
     )
-    result = await db.execute(sql, *args)
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, operator_id, None, "sys_user")
+        result = await conn.execute(sql, *args)
     if result == "UPDATE 0":
         raise NotFoundError("用户不存在")
+    return await get_user(user_id)
 
 
 # =====================================================
@@ -244,13 +246,15 @@ async def change_password(user_id: int, old_password: str, new_password: str, op
     if len(new_password) < 6:
         raise ValidationError("新密码长度不能少于6位")
     new_hash = hash_password(new_password)
-    await db.execute(
-        """
-        UPDATE sys_user SET password_hash = $1, updated_at = NOW(), updated_by = $2
-        WHERE id = $3 AND is_deleted = 0
-        """,
-        new_hash, operator_id, user_id,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, operator_id, None, "sys_user")
+        await conn.execute(
+            """
+            UPDATE sys_user SET password_hash = $1, updated_at = NOW(), updated_by = $2
+            WHERE id = $3 AND is_deleted = 0
+            """,
+            new_hash, operator_id, user_id,
+        )
     # 改密后吊销该用户全部已签发 refresh token
     await _revoke_refresh_tokens(user_id)
     logger.info("用户修改密码: user_id=%s", user_id)
@@ -279,13 +283,15 @@ async def reset_password(user_id: int, new_password: str, operator_id: int) -> U
 
 
 async def change_user_status(user_id: int, status: int, operator_id: int) -> None:
-    result = await db.execute(
-        """
-        UPDATE sys_user SET status = $2, updated_at = NOW(), updated_by = $3
-        WHERE id = $1 AND is_deleted = 0
-        """,
-        user_id, status, operator_id,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, operator_id, None, "sys_user")
+        result = await conn.execute(
+            """
+            UPDATE sys_user SET status = $2, updated_at = NOW(), updated_by = $3
+            WHERE id = $1 AND is_deleted = 0
+            """,
+            user_id, status, operator_id,
+        )
     if result == "UPDATE 0":
         raise NotFoundError("用户不存在")
 
@@ -294,12 +300,14 @@ async def delete_user(user_id: int, operator_id: int) -> None:
     # 禁止删除自己
     if user_id == operator_id:
         raise ValidationError("不能删除自己")
-    result = await db.execute(
-        """
-        UPDATE sys_user SET is_deleted = 1, updated_at = NOW(), updated_by = $2
-        WHERE id = $1 AND is_deleted = 0
-        """,
-        user_id, operator_id,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, operator_id, None, "sys_user")
+        result = await conn.execute(
+            """
+            UPDATE sys_user SET is_deleted = 1, updated_at = NOW(), updated_by = $2
+            WHERE id = $1 AND is_deleted = 0
+            """,
+            user_id, operator_id,
+        )
     if result == "UPDATE 0":
         raise NotFoundError("用户不存在")

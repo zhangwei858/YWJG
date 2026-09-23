@@ -43,13 +43,14 @@ async def check_batch(batch_id: int) -> list[dict]:
             results.append({"check": "uniq_dup", "passed": ok})
 
     # 3) 费用三方（每日首个成功批次后跑，容忍 1 元差）
+    # 总费用 zfy 在首页索引表 ods_ba_index（ods_ba 是 211 字段基本信息表，没有费用列）
     fee = await db.fetchrow(
         """
         SELECT
-          (SELECT zfy FROM datafront.ods_ba WHERE org_id=1 AND zfy IS NOT NULL
+          (SELECT zfy FROM datafront.ods_ba_index WHERE org_id=1 AND zfy IS NOT NULL
            ORDER BY synced_at DESC LIMIT 1) AS ba_zfy,
           (SELECT SUM(je) FROM datafront.ods_fee_detail WHERE org_id=1
-           AND relation_field = (SELECT relation_field FROM datafront.ods_ba
+           AND relation_field = (SELECT relation_field FROM datafront.ods_ba_index
                                  WHERE org_id=1 ORDER BY synced_at DESC LIMIT 1)) AS detail_sum
         """
     )

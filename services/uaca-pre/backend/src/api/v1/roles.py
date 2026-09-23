@@ -68,11 +68,10 @@ async def create_role(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role")
-        role_id = await conn.fetchval(
+        role_id = await conn.insert(
             """
             INSERT INTO sys_role (role_code, role_name, description, level, is_system)
             VALUES ($1, $2, $3, $4, 0)
-            RETURNING id
             """,
             req.role_code, req.role_name, req.description, req.level,
         )
@@ -166,10 +165,9 @@ async def update_permissions(
         if perm_codes:
             await conn.execute(
                 """
-                INSERT INTO sys_role_permission (role_id, perm_id)
+                INSERT IGNORE INTO sys_role_permission (role_id, perm_id)
                 SELECT $1, p.id FROM sys_permission p
-                WHERE p.perm_code = ANY($2::text[]) AND p.is_deleted = 0
-                ON CONFLICT (role_id, perm_id) DO NOTHING
+                WHERE JSON_CONTAINS($2, JSON_QUOTE(p.perm_code)) AND p.is_deleted = 0
                 """,
                 role_id, perm_codes,
             )

@@ -20,7 +20,7 @@ async def list_configs(category: str | None = None) -> list[dict]:
     args: list[Any] = []
     idx = 1
     if category:
-        where += f" AND category = ${idx}"; args.append(category); idx += 1
+        where += f" AND c.category = ${idx}"; args.append(category); idx += 1
 
     rows = await db.fetch(
         f"""
@@ -28,7 +28,7 @@ async def list_configs(category: str | None = None) -> list[dict]:
                c.updated_by, u.real_name AS updater_name, c.updated_at
         FROM sys_config c
         LEFT JOIN sys_user u ON c.updated_by = u.id AND u.is_deleted = 0
-        WHERE c.is_deleted = 0
+        WHERE {where}
         ORDER BY category, config_key
         """,
         *args,

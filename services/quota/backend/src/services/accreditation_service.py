@@ -21,7 +21,7 @@ async def get_overview() -> dict[str, Any]:
             COUNT(DISTINCT ai.id) as total_indicators,
             SUM(CASE WHEN ai.is_key = 1 THEN 1 ELSE 0 END) as key_indicators,
             COUNT(DISTINCT acs.id) as total_scores,
-            ROUND(AVG(acs.compliance_rate)::numeric, 1) as avg_rate,
+            ROUND(AVG(acs.compliance_rate), 1) as avg_rate,
             SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant,
             SUM(CASE WHEN acs.status = '基本符合' THEN 1 ELSE 0 END) as partial,
             SUM(CASE WHEN acs.status = '不符合' THEN 1 ELSE 0 END) as noncompliant,
@@ -58,7 +58,7 @@ async def get_overview() -> dict[str, Any]:
             ac.id, ac.chapter_number, ac.chapter_name, ac.part,
             COUNT(DISTINCT ai.id) as total_indicators,
             SUM(CASE WHEN ai.is_key = 1 THEN 1 ELSE 0 END) as key_indicators,
-            ROUND(AVG(acs.compliance_rate)::numeric, 1) as avg_rate,
+            ROUND(AVG(acs.compliance_rate), 1) as avg_rate,
             SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant,
             SUM(CASE WHEN acs.status = '基本符合' THEN 1 ELSE 0 END) as partial,
             SUM(CASE WHEN acs.status = '不符合' THEN 1 ELSE 0 END) as noncompliant
@@ -78,7 +78,7 @@ async def get_overview() -> dict[str, Any]:
         SELECT
             ai.category,
             COUNT(DISTINCT ai.id) as total,
-            ROUND(AVG(acs.compliance_rate)::numeric, 1) as avg_rate,
+            ROUND(AVG(acs.compliance_rate), 1) as avg_rate,
             SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant
         FROM t_quota_acc_ind ai
         LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
@@ -182,7 +182,7 @@ async def get_section_indicators(section_id: int) -> dict[str, Any]:
             COALESCE(acs.compliance_rate, 0) as compliance_rate,
             COALESCE(acs.status, '未评审') as status,
             COALESCE(acs.evaluator, '') as evaluator,
-            COALESCE(acs.eval_date::text, '') as eval_date,
+            COALESCE(acs.eval_date, '') as eval_date,
             COALESCE(acs.evidence, '') as evidence,
             COALESCE(acs.issues, '') as issues
         FROM t_quota_acc_ind ai
@@ -208,22 +208,20 @@ async def update_score(
     updated_by: int,
 ) -> bool:
     """更新评审评分。"""
-    result = await db.fetch(
+    new_id = await db.insert(
         """
         INSERT INTO t_quota_acc_score (
             indicator_id, compliance_rate, status, evaluator, evidence, issues, updated_by
         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-        ON CONFLICT (indicator_id)
-        DO UPDATE SET
-            compliance_rate = EXCLUDED.compliance_rate,
-            status = EXCLUDED.status,
-            evaluator = EXCLUDED.evaluator,
-            evidence = EXCLUDED.evidence,
-            issues = EXCLUDED.issues,
-            updated_by = EXCLUDED.updated_by,
-            updated_at = NOW()
-        RETURNING id
+        ON DUPLICATE KEY UPDATE
+            compliance_rate = VALUES(compliance_rate),
+            status = VALUES(status),
+            evaluator = VALUES(evaluator),
+            evidence = VALUES(evidence),
+            issues = VALUES(issues),
+            updated_by = VALUES(updated_by),
+            updated_at = NOW(), id = LAST_INSERT_ID(id)
         """,
         indicator_id, compliance_rate, status, evaluator, evidence, issues, updated_by,
     )
-    return bool(result)
+    return bool(new_id)

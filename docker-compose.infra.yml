@@ -1,29 +1,36 @@
 version: "3.8"
 
 services:
-  postgresql:
-    image: postgres:16-alpine
-    container_name: med-postgres
+  mysql:
+    image: mysql:8.0
+    container_name: med-mysql
     env_file:
       - ../env.conf
     environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    # WAL 归档：支持时间点恢复（PITR），归档文件落在 wal_archive 卷
-    # pg_stat_statements：慢 SQL 监控（首次使用前需执行 CREATE EXTENSION，见 deploy/monitoring/slow_sql.sh）
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    # log_bin_trust_function_creators：8.0 默认开 binlog，不设 1 时建函数/触发器直接报 1418
+    #   （本项目的审计触发器和编号函数都是脚本建的，必须打开）
+    # 五个域库（public/admin/quota/drg/datafront）不在这里建——由迁移 Runner 的
+    #   _ensure_domains 按 utf8mb4_0900_ai_ci 建库，这里只给 env.conf 里的默认库
+    # 慢 SQL 监控替代 pg_stat_statements：慢日志落 datadir，见 deploy/monitoring/slow_sql.sh
     command: >
-      postgres -c archive_mode=on
-               -c wal_level=replica
-               -c archive_command='test ! -f /wal_archive/%f && cp %p /wal_archive/%f'
-               -c shared_preload_libraries=pg_stat_statements
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_0900_ai_ci
+      --default-time-zone=+08:00
+      --log-bin-trust-function-creators=1
+      --slow-query-log=1
+      --slow-query-log-file=/var/lib/mysql/slow.log
+      --long-query-time=1
     volumes:
-      - pg_data:/var/lib/postgresql/data
-      - wal_archive:/wal_archive
-      # 首次初始化建库脚本（仅空数据卷时执行；schema/表/视图/函数/触发器 + 种子数据）
-      - ./docs/数据库初始化脚本.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - mysql_data:/var/lib/mysql
+      # 首次初始化（空数据卷时执行一次）：建 public/admin/quota/drg/datafront 五个域库，
+      # 并给应用账号授权——官方镜像只会建 MYSQL_DATABASE 一个库、也只授权那一个
+      - ./deploy/mysql/init-databases.sh:/docker-entrypoint-initdb.d/10-domains.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -49,8 +56,7 @@ services:
       - platform-net
 
 volumes:
-  pg_data:
-  wal_archive:
+  mysql_data:   # binlog 与慢日志都在这个卷里，PITR = 全量备份 + mysqlbinlog 增量
   redis_data:
 
 networks:

@@ -17,19 +17,25 @@ async def my_tasks(db, service: str):
 
 
 async def claim_triggered(db, service: str):
-    return await db.fetch(
-        """
-        UPDATE datafront.df_consume_task
-        SET trigger_requested=0, updated_at=now(), version=version+1
-        WHERE id IN (
-            SELECT id FROM datafront.df_consume_task
+    async with db.transaction() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, task_code FROM datafront.df_consume_task
             WHERE consumer_service=$1 AND enabled=1 AND trigger_requested=1
             FOR UPDATE SKIP LOCKED
+            """,
+            service,
         )
-        RETURNING id, task_code
-        """,
-        service,
-    )
+        if rows:
+            ids = [r["id"] for r in rows]
+            ph = ", ".join(f"${i+1}" for i in range(len(ids)))
+            await conn.execute(
+                f"UPDATE datafront.df_consume_task "
+                f"SET trigger_requested=0, updated_at=NOW(), version=version+1 "
+                f"WHERE id IN ({ph})",
+                *ids,
+            )
+        return rows
 
 
 async def depends_ok(db, sync_task_code: str) -> bool:
@@ -48,13 +54,14 @@ async def depends_ok(db, sync_task_code: str) -> bool:
 
 
 async def create_batch(db, *, task_id: int, trigger_type: str):
-    return await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO datafront.df_batch (task_type, task_id, trigger_type)
-        VALUES ('consume', $1, $2) RETURNING id
+        VALUES ('consume', $1, $2)
         """,
         task_id, trigger_type,
     )
+    return {"id": new_id}
 
 
 async def finish_batch(db, *, batch_id, status, rows, duration_ms, error):
@@ -97,9 +104,9 @@ async def set_state(db, *, task_code, watermark, rows_total):
         """
         INSERT INTO admin.t_admin_consume_state (task_code, watermark_value, rows_processed)
         VALUES ($1, $2, $3)
-        ON CONFLICT (task_code) DO UPDATE
-        SET watermark_value=EXCLUDED.watermark_value, rows_processed=EXCLUDED.rows_processed,
-            updated_at=now()
+        ON DUPLICATE KEY UPDATE
+            watermark_value=VALUES(watermark_value), rows_processed=VALUES(rows_processed),
+            updated_at=NOW()
         """,
         task_code, watermark, rows_total,
     )
@@ -112,11 +119,11 @@ async def fetch_new_physicians(db, watermark: str | None, limit: int = 1000):
     """增量取医师字典（水位=上次处理的最大 synced_at 文本）。"""
     return await db.fetch(
         """
-        SELECT _id, synced_at::text AS synced_text, ysmc, ysdm, ys_ksmc, ys_ksdm,
+        SELECT _id, CAST(synced_at AS CHAR) AS synced_text, ysmc, ysdm, ys_ksmc, ys_ksdm,
                yscode, zc, zyzs, zylb, zyfw, zyzsyxq, zzzt
         FROM datafront.ods_dict_physician
-        WHERE org_id=1 AND is_revoked=0 AND synced_at > $1::timestamptz
-        ORDER BY _id LIMIT $2
+        WHERE org_id=1 AND is_revoked=0 AND synced_at > COALESCE($1, '1970-01-01')
+        ORDER BY synced_text, _id LIMIT $2
         """,
         watermark, limit,
     )
@@ -127,7 +134,7 @@ async def upsert_physician(db, *, ysmc, ysdm, ys_ksmc, ys_ksdm, yscode,
     """upsert 医师档案（physician_code=ysdm 幂等）。
 
     说明：DICT_USER 无性别/出生/入职日期源字段，gender 以 0（未知）、
-    hire_date 以导入日填充（ON CONFLICT 不覆盖已有 hire_date）。
+    hire_date 以导入日填充（ON DUPLICATE KEY UPDATE 不覆盖已有 hire_date）。
     """
     await db.execute(
         """
@@ -138,10 +145,10 @@ async def upsert_physician(db, *, ysmc, ysdm, ys_ksmc, ys_ksdm, yscode,
                 $4, $5,
                 CASE WHEN $6 IN ('0','离职','否') THEN 0 ELSE 1 END,
                 0, 1)
-        ON CONFLICT (physician_code) DO UPDATE
-        SET name=EXCLUDED.name, practitioner_no=EXCLUDED.practitioner_no,
-            title_name=EXCLUDED.title_name, practice_scope=EXCLUDED.practice_scope,
-            status=EXCLUDED.status, updated_at=now()
+        ON DUPLICATE KEY UPDATE
+            name=VALUES(name), practitioner_no=VALUES(practitioner_no),
+            title_name=VALUES(title_name), practice_scope=VALUES(practice_scope),
+            status=VALUES(status), updated_at=NOW()
         """,
         ysdm, ysmc, yscode, zc, zyfw, zzzt or "",
     )
@@ -157,7 +164,7 @@ async def delete_monthly_orders(db) -> None:
         DELETE FROM admin.t_admin_drug_usage d
         WHERE d.department_id=0 AND d.drug_category='全院医嘱'
           AND d.record_month IN (
-            SELECT DISTINCT to_char(yzkjsj, 'YYYY-MM') FROM datafront.ods_order
+            SELECT DISTINCT DATE_FORMAT(yzkjsj, '%Y-%m') FROM datafront.ods_order
             WHERE org_id=1 AND is_revoked=0 AND yzkjsj IS NOT NULL
           )
         """
@@ -165,13 +172,14 @@ async def delete_monthly_orders(db) -> None:
 
 
 async def insert_monthly_orders(db) -> int:
-    return await db.execute(
+    status = await db.execute(
         """
         INSERT INTO admin.t_admin_drug_usage
             (department_id, drug_category, audit_count, record_month, created_by, org_id)
-        SELECT 0, '全院医嘱', count(*), to_char(yzkjsj, 'YYYY-MM'), 0, 1
+        SELECT 0, '全院医嘱', count(*), DATE_FORMAT(yzkjsj, '%Y-%m'), 0, 1
         FROM datafront.ods_order
         WHERE org_id=1 AND is_revoked=0 AND yzkjsj IS NOT NULL
-        GROUP BY to_char(yzkjsj, 'YYYY-MM')
+        GROUP BY DATE_FORMAT(yzkjsj, '%Y-%m')
         """
     )
+    return int(status.split()[-1])

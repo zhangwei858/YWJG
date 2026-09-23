@@ -1,5 +1,6 @@
-"""API 端点自动发现：从 5 个服务的 openapi.json 拉取全部端点清单。"""
+"""API 端点自动发现：从 6 个服务的 openapi.json 拉取全部端点清单。"""
 import json
+import os
 import urllib.request
 
 SERVICES = {
@@ -8,6 +9,7 @@ SERVICES = {
     "quota": "http://localhost:8003",
     "administration": "http://localhost:8004",
     "bern-drg": "http://localhost:8006",
+    "data-front": "http://localhost:8007",
 }
 
 
@@ -35,7 +37,9 @@ def discover():
 if __name__ == "__main__":
     data = discover()
     out = {"generated_at": __import__("datetime").datetime.now().isoformat(), "services": data}
-    with open("api_endpoints.json", "w", encoding="utf-8") as f:
+    # conftest 读取的是 qa-tests/ 根目录下的清单，写这里避免两份文件不同步
+    dest = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "api_endpoints.json")
+    with open(dest, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
     for name, info in data.items():
         if "error" in info:

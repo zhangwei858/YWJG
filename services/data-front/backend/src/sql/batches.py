@@ -3,13 +3,14 @@ from __future__ import annotations
 
 
 async def create_batch(db, *, task_type, task_id, view_def_id, trigger_type):
-    return await db.fetchrow(
+    new_id = await db.insert(
         """
         INSERT INTO datafront.df_batch (task_type, task_id, view_def_id, trigger_type)
-        VALUES ($1, $2, $3, $4) RETURNING id
+        VALUES ($1, $2, $3, $4)
         """,
         task_type, task_id, view_def_id, trigger_type,
     )
+    return {"id": new_id}
 
 
 async def finish_batch(db, *, batch_id, status, rows_scanned, rows_upserted,
@@ -38,8 +39,8 @@ async def list_batches(db, *, task_type=None, view_def_id=None, limit=100):
         LEFT JOIN datafront.df_view_def v ON v.id = b.view_def_id
         LEFT JOIN datafront.df_sync_task st ON st.id = b.task_id AND b.task_type = 'sync'
         LEFT JOIN datafront.df_consume_task ct ON ct.id = b.task_id AND b.task_type = 'consume'
-        WHERE ($1::varchar IS NULL OR b.task_type = $1)
-          AND ($2::bigint IS NULL OR b.view_def_id = $2)
+        WHERE ($1 IS NULL OR b.task_type = $1)
+          AND ($2 IS NULL OR b.view_def_id = $2)
         ORDER BY b.started_at DESC LIMIT $3
         """,
         task_type, view_def_id, limit,
@@ -51,10 +52,13 @@ async def batch_stats(db):
     return await db.fetchrow(
         """
         SELECT
-          count(*) FILTER (WHERE started_at::date = current_date) AS today_total,
-          count(*) FILTER (WHERE started_at::date = current_date AND status = 'failed') AS today_failed,
-          count(*) FILTER (WHERE started_at >= current_date - interval '7 days') AS week_total,
-          count(*) FILTER (WHERE started_at >= current_date - interval '7 days' AND status = 'failed') AS week_failed
+          COALESCE(SUM(CASE WHEN DATE(started_at) = CURDATE() THEN 1 ELSE 0 END), 0) AS today_total,
+          COALESCE(SUM(CASE WHEN DATE(started_at) = CURDATE() AND status = 'failed'
+                            THEN 1 ELSE 0 END), 0) AS today_failed,
+          COALESCE(SUM(CASE WHEN started_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+                            THEN 1 ELSE 0 END), 0) AS week_total,
+          COALESCE(SUM(CASE WHEN started_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) AND status = 'failed'
+                            THEN 1 ELSE 0 END), 0) AS week_failed
         FROM datafront.df_batch
         """
     )
@@ -66,7 +70,7 @@ async def add_check_result(db, *, batch_id, check_type, passed,
         """
         INSERT INTO datafront.df_check_result
             (batch_id, check_type, passed, expect_value, actual_value, diff_detail_json)
-        VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+        VALUES ($1,$2,$3,$4,$5,$6)
         """,
         batch_id, check_type, passed, expect_value, actual_value, diff_detail_json,
     )

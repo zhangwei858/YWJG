@@ -14,7 +14,7 @@ async def list_views(db, status=None):
         FROM datafront.df_view_def v
         LEFT JOIN datafront.df_connection c ON c.id = v.source_conn_id
         LEFT JOIN datafront.df_watermark w ON w.view_def_id = v.id
-        WHERE ($1::varchar IS NULL OR v.status = $1)
+        WHERE ($1 IS NULL OR v.status = $1)
         ORDER BY v.id
         """,
         status,
@@ -77,15 +77,13 @@ async def replace_field_maps(db, *, view_def_id, rows):
 
 
 async def table_columns(db, table_name: str):
-    """读 ods 目标表实际列（pg_catalog，校验映射合法性与生成 upsert）。"""
+    """读 ods 目标表实际列（information_schema，校验映射合法性与生成 upsert）。"""
     return await db.fetch(
         """
-        SELECT a.attname AS column_name
-        FROM pg_attribute a
-        JOIN pg_class c ON c.oid = a.attrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname='datafront' AND c.relname=$1 AND a.attnum > 0 AND NOT a.attisdropped
-        ORDER BY a.attnum
+        SELECT column_name AS column_name
+        FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = $1
+        ORDER BY ordinal_position
         """,
         table_name,
     )
@@ -106,8 +104,8 @@ async def set_watermark(db, *, view_def_id, value, batch_id):
         """
         INSERT INTO datafront.df_watermark (view_def_id, watermark_value, watermark_at, last_batch_id)
         VALUES ($1, $2, now(), $3)
-        ON CONFLICT (view_def_id) DO UPDATE
-        SET watermark_value=EXCLUDED.watermark_value, watermark_at=now(), last_batch_id=EXCLUDED.last_batch_id
+        ON DUPLICATE KEY UPDATE
+        watermark_value=VALUES(watermark_value), watermark_at=now(), last_batch_id=VALUES(last_batch_id)
         """,
         view_def_id, value, batch_id,
     )

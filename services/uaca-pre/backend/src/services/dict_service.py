@@ -62,14 +62,17 @@ async def create_dict_item(req: DictItemCreate, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
-            INSERT INTO dict_item (dict_code, dict_value, dict_label, parent_code, sort_order, remark, created_by)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING id, dict_code, dict_value, dict_label
+            INSERT INTO dict_item (dict_code, dict_value, dict_label, parent_code, sort_order, remark)
+            VALUES ($1, $2, $3, $4, $5, $6)
             """,
             req.dict_code, req.dict_value, req.dict_label,
-            req.parent_code, req.sort_order, req.remark, operator_id,
+            req.parent_code, req.sort_order, req.remark,
+        )
+        row = await conn.fetchrow(
+            "SELECT id, dict_code, dict_value, dict_label FROM dict_item WHERE id = $1",
+            new_id,
         )
     logger.info("字典项创建: id=%s code=%s value=%s", row["id"], req.dict_code, req.dict_value)
     return {"id": row["id"], "dict_code": row["dict_code"], "dict_value": row["dict_value"]}
@@ -85,7 +88,7 @@ async def update_dict_item(item_id: int, req: DictItemUpdate, operator_id: int) 
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
-        await conn.fetchrow(
+        await conn.execute(
             """
             UPDATE dict_item
             SET dict_label = COALESCE($1, dict_label),
@@ -93,13 +96,11 @@ async def update_dict_item(item_id: int, req: DictItemUpdate, operator_id: int) 
                 sort_order = COALESCE($3, sort_order),
                 remark = COALESCE($4, remark),
                 is_active = COALESCE($5, is_active),
-                updated_at = NOW(),
-                updated_by = $6
-            WHERE id = $7 AND is_deleted = 0
-            RETURNING id
+                updated_at = NOW()
+            WHERE id = $6 AND is_deleted = 0
             """,
             req.dict_label, req.parent_code, req.sort_order,
-            req.remark, req.is_active, operator_id, item_id,
+            req.remark, req.is_active, item_id,
         )
     logger.info("字典项更新: id=%s", item_id)
     return {"id": item_id}
@@ -115,9 +116,10 @@ async def delete_dict_item(item_id: int, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
+        # dict_item 没有 updated_by 列：操作人由审计上下文 @app_user_id 记录
         await conn.execute(
-            "UPDATE dict_item SET is_deleted = 1, updated_at = NOW(), updated_by = $1 WHERE id = $2",
-            operator_id, item_id,
+            "UPDATE dict_item SET is_deleted = 1, updated_at = NOW() WHERE id = $1",
+            item_id,
         )
     logger.info("字典项删除: id=%s", item_id)
     return {"id": item_id}

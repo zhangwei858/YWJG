@@ -26,7 +26,7 @@ async def list_imports(
                f.status, f.error_msg, f.batch_id, f.created_at
         FROM datafront.df_import_file f
         JOIN datafront.df_view_def v ON v.id = f.view_def_id
-        WHERE ($1::bigint IS NULL OR f.view_def_id = $1)
+        WHERE ($1 IS NULL OR f.view_def_id = $1)
         ORDER BY f.id DESC LIMIT 200
         """,
         view_def_id,

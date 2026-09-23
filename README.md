@@ -8,7 +8,7 @@
   [![FastAPI](https://img.shields.io/badge/FastAPI-0.100+009579.svg)](https://fastapi.tiangolo.com)
   [![Vue.js](https://img.shields.io/badge/vue.js-3.x-4FC0D0.svg)](https://vuejs.org/)
   [![TypeScript](https://img.shields.io/badge/typescript-5.x-3178C6.svg)](https://www.typescriptlang.org/)
-  [![PostgreSQL](https://img.shields.io/badge/postgres-16.x-336791.svg)](https://www.postgresql.org/)
+  [![MySQL](https://img.shields.io/badge/mysql-8.0-4479A1.svg)](https://dev.mysql.com/)
   [![Docker](https://img.shields.io/badge/docker-ready-2496ED.svg)](https://www.docker.com/)
 
   <p align="center">
@@ -62,10 +62,10 @@
 git clone https://github.com/zhangwei858/YWJG.git
 cd YWJG
 
-# 2. 启动基础设施 (PostgreSQL, Redis, Nginx)
+# 2. 启动基础设施 (MySQL 8.0, Redis, Nginx)
 docker compose -f docker-compose.infra.yml up -d
 
-# 3. 启动所有服务
+# 3. 启动所有服务（各服务启动时自跑 migration，五个域库的表/视图/触发器会自动建齐）
 ./start-dev.sh
 ```
 

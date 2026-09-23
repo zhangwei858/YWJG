@@ -54,9 +54,14 @@ async def run_drg_case_batch(db) -> tuple[int, str]:
     )
 
 
+def _affected(status: str) -> int:
+    """db.execute 返回 asyncpg 风格状态串（'INSERT 0 N'/'UPDATE N'），取末段计数。"""
+    return int(status.split()[-1])
+
+
 async def run_drg_dict_batch(db) -> tuple[int, str]:
-    n_dept = await sql.upsert_dept_dict(db)
-    n_group = await sql.upsert_drg_main(db)
+    n_dept = _affected(await sql.upsert_dept_dict(db))
+    n_group = _affected(await sql.upsert_drg_main(db))
     await sql.set_state(db, task_code="drg_dict_batch", watermark=None, rows_total=0)
     return n_group, f"科室字典 upsert 完成；新增病组目录 {n_group} 条（dept 影响行 {n_dept}）"
 

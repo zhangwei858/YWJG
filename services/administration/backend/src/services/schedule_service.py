@@ -53,7 +53,7 @@ async def list_schedules(req: ScheduleQuery, org_id: int | None = None) -> dict:
                d.dept_name, p2.name AS substitute_name
         FROM t_admin_schedule s
         LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON s.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON s.dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN t_admin_physician p2 ON s.substitute_id = p2.id AND p2.is_deleted = 0
         {where}
         ORDER BY s.schedule_date DESC, s.shift_type
@@ -70,18 +70,17 @@ async def create_schedule(req: ScheduleCreate, user_id: int) -> dict:
     """创建排班。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_schedule")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_schedule (physician_id, dept_id, schedule_date, shift_type, status,
                 substitute_id, remark, created_by)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            RETURNING id
             """,
             req.physician_id, req.dept_id, req.schedule_date, req.shift_type,
             req.status, req.substitute_id, req.remark, user_id,
         )
-    logger.info("排班创建: id=%s date=%s shift=%s", row["id"], req.schedule_date, req.shift_type)
-    return {"schedule_id": row["id"]}
+    logger.info("排班创建: id=%s date=%s shift=%s", new_id, req.schedule_date, req.shift_type)
+    return {"schedule_id": new_id}
 
 
 async def update_schedule(schedule_id: int, req: ScheduleCreate, user_id: int) -> dict:
@@ -119,7 +118,7 @@ async def my_schedule(user_id: int) -> list[dict]:
     """我的排班：通过 sys_user.physician_id 找到医师，再查排班。"""
     # 注：t_admin_physician 表无 user_id 字段，关联关系存储在 sys_user.physician_id
     physician_id = await db.fetchval(
-        "SELECT physician_id FROM sys_user WHERE id = $1 AND is_deleted = 0", user_id,
+        "SELECT physician_id FROM `public`.`sys_user` WHERE id = $1 AND is_deleted = 0", user_id,
     )
     if not physician_id:
         return []
@@ -129,7 +128,7 @@ async def my_schedule(user_id: int) -> list[dict]:
                s.status, s.substitute_id, s.remark,
                d.dept_name, p2.name AS substitute_name
         FROM t_admin_schedule s
-        LEFT JOIN department d ON s.dept_id = d.id
+        LEFT JOIN `public`.`department` d ON s.dept_id = d.id
         LEFT JOIN t_admin_physician p2 ON s.substitute_id = p2.id
         WHERE s.physician_id = $1 AND s.is_deleted = 0
             AND s.schedule_date >= CURRENT_DATE

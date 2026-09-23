@@ -42,20 +42,19 @@ async def report_incident(req: IncidentReport, reporter_id: int) -> dict:
     actual_reporter = -1 if req.is_anonymous == 1 else reporter_id
 
     # 生成事件编号
-    report_no = await db.fetchval("SELECT fn_generate_incident_no()")
+    report_no = await db.fetchval("SELECT `public`.`fn_generate_incident_no`()")
     # 查询操作者的 org_id
-    org_id = await db.fetchval("SELECT org_id FROM sys_user WHERE id = $1", reporter_id)
+    org_id = await db.fetchval("SELECT org_id FROM `public`.`sys_user` WHERE id = $1", reporter_id)
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, actual_reporter if actual_reporter > 0 else None, None, "incident")
-        row = await conn.fetchrow(
+        new_id = await conn.insert(
             """
             INSERT INTO t_admin_incident (
                 report_no, reporter_id, physician_id, dept_id, incident_type, incident_level,
                 occur_time, description, patient_influence, immediate_measure,
                 status, is_anonymous, org_id, created_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13)
-            RETURNING id, report_no
             """,
             report_no, actual_reporter, req.physician_id, req.dept_id,
             req.incident_type, req.incident_level, req.occur_time,
@@ -72,10 +71,10 @@ async def report_incident(req: IncidentReport, reporter_id: int) -> dict:
 
     logger.info(
         "不良事件上报: id=%s report_no=%s level=%s anonymous=%s",
-        row["id"], report_no, req.incident_level, req.is_anonymous,
+        new_id, report_no, req.incident_level, req.is_anonymous,
     )
     return {
-        "incident_id": row["id"],
+        "incident_id": new_id,
         "report_no": report_no,
         "status": 0,
         "status_name": "已上报",
@@ -94,7 +93,7 @@ async def get_incident(incident_id: int) -> dict:
                p.name AS physician_name, d.dept_name
         FROM t_admin_incident i
         LEFT JOIN t_admin_physician p ON i.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON i.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON i.dept_id = d.id AND d.is_deleted = 0
         WHERE i.id = $1 AND i.is_deleted = 0
         """,
         incident_id,
@@ -141,7 +140,7 @@ async def list_incidents(req: IncidentQuery, org_id: int | None = None) -> dict:
         args.append(req.end_date)
         idx += 1
     if req.keyword:
-        where += f" AND (i.report_no ILIKE ${idx} OR i.description ILIKE ${idx})"
+        where += f" AND (i.report_no LIKE ${idx} OR i.description LIKE ${idx})"
         args.append(f"%{req.keyword}%")
         idx += 1
 
@@ -158,7 +157,7 @@ async def list_incidents(req: IncidentQuery, org_id: int | None = None) -> dict:
                p.name AS physician_name, d.dept_name
         FROM t_admin_incident i
         LEFT JOIN t_admin_physician p ON i.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN department d ON i.dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON i.dept_id = d.id AND d.is_deleted = 0
         {where}
         ORDER BY i.occur_time DESC, i.created_at DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -247,7 +246,7 @@ async def my_reports(reporter_id: int) -> list[dict]:
         SELECT i.id, i.report_no, i.incident_type, i.incident_level, i.occur_time,
                i.description, i.status, i.created_at, d.dept_name
         FROM t_admin_incident i
-        LEFT JOIN department d ON i.dept_id = d.id
+        LEFT JOIN `public`.`department` d ON i.dept_id = d.id
         WHERE i.reporter_id = $1 AND i.is_deleted = 0
         ORDER BY i.created_at DESC
         """,

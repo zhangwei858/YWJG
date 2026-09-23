@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from ..core.exceptions import NotFoundError, ValidationError
@@ -50,8 +50,8 @@ async def list_surveys(page: int = 1, page_size: int = 20,
                d.dept_name AS target_dept_name,
                p.name AS target_physician_name
         FROM t_admin_survey s
-        LEFT JOIN sys_user u ON s.created_by = u.id
-        LEFT JOIN department d ON s.target_dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u ON s.created_by = u.id
+        LEFT JOIN `public`.`department` d ON s.target_dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN t_admin_physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
         WHERE {where}
         ORDER BY s.created_at DESC
@@ -71,7 +71,7 @@ async def list_surveys(page: int = 1, page_size: int = 20,
 
 async def create_survey(req: Any, user_id: int) -> dict:
     """创建问卷。"""
-    code = await db.fetchval("SELECT fn_generate_survey_code()")
+    code = await db.fetchval("SELECT `public`.`fn_generate_survey_code`()")
     questions_json = json.dumps(
         [q.model_dump() if hasattr(q, "model_dump") else q for q in req.questions],
         ensure_ascii=False,
@@ -82,21 +82,21 @@ async def create_survey(req: Any, user_id: int) -> dict:
     start_date = start.date() if isinstance(start, datetime) else start
     end_date = end.date() if isinstance(end, datetime) else end
     async with db.transaction() as conn:
-        row = await conn.fetchrow(
+        await db.set_user_context(conn, user_id, None, "survey")
+        survey_id = await conn.insert(
             """
             INSERT INTO t_admin_survey (
                 survey_code, survey_name, survey_type, description,
                 question_json, start_date, end_date,
                 anonymity, status, created_by, updated_by
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $9)
-            RETURNING id, survey_code
             """,
             code, req.title, req.survey_type, req.description,
             questions_json, start_date, end_date,
             req.anonymity, user_id,
         )
-    logger.info("创建问卷: id=%s code=%s creator=%s", row["id"], code, user_id)
-    return {"survey_id": row["id"], "survey_code": code, "status": 0, "status_name": "草稿"}
+    logger.info("创建问卷: id=%s code=%s creator=%s", survey_id, code, user_id)
+    return {"survey_id": survey_id, "survey_code": code, "status": 0, "status_name": "草稿"}
 
 
 async def get_survey(survey_id: int) -> dict:
@@ -112,8 +112,8 @@ async def get_survey(survey_id: int) -> dict:
                d.dept_name AS target_dept_name,
                p.name AS target_physician_name
         FROM t_admin_survey s
-        LEFT JOIN sys_user u ON s.created_by = u.id
-        LEFT JOIN department d ON s.target_dept_id = d.id AND d.is_deleted = 0
+        LEFT JOIN `public`.`sys_user` u ON s.created_by = u.id
+        LEFT JOIN `public`.`department` d ON s.target_dept_id = d.id AND d.is_deleted = 0
         LEFT JOIN t_admin_physician p ON s.target_physician_id = p.id AND p.is_deleted = 0
         WHERE s.id = $1 AND s.is_deleted = 0
         """,
@@ -134,14 +134,16 @@ async def delete_survey(survey_id: int, user_id: int) -> dict:
         raise NotFoundError("问卷不存在")
     if row["status"] == 1:
         raise ValidationError("进行中的问卷不能删除")
-    await db.execute(
-        """
-        UPDATE t_admin_survey
-        SET is_deleted = 1, updated_by = $2, updated_at = NOW()
-        WHERE id = $1
-        """,
-        survey_id, user_id,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "survey")
+        await conn.execute(
+            """
+            UPDATE t_admin_survey
+            SET is_deleted = 1, updated_by = $2, updated_at = NOW()
+            WHERE id = $1
+            """,
+            survey_id, user_id,
+        )
     logger.info("删除问卷: id=%s operator=%s", survey_id, user_id)
     return {"survey_id": survey_id, "deleted": True}
 
@@ -160,25 +162,24 @@ async def submit_response(survey_id: int, req: Any, user_id: int) -> dict:
         raise NotFoundError("问卷不存在")
     if survey["status"] != 1:
         raise ValidationError("该问卷当前不可作答")
-    now = db._pool.getloop().time() if db._pool else None  # noqa: SLF001
-    import datetime
-    now_ts = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-    if survey["start_date"] and survey["start_date"] > now_ts:
+    # start/end 为 DATE 列（naive 北京时间基准），与同基准的 today 比较
+    today = (datetime.now(timezone.utc) + timedelta(hours=8)).date()
+    if survey["start_date"] and survey["start_date"] > today:
         raise ValidationError("问卷尚未开始")
-    if survey["end_date"] and survey["end_date"] < now_ts:
+    if survey["end_date"] and survey["end_date"] < today:
         raise ValidationError("问卷已截止")
 
     respondent_name = req.respondent_name or ""
     answers_json = req.answers
 
     async with db.transaction() as conn:
-        row = await conn.fetchrow(
+        await db.set_user_context(conn, user_id, None, "survey")
+        response_id = await conn.insert(
             """
             INSERT INTO t_admin_survey_resp (
                 survey_id, respondent_name, respondent_dept_id,
                 respondent_physician_id, answers, overall_rating, comment, submitted_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-            RETURNING id
             """,
             survey_id, respondent_name, req.respondent_dept_id,
             req.respondent_physician_id, answers_json,
@@ -189,8 +190,8 @@ async def submit_response(survey_id: int, req: Any, user_id: int) -> dict:
             survey_id,
         )
     logger.info("提交答卷: survey_id=%s respondent=%s response_id=%s",
-                survey_id, respondent_name, row["id"])
-    return {"response_id": row["id"], "submitted": True}
+                survey_id, respondent_name, response_id)
+    return {"response_id": response_id, "submitted": True}
 
 
 async def get_statistics(survey_id: int) -> dict:
@@ -218,8 +219,8 @@ async def get_statistics(survey_id: int) -> dict:
         key = str(idx)
         if q_type == "slider":
             rows = await db.fetch(
-                "SELECT answers->>$2 AS ans FROM t_admin_survey_resp "
-                "WHERE survey_id = $1 AND is_deleted = 0 AND answers->>$2 IS NOT NULL",
+                "SELECT JSON_UNQUOTE(JSON_EXTRACT(answers, CONCAT('$.\"', $2, '\"'))) AS ans FROM t_admin_survey_resp "
+                "WHERE survey_id = $1 AND is_deleted = 0 AND JSON_EXTRACT(answers, CONCAT('$.\"', $2, '\"')) IS NOT NULL",
                 survey_id, key,
             )
             vals = [float(r["ans"]) for r in rows if r["ans"]]
@@ -227,8 +228,8 @@ async def get_statistics(survey_id: int) -> dict:
             distribution = {}
         else:
             rows = await db.fetch(
-                "SELECT answers->>$2 AS ans FROM t_admin_survey_resp "
-                "WHERE survey_id = $1 AND is_deleted = 0 AND answers->>$2 IS NOT NULL",
+                "SELECT JSON_UNQUOTE(JSON_EXTRACT(answers, CONCAT('$.\"', $2, '\"'))) AS ans FROM t_admin_survey_resp "
+                "WHERE survey_id = $1 AND is_deleted = 0 AND JSON_EXTRACT(answers, CONCAT('$.\"', $2, '\"')) IS NOT NULL",
                 survey_id, key,
             )
             ans_list = [r["ans"] for r in rows if r["ans"]]
