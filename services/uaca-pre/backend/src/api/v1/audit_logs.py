@@ -1,37 +1,17 @@
 """审计日志 API 路由。
 
-设计稿第6轮 §三 操作日志查询 API。
+设计稿第6轮 §三 操作日志查询 API（路由收敛进 ywjg_common.auth）。
 """
 from __future__ import annotations
 
-from typing import Optional
-
-from fastapi import APIRouter, Depends, Query
+from ywjg_common.auth.audit_router import build_audit_logs_router
 
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
-from ...services import audit_service
+from ...services import audit_service  # noqa: F401  导入即完成 configure 依赖注入
 
-router = APIRouter(prefix="/audit-logs")
-
-
-@router.get("")
-async def list_audit_logs(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    user_id: Optional[int] = None,
-    user_name: Optional[str] = None,
-    module: Optional[str] = None,
-    action: Optional[str] = None,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-    user: CurrentUser = Depends(require_permission("system:audit:read")),
-):
-    """审计日志查询。"""
-    result = await audit_service.list_audit_logs(
-        page=page, page_size=page_size,
-        user_id=user_id, user_name=user_name,
-        module=module, action=action,
-        start_date=start_date, end_date=end_date,
-    )
-    return success(result)
+router = build_audit_logs_router(
+    current_user_cls=CurrentUser,
+    require_permission=require_permission,
+    ok=success,
+)

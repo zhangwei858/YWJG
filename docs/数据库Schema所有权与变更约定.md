@@ -15,7 +15,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 | `public` | 17 | 0 | 7 | 系统公共（sys_* 家族、科室、机构、审计日志） |
 | `admin` | 43 | 0 | 20 | 医务管理（医师、资质、投诉、会诊、监管…） |
 | `quota` | 16 | 0 | 5 | 质控/配额 |
-| `drg` | 26 | 2 | 8 | DRG 分析（含 CN-DRG 明细表，由目录导入器运行时创建） |
+| `drg` | 26 | 2 | 8 | DRG 分析（CN-DRG 明细表由 bern-drg V3 建表，数据由 `tools/seed_drg_catalogs.py` 导入） |
 | `datafront` | 34 | 0 | 0 | 数据前置（视图/抽取任务配置） |
 
 计数取自 2026-09-22 本地 MySQL 落地后的 `information_schema` 实测（表数含运行时产物）。公共函数与存储过程集中在 `public`（9 FUNCTION + 2 PROCEDURE），其中 `fn_set_audit` / `fn_audit_trigger` 家族负责写入审计列。
@@ -28,7 +28,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 | bern-drg | `drg` | drg |
 | cooperation-main | `public` | —（见第二节归属） |
 | data-front | `datafront` | datafront |
-| quota | `quota` | quota（目录导入器例外，见 2.4 V-3） |
+| quota | `quota` | quota（V-3 已整改，目录导入器迁至 tools/，见 2.4） |
 | uaca-pre | `public` | —（见第二节归属） |
 
 ---
@@ -78,9 +78,14 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 |---|------|------|---------|
 | V-1 | quota 具备 `department` 写路径（INSERT/UPDATE/软删） | `services/quota/backend/src/sql/departments.py` + `services/department_service.py` + `api/v1/departments.py` | 下线写接口（仅保留 GET），写操作走 administration 的 API |
 | V-2 | cooperation-main 具备 `sys_config` 写路径（PUT /system/configs） | `services/cooperation-main/backend/src/services/config_service.py` + `api/v1/system.py` | 下线读写接口，配置修改统一走 uaca-pre（schema_check 的 WARN 连带项一并消除） |
-| V-3 | quota 的目录导入器直写 drg 域表 `t_drg_surgery_catalog`、`t_drg_cn_*` 明细表 | `services/quota/backend/src/services/seed_catalogs.py` | 导入器迁到 bern-drg（drg 域 owner），或独立成运维脚本；迁移前它是 CN-DRG 目录唯一的落地入口。（其建表 DDL 已先收编进 quota 的 `V3__mysql_cn_drg_catalog_tables.sql`，不再由 Python 运行时建表） |
+**已整改**：
 
-整改完成前，`qa-tests/schema_check.py` 会将这三项列为 **KNOWN-VIOLATION**（不阻塞 CI，整改后转为硬失败）。
+| # | 违规 | 整改记录 |
+|---|------|---------|
+| V-3 | quota 的目录导入器直写 drg 域表 `t_drg_surgery_catalog`、`t_drg_cn_*` 明细表 | 2026-09-23：`seed_catalogs.py` 迁出为独立运维脚本 `tools/seed_drg_catalogs.py`（手动执行，镜像本就不含 资料库/，容器内启动种子一直是空跑）；9 张 `drg.t_drg_cn_*` 建表 DDL 归属回归 owner（新增 bern-drg `V3__mysql_cn_drg_catalog_tables.sql`，quota 的 V3 因已应用、校验和不可变而原样保留，两份逐字相同、幂等） |
+| V-4 | administration / bern-drg / cooperation-main / quota 的 `auth_service.py` 复制代码直写 `public.sys_user` 登录态（`login_fail_count`/`locked_until`/`last_login_at`，2026-09-23 凌晨 QA 防爆破改造引入） | 2026-09-23：登录/刷新/登出/当前用户与 user_service、schemas、audit 簇统一收敛至 `packages/shared-python/ywjg_common/auth/`（configure 注入各服务 db/redis/异常类，SQL 统一 `public`.` 限定），各服务原路径仅留薄 shim（同 database.py 模式）；登录态写实现全仓唯一，uaca-pre 为 schema owner 且经同一实现发起登录，视为约定 2.2 平台公共登录流 |
+
+整改完成前，`qa-tests/schema_check.py` 会将未整改项列为 **KNOWN-VIOLATION**（不阻塞 CI，整改后转为硬失败）。
 
 ---
 
@@ -137,7 +142,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 
 - 静态扫描 6 个服务源码中的全部 SQL 引用；裸表名按**该文件连接的默认库**解析（文件里若写了 `connect_kwargs("drg")`/`create_database("drg")` 就以它为准，否则取服务默认库，见第一节），不连数据库
 - **ERROR**：非 owner 服务的跨域写操作（DML/DDL）；以及**未加库名限定的跨库引用**——这类写法在 PG 时代靠 search_path 兜底能跑，MySQL 上必报"表不存在"
-- **KNOWN-VIOLATION**：2.4 清单内的已知项（当前登记 3 项违规；脚本输出计数为**代码行级命中次数**，如 quota→department 在 3 个文件中命中即计 3，并非违规项数量）
+- **KNOWN-VIOLATION**：2.4 清单内的已知项（当前登记 V-1 / V-2 / V-4 三项，V-3 已整改；脚本输出计数为**代码行级命中次数**，如 quota→department 在 3 个文件中命中即计 3，并非违规项数量）
 - **WARN**：不在 3.1 白名单内的新增跨库读（提醒评审）
 
 运行方式（本地 / CI 通用，无需数据库）：
@@ -155,7 +160,7 @@ python3 qa-tests/schema_check.py
 
 本文档是 migration 体系的归属依据：
 
-1. **baseline 拆分**：PG 时代的 `docs/数据库初始化脚本.sql` 先按第二节的归属表拆成各服务 `V1__baseline.sql`（admin 域归 administration、drg 域归 bern-drg、quota 域归 quota、public 按对象归属拆给 uaca-pre / administration / cooperation-main，触发器跟随表）；这批 PG 脚本现归档在 `services/<svc>/backend/db/migration_pg/`，MySQL 侧的 `V1__mysql_baseline.sql` + `V2__mysql_routines.sql` 由 `tools/mysql-migration/`（ddl_convert / view_convert / gen_triggers / regen）从归档脚本折算得到。
+1. **baseline 拆分**：PG 时代的 `docs/数据库初始化脚本.sql` 先按第二节的归属表拆成各服务 `V1__baseline.sql`（admin 域归 administration、drg 域归 bern-drg、quota 域归 quota、public 按对象归属拆给 uaca-pre / administration / cooperation-main，触发器跟随表）；这批 PG 脚本现归档在 `tools/mysql-migration/archive/migration_pg/<svc>/`（2026-09-23 从各服务 `backend/db/` 迁出，初始化脚本原件同入 `archive/`），MySQL 侧的 `V1__mysql_baseline.sql` + `V2__mysql_routines.sql` 由 `tools/mysql-migration/`（ddl_convert / view_convert / gen_triggers / regen）从归档脚本折算得到。
 2. **历史表隔离**：每个服务一张 `public.schema_migrations_<service>` 历史表，版本号空间互不干扰。
 3. **审核规则**：migration PR 审核时核对——脚本是否只含自有对象的变更；破坏性变更是否走了两阶段流程；是否更新了 3.1 依赖清单。
 4. **新环境验证**：全新 5 个域库上 6 个服务按任意顺序启动，最终结构必须与现有生产库一致（本地/CI 用 `tools/mysql-migration/apply_baselines.py` + `verify_baselines.py` 直接核对，这是 migration 体系验收标准之一）。
@@ -165,14 +170,14 @@ python3 qa-tests/schema_check.py
 | 项 | 现状 |
 |------|------|
 | Runner 实现 | `packages/shared-python/ywjg_common/migration.py`：`GET_LOCK('ywjg_migration', 60)` 全局串行（会话级锁，断连自动释放）+ SHA-256 校验和防篡改 + baseline 登记模式 |
-| 脚本目录 | 每服务 `db/migration/V1__mysql_baseline.sql`（建表/索引/视图，按 `USE <域库>;` 分段）+ `V2__mysql_routines.sql`（审计触发器 + 例程）；6 服务全部就位；quota 另有 `V3__mysql_cn_drg_catalog_tables.sql` 收编原先由 `seed_catalogs.py` 运行时 `CREATE TABLE` 的 9 张 `drg.t_drg_cn_*` 明细表；PG 原脚本移入 `db/migration_pg/` 归档，不再被 Runner 执行 |
+| 脚本目录 | 每服务 `db/migration/V1__mysql_baseline.sql`（建表/索引/视图，按 `USE <域库>;` 分段）+ `V2__mysql_routines.sql`（审计触发器 + 例程）；6 服务全部就位；9 张 `drg.t_drg_cn_*` 明细表 DDL 现由 owner bern-drg 的 `V3__mysql_cn_drg_catalog_tables.sql` 承载（quota 的同名 V3 因已应用而原样保留，两份逐字相同、幂等）；PG 原脚本移入 `tools/mysql-migration/archive/migration_pg/` 归档（2026-09-23），不再被 Runner 执行 |
 | 服务接入 | 6 个服务 `main.py` lifespan 启动时执行（建池之前），失败即终止启动 |
 | 已部署环境首次接入 | 环境变量 `MIGRATION_BASELINE=1`（V1 只登记不执行；6 服务各成功启动一次后删除该变量） |
 | 共享例程分发 | 9 FUNCTION + 2 PROCEDURE 统一建在 `public`（`fn_set_audit`/`fn_audit_trigger`/`fn_nextval`/`fn_generate_*`/`sp_audit_log`），随各服务 V2 幂等冗余分发——任一服务先启动时触发器依赖均成立；`sp_refresh_mv_quality_trend_monthly` 随 quota V1 落地 |
 | 序列的 MySQL 等价物 | 列默认值类序列并入 `AUTO_INCREMENT`；被函数/DML 显式取值的 5 个落成 `public.ywjg_sequence` 计数表 + `fn_nextval()` |
 | 视图与"物化视图" | 普通视图（`drg.v_drg_mr_wide` 等 2 个）随各自 owner 基线落地；MySQL 无物化视图，`public.mv_quality_trend_monthly` 落成普通表，由 quota 的刷新过程重建，归属仍记 **quota** |
 | 审计分区 | `public.audit_log` 为 `RANGE COLUMNS(created_at)` 月分区 + `audit_log_pmax` 兜底；`apply_baselines.py` 落地后自动补齐未来 2 个月，运维侧每月跑 `tools/mysql-migration/audit_partitions.py --apply`（只补不删） |
-| 验收结果 | `verify_baselines.py` 35 项通过 / 0 失败；`schema_check.py` ERROR=0 WARN=0（5 项已登记 KNOWN-VIOLATION）；`check_service_sql.py` 532 条静态语句 0 失败；`sweep_read_paths.py` 运行时扫掠 SQL 失败 0 |
+| 验收结果 | `verify_baselines.py` 35 项通过 / 0 失败；`schema_check.py` ERROR=0 KNOWN-VIOLATION=4 WARN=0（V-3/V-4 已整改清零，余 V-1 三处 + V-2 一处行级命中）；`check_service_sql.py` 532 条静态语句 0 失败；`sweep_read_paths.py` 运行时扫掠 SQL 失败 0 |
 
 以下 5.2 为 PG 时代的落地记录，保留仅供追溯（其中的 search_path / advisory lock / 序列限定名等表述已被上表取代）。
 

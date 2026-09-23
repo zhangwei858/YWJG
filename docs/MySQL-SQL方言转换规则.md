@@ -92,8 +92,9 @@
    登录不了，仅作为其他种子行的 `created_by` 外键目标。**这两个账号只属于测试库，生产必须删掉。**
    项目里的运行期自建表只剩一处：data-front 自定义视图的目标表（`api/v1/views.py` 按
    `df_view_def` 现场建表）。CN-DRG 分组明细表 `drg.t_drg_cn_*` 原先也由 quota 的
-   `seed_catalogs.py` 启动时 `CREATE TABLE IF NOT EXISTS`，MySQL 侧已收编进
-   `services/quota/backend/db/migration/V3__mysql_cn_drg_catalog_tables.sql`（`verify_baselines.py`
+   `seed_catalogs.py` 启动时 `CREATE TABLE IF NOT EXISTS`，MySQL 侧先收编进 quota V3、
+   2026-09-23 起归属回归 owner（`services/bern-drg/backend/db/migration/V3__mysql_cn_drg_catalog_tables.sql`，
+   quota 的 V3 因已应用而保留，两份逐字相同；`verify_baselines.py`
    仍按前缀白名单，因为 PG 脚本里没有定义这些表）。
 9. **分区不会自己长**。PG 是声明式分区（`PARTITION OF` 建一张子表就生效），MySQL 的
    `PARTITION BY RANGE COLUMNS` 边界写死在 DDL 里；超出最大边界的数据**静默落进 `audit_log_pmax`**，
@@ -101,7 +102,7 @@
    `apply_baselines.py` 补一次，运行期每月跑
    `python3 tools/mysql-migration/audit_partitions.py --apply`（幂等，缺分区时退出码 1）。
 10. `ON DUPLICATE KEY UPDATE col = VALUES(col)` 从 MySQL 8.0.20 起弃用（自检里会看到
-    `'VALUES function' is deprecated` 告警，`seed_catalogs.py` 等若干处仍在用）。8.0 上行为不变，
+    `'VALUES function' is deprecated` 告警，`tools/seed_drg_catalogs.py` 等若干处仍在用）。8.0 上行为不变，
     新写或改到的语句顺手换成行别名形式：`INSERT … VALUES (…) AS new ON DUPLICATE KEY UPDATE col = new.col`。
 11. **`information_schema` 的列名在大写键上**。asyncpg 返回小写列名，MySQL 的
     `information_schema.columns` 等视图把列名报成 `COLUMN_NAME`/`TABLE_NAME`，DictCursor 直接把这个
@@ -112,7 +113,7 @@
     `SET SESSION sql_notes = 0` 关不掉）；aiomysql 见 `warning_count > 0` 就补一次 `SHOW WARNINGS`
     并 `warnings.warn`，等于每行多一个往返加一行日志。CN-DRG 目录 10.6 万行幂等重推过一遍，
     启动 3 分多钟、日志 19 MB。做法：先 `SELECT` 目标表的唯一键集合，只插缺失行，
-    `INSERT IGNORE` 退化为并发兜底（见 `seed_catalogs.seed_cn_drg`）。PG 的
+    `INSERT IGNORE` 退化为并发兜底（见 `tools/seed_drg_catalogs.py` 的 `seed_cn_drg`）。PG 的
     `ON CONFLICT DO NOTHING` 一个警告都不发，所以这条坑只在 MySQL 侧存在。
 
 ## 四、改完之后怎么算过

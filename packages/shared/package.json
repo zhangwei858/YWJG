@@ -2,13 +2,20 @@
   "name": "@ywjg/shared",
   "version": "1.0.0",
   "private": true,
-  "description": "医务监管系统前端共享模块：request / sso / auth store / 路由守卫",
+  "description": "医务监管系统前端共享模块：request / sso / auth store / 路由守卫 / 用户偏好 / 机构 / 格式化 / 加密",
   "type": "module",
   "exports": {
     "./request": "./src/request/index.ts",
     "./sso": "./src/sso/index.ts",
     "./auth": "./src/auth/index.ts",
-    "./router": "./src/router/index.ts"
+    "./router": "./src/router/index.ts",
+    "./user": "./src/user/index.ts",
+    "./institution": "./src/institution/index.ts",
+    "./format": "./src/utils/format.ts",
+    "./encrypt": "./src/utils/encrypt.ts"
+  },
+  "dependencies": {
+    "dayjs": "^1.11.10"
   },
   "peerDependencies": {
     "axios": "^1.x",

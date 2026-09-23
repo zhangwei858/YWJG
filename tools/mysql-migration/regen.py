@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """重跑全部 MySQL 迁移脚本生成（ddl_convert + gen_triggers），一条命令看结果。
 
-PG 原稿目录约定：db/migration_pg（db/migration 放生成出来的 MySQL 脚本）。
+PG 原稿目录约定：archive/migration_pg（服务 db/migration 放生成出来的 MySQL 脚本；PG 稿已于 2026-09-23 从各服务目录归档至此）。
 用法：
     python tools/mysql-migration/regen.py                 # 6 个服务全跑，产物落 db/migration
     python tools/mysql-migration/regen.py --services quota,bern-drg
@@ -36,7 +36,7 @@ def main() -> int:
     a = ap.parse_args()
     bad = 0
     for svc in [s.strip() for s in a.services.split(",") if s.strip()]:
-        pg_dir = ROOT / "services" / svc / "backend" / "db" / "migration_pg"
+        pg_dir = HERE / "archive" / "migration_pg" / svc
         if not pg_dir.is_dir():
             print(f"== {svc}: 无 {pg_dir}，跳过")
             continue

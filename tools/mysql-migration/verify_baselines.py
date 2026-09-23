@@ -119,7 +119,7 @@ async def check_coverage(conn, ck: Checks) -> None:
     总数掩盖（总数只能发现规模变化，发现不了具体是哪张）。
     """
     pg: set[str] = set()
-    for f in sorted((ROOT / "services").glob("*/backend/db/migration_pg/*.sql")):
+    for f in sorted((ROOT / "tools" / "mysql-migration" / "archive" / "migration_pg").glob("*/*.sql")):
         for m in PG_TABLE_RE.finditer(f.read_text("utf-8", errors="ignore")):
             pg.add(m.group(1).replace("`", "").replace('"', "").lower())
     # PG 的 audit_log 是声明式分区表，分区子表在 MySQL 合成一张普通表（按月分区未启用）

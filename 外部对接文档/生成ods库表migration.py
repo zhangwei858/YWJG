@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 datafront 域 ods 贴源表 DDL（PG 方言，落 data-front 的 migration_pg 存档）。
+"""生成 datafront 域 ods 贴源表 DDL（PG 方言，落 tools/mysql-migration/archive/migration_pg/data-front/ 存档）。
 
 从《外部对接文档/YWJG数据对接接口规范.xlsx》读取 23 个视图/接口的字段清单，
 按《docs/data-front服务设计方案.md》4.2 节规则生成建表 SQL：
@@ -8,17 +8,17 @@
 - 主表/字典表：UNIQUE(org_id, 幂等键)；明细表（group_refresh）：无 UNIQUE + 关联索引
 - 分区策略（ods_fee_detail/lab_report/mr_doc 按年）：V2 暂不分区，数据量增长后走 expand migration
 
-本脚本仍产出 PG 方言，只写 migration_pg/ 存档；MySQL 侧的 ods 表已由
+本脚本仍产出 PG 方言，只写上述 PG 存档；MySQL 侧的 ods 表已由
 tools/mysql-migration/ddl_convert.py 从该存档转换并折进 V1__mysql_baseline.sql，
 不要把手写 DDL 直接放进 db/migration/（Runner 会照原样对 MySQL 执行）。
 
 用法：
-  python3 对外对接文档/生成ods库表migration.py            # 生成 PG 版 V2 到 migration_pg/
-  python3 对外对接文档/生成ods库表migration.py --inspect  # 仅打印各视图字段清单（核对 uniq 键用）
+  python3 外部对接文档/生成ods库表migration.py            # 生成 PG 版 V2 到 archive/migration_pg/
+  python3 外部对接文档/生成ods库表migration.py --inspect  # 仅打印各视图字段清单（核对 uniq 键用）
   # 改动后重新折进 MySQL 基线：
   #   python3 tools/mysql-migration/ddl_convert.py \
-  #     services/data-front/backend/db/migration_pg/V1__datafront_meta.sql \
-  #     services/data-front/backend/db/migration_pg/V2__ods_tables.sql \
+  #     tools/mysql-migration/archive/migration_pg/data-front/V1__datafront_meta.sql \
+  #     tools/mysql-migration/archive/migration_pg/data-front/V2__ods_tables.sql \
   #     --out services/data-front/backend/db/migration --strict
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ import openpyxl
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_XLSX = ROOT / "外部对接文档" / "YWJG数据对接接口规范.xlsx"
-OUT_SQL = ROOT / "services" / "data-front" / "backend" / "db" / "migration_pg" / "V2__ods_tables.sql"
+OUT_SQL = ROOT / "tools" / "mysql-migration" / "archive" / "migration_pg" / "data-front" / "V2__ods_tables.sql"
 
 IDENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,62}$")
 

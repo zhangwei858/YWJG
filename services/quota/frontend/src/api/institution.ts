@@ -1,28 +1,11 @@
 /**
- * 机构管理 API
+ * 机构管理 API（共享实现，仅指定本服务的 API 前缀）
  */
-import request from '@/utils/request'
+import { createInstitutionApi } from '@ywjg/shared/institution'
 
-export interface Institution {
-  id: number
-  org_code: string
-  org_name: string
-  org_level: string | null
-  org_type: string
-  bed_count: number
-  contact_phone: string | null
-  address: string | null
-  logo_url: string | null
-  status: number
-  user_count?: number
-  created_at: string
-  updated_at: string
-}
+export type { Institution } from '@ywjg/shared/institution'
 
-export function getInstitutions(): Promise<Institution[]> {
-  return request.get('/institutions') as any
-}
+const api = createInstitutionApi('/api/v1/quota')
 
-export function getCurrentOrg(): Promise<Institution | null> {
-  return request.get('/auth/me/org') as any
-}
+export const getInstitutions = api.getInstitutions
+export const getCurrentOrg = api.getCurrentOrg

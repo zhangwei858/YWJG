@@ -1,22 +1,29 @@
-"""资料库数据导入：手术目录 + CN-DRG分组方案。
+"""资料库数据导入：手术目录 + CN-DRG分组方案（独立运维脚本）。
 
-读取 资料库/ 下的 Excel 文件，幂等写入 drg 库。
-新环境部署时在 main.py 的 _seed_if_needed 中调用。
+读取 资料库/ 下的 Excel 文件，幂等写入 drg 库（owner = bern-drg，
+本脚本以运维身份代 owner 落地目录数据，见《数据库Schema所有权与变更约定.md》2.4 V-3 整改记录）。
+原先由 quota 启动 lifespan 自动执行，因跨域写违规于 2026-09-23 迁出为手动脚本。
+
+用法（需 DB_DEFAULTS_FILE 指向 MySQL 客户端口令文件，同 tools/mysql-migration）：
+    python tools/seed_drg_catalogs.py
 """
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 
 import aiomysql
 import openpyxl
 
-from ywjg_common.database import connect_kwargs
-from ywjg_common.sqlbind import bind
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "packages" / "shared-python"))
+
+from ywjg_common.database import connect_kwargs  # noqa: E402
+from ywjg_common.sqlbind import bind  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent.parent
 DATA_DIR = REPO_ROOT / "资料库"
 
 

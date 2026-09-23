@@ -76,13 +76,15 @@ PUBLIC_READABLE = {
 }
 
 # 已知违规（约定文档 2.4，整改后置空）：{(服务, schema.表): 说明}
+# V-3（quota 目录导入器直写 drg 域表）已于 2026-09-23 整改：
+#   seed_catalogs.py 迁为 tools/seed_drg_catalogs.py 独立运维脚本，建表 DDL 归 bern-drg V3。
+# V-4（auth_service 复制簇直写 public.sys_user 登录态）已于 2026-09-23 整改：
+#   统一实现收敛至 packages/shared-python/ywjg_common/auth/，services/*/src 内不再有写点。
 KNOWN_VIOLATIONS = {
     ("quota", "public.department"):
         "V-1 quota 的 department 写路径待下线（保留 GET，写走 administration API）",
     ("cooperation-main", "public.sys_config"):
         "V-2 cooperation-main 的 sys_config 写路径待下线（配置修改走 uaca-pre）",
-    ("quota", "drg.t_drg_surgery_catalog"):
-        "V-3 quota 的目录导入器 seed_catalogs 直写 drg 域表（待迁到 bern-drg 或独立运维脚本）",
 }
 
 # 仅触发器可写的对象（任何服务的直接 DML 都违规）
@@ -98,7 +100,7 @@ RE_READ = re.compile(
 RE_CREATE_Q = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?`(\w+)`\.`(\w+)`", re.I)
 RE_CREATE_BARE = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?`(\w+)`\s*\(", re.I)
 RE_USE = re.compile(r"^USE\s+`?(\w+)`?\s*;$", re.I)
-# 少数模块自带连接（如 quota 的 seed_catalogs 直连 drg 库），裸名按它自己的库解析
+# 少数模块自带连接（connect_kwargs/create_database 显式指定库），裸名按它自己的库解析
 RE_CONN_DB = re.compile(r"(?:connect_kwargs|create_database)\(\s*[\"'](\w+)[\"']")
 
 

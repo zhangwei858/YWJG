@@ -906,8 +906,8 @@
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
         <div>• <strong style="color:var(--accent-blue);">uaca-pre</strong>：自有 7 张 — sys_* / dict_item / audit_log 月分区（public 共 17 张＝11 业务表＋6 张 schema_migrations_*）；V2 装 17 个触发器</div>
         <div>• <strong style="color:var(--accent-rose);">administration</strong>：<code>admin</code> 43 张表 + <code>public.department</code>；V2 装 78 个触发器</div>
-        <div>• <strong style="color:var(--accent-green);">quota</strong>：<code>quota</code> 16 张表；V3 另建 <code>drg</code> 9 张 CN-DRG 目录明细表（原由 seed_catalogs.py 运行时建表）；V2 装 20 个触发器</div>
-        <div>• <strong style="color:var(--accent-purple);">bern-drg</strong>：<code>drg</code> 自有 17 张表 + 2 视图（宽表拆分：主表+diag/oper/fee 子表+v_drg_mr_wide；另 9 张 t_drg_cn_* 归 quota V3）；V2 装 32 个触发器</div>
+        <div>• <strong style="color:var(--accent-green);">quota</strong>：<code>quota</code> 16 张表；V2 装 20 个触发器</div>
+        <div>• <strong style="color:var(--accent-purple);">bern-drg</strong>：<code>drg</code> 自有 17 张表 + 2 视图（宽表拆分：主表+diag/oper/fee 子表+v_drg_mr_wide）；V3 建 9 张 t_drg_cn_* CN-DRG 明细表（原 quota V3，2026-09-23 归属回归，数据由 tools/seed_drg_catalogs.py 导入）；V2 装 32 个触发器</div>
         <div>• <strong style="color:var(--accent-cyan);">cooperation-main</strong>：<code>public</code> 自有对象（institution 等）；V2 装 4 个触发器</div>
         <div>• <strong style="color:var(--accent-rose);">data-front</strong>：<code>datafront</code> 34 张表（df_* 元数据 + ods_* 接入表），无审计触发器</div>
         <div>• <strong style="color:var(--accent-amber);">全部 V2</strong>：9 FUNCTION + 2 PROCEDURE 统一装 <code>public</code>（fn_set_audit / fn_audit_trigger / fn_nextval / sp_audit_log），冗余分发保持一致</div>

@@ -1,91 +1,13 @@
-"""审计日志服务。
+"""审计日志服务 shim：转发 ywjg_common.auth.audit_service 共享实现。
 
-设计稿第6轮 §三 操作日志查询 API。
-所有 SQL 走原生参数化查询，禁止 ORM。
+audit_log 的 owner 为 uaca-pre（约定 2.2），本服务只读查询与 cooperation-main
+共用 ywjg_common 实现。
 """
 from __future__ import annotations
 
-import logging
-from typing import Any, Optional
-
 from ..database import db
+from ywjg_common.auth.audit_service import configure, list_audit_logs
 
-logger = logging.getLogger(__name__)
+configure(db=db)
 
-
-async def list_audit_logs(
-    page: int = 1,
-    page_size: int = 20,
-    user_id: Optional[int] = None,
-    user_name: Optional[str] = None,
-    module: Optional[str] = None,
-    action: Optional[str] = None,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-) -> dict:
-    """审计日志查询。"""
-    # 审计日志不软删除，不过滤is_deleted
-    where: list[str] = []
-    args: list[Any] = []
-    idx = 1
-
-    if user_id:
-        where.append(f"user_id = ${idx}"); args.append(user_id); idx += 1
-    if user_name:
-        where.append(f"user_name LIKE ${idx}"); args.append(f"%{user_name}%"); idx += 1
-    if module:
-        where.append(f"module = ${idx}"); args.append(module); idx += 1
-    if action:
-        where.append(f"action = ${idx}"); args.append(action); idx += 1
-    if start_date:
-        where.append(f"created_at >= ${idx}"); args.append(start_date); idx += 1
-    if end_date:
-        where.append(f"created_at <= ${idx}"); args.append(end_date); idx += 1
-
-    where_sql = " AND ".join(where)
-    base_sql = "SELECT COUNT(*) FROM audit_log"
-    if where_sql:
-        base_sql += f" WHERE {where_sql}"
-    total = await db.fetchval(base_sql, *args)
-
-    offset = (page - 1) * page_size
-    args.extend([page_size, offset])
-    query_sql = """
-        SELECT id, user_id, user_name, user_role,
-               module, action, target_type, target_id,
-               before_data, after_data,
-               request_ip, user_agent, result,
-               created_at
-        FROM audit_log
-    """
-    if where_sql:
-        query_sql += f" WHERE {where_sql} "
-    query_sql += f"""
-        ORDER BY created_at DESC
-        LIMIT ${idx} OFFSET ${idx + 1}
-    """
-    rows = await db.fetch(query_sql, *args)
-    return {
-        "items": [
-            {
-                "id": r["id"],
-                "user_id": r["user_id"],
-                "user_name": r["user_name"] or "",
-                "user_role": r["user_role"] or "",
-                "module": r["module"] or "",
-                "action": r["action"] or "",
-                "target_type": r["target_type"] or "",
-                "target_id": r["target_id"],
-                "before_data": r["before_data"] or {},
-                "after_data": r["after_data"] or {},
-                "ip_address": r["request_ip"] or "",
-                "user_agent": (r["user_agent"] or "")[:80],
-                "result": r["result"],
-                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-            }
-            for r in rows
-        ],
-        "total": total or 0,
-        "page": page,
-        "page_size": page_size,
-    }
+__all__ = ["configure", "list_audit_logs"]

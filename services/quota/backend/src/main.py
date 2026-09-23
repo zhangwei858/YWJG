@@ -39,10 +39,9 @@ _MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
 
 
 async def _seed_if_needed():
-    """按需注入种子数据。"""
-    from .services import seed_assessment, seed_catalogs
+    """按需注入种子数据。（drg 域目录导入器已迁至 tools/seed_drg_catalogs.py 独立运维脚本）"""
+    from .services import seed_assessment
     await seed_assessment.seed_ph_assessment()
-    await seed_catalogs.seed_all()
 
 
 @asynccontextmanager

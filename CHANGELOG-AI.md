@@ -20,6 +20,34 @@
 
 ---
 
+## 2026-09-23 10:50 | 重构 | 冗余治理第二批：认证/工具复制簇收敛进共享包（V-4 清零）+ PG 归档 + 对接文档目录合并
+- 原因：冗余治理四步计划的②④。`login.py`×5、`auth_service.py`×4（264 行逐字节相同）、`user_service.py`×4、`schemas/login.py`×4、`audit_service.py`×2 均为跨服务复制粘贴（≈1900 行），昨日 QA 引入的 `public.sys_user` 登录态写点即出自该复制簇（V-4）；前端 `institution/format/encrypt/user` 模块 5-6 份零差异复制；`migration_pg/`（≈1.2 万行已应用的 PG 历史稿）留在服务目录里是噪音，且 `外部对接文档/` 与 `对外对接文档/` 两目录含同名同 md5 规范 xlsx
+- 改动：
+  - **后端收敛（V-4）**：新建 `packages/shared-python/ywjg_common/auth/`（deps.py configure 注入 db/redis/异常类/settings、schemas.py、auth_service.py、user_service.py、login_router.py build_login_router、audit_service.py、audit_router.py）；4 服务 ×4 文件 + coop/uaca 的 audit 簇共 20 处原路径改薄 shim；共享 SQL 统一 `public`.` 限定（coop 默认库即 public，语义不变）；uaca-pre 的 auth/user/schemas 真源变体**未动**；`pyproject.toml` 共享包补 fastapi 依赖声明
+  - **前端收敛**：`@ywjg/shared` 新增 `./user ./institution ./format ./encrypt` 4 个子路径导出 + `createInstitutionApi(apiBase)`/`createInstitutionStore(api)` 工厂；5 服务 `api/institution.ts`、`stores/institution.ts`、`utils/format.ts`、`utils/encrypt.ts` 与 6 服务 `stores/user.ts` 改薄转发；`guards.ts`/`AppHeader.vue` 因绑定各服务本地 auth store 实例按规则**不搬**；packages/shared 补 dayjs 依赖（版本与服务一致），root `npm install` 仅更新 lock
+  - **归档**：6 服务 `backend/db/migration_pg/`（21 个文件）git mv → `tools/mysql-migration/archive/migration_pg/<svc>/`，`docs/数据库初始化脚本.sql` → `archive/`；`regen.py`/`verify_baselines.py` 扫描路径同步改；`外部对接文档/生成ods库表migration.py` 的 OUT_SQL 与用法注释指到新存档（其硬编码 Mac 路径的姊妹脚本 `生成对接规范.py` 原样搬入未改）
+  - **对接文档合并**：保留 `外部对接文档/`（README、dataResult 设计方案、两生成脚本的输入输出全部引用它），两脚本 git mv 入内，`对外对接文档/` 的重复 xlsx（md5 相同）git rm、目录消失
+  - 文档：约定 2.4（V-4 整改完成 + 平台公共登录流说明）、5.1（存档路径）；`schema_check.py` 撤下 V-4 登记项（V-1/V-2 保留待业务侧下线写接口，属后续任务）
+  - **第③步（V2 例程去重）明确跳过**：`V2__mysql_routines.sql` 已应用、runner 校验和闸口不可触碰，且约定 5.1 将"public 例程随各服务 V2 幂等冗余分发（任一服务先启动依赖均成立）"记为有意设计、rebaseline 窗口已声明关闭——去重需重开窗口，风险大于收益
+- 验证：`py qa-tests/schema_check.py` → ERROR=0 KNOWN-VIOLATION=4（V-1×3+V-2×1）WARN=0 退出码 0；5 服务 `import src.main` 全 OK（.venv，ywjg-common 为 editable 安装）；4 服务 `/auth/*`、`/audit-logs` OpenAPI 路径/参数/operationId 与原一致；前端 6 workspace `vue-tsc --noEmit && vite build` 全过（子代理）+ quota 构建独立复核通过（exit 0）；全部改动文件 `py_compile` 通过
+- 未动：任何已应用迁移脚本字节、业务 SQL 语义（$n 占位符逐字保留）、uaca-pre 的 auth/user/schemas/login、`core/dependencies.py`（各服务本就有差异）、V-1/V-2 写接口行为、`外部对接文档/DRG`（0 字节未跟踪杂散文件，非本次产物）、`docs/ywjg-architecture.*`（用户另一会话的出图产物，保持未跟踪）
+
+---
+
+## 2026-09-23 09:40 | 重构 | V-3 整改：CN-DRG 目录 DDL 归属回归 bern-drg，导入器迁为独立运维脚本
+- 原因：冗余治理第 1 步。9 张 `drg.t_drg_cn_*` 明细表的建表 DDL 因历史原因收编在 quota 的 V3（drg 域 owner 是 bern-drg，违反约定 2.3"DDL 变更权归 owner"，且新环境 bern-drg 先于 quota 启动时自家分析页读不到这些表）；`seed_catalogs.py` 直写 drg 域表是约定 2.4 登记的 V-3 违规。quota 的 V3 已应用、runner SHA-256 校验和不可变，故文件原样保留作历史
+- 改动：
+  - `services/bern-drg/backend/db/migration/V3__mysql_cn_drg_catalog_tables.sql`（新增）：与 quota V3 逐字相同的 9 张表 `IF NOT EXISTS` DDL + 归属说明头注释（幂等冗余分发模式，同共享例程）
+  - `services/quota/backend/src/services/seed_catalogs.py` → `tools/seed_drg_catalogs.py`（git mv）：改为独立运维脚本，自带 sys.path 引导（同 audit_partitions.py 模式），文档字符串写明用法
+  - `services/quota/backend/src/main.py`：lifespan 去掉 `seed_catalogs.seed_all()` 调用（镜像本就不含 资料库/，容器内该种子一直是空跑，无行为回退）；`seed_assessment` 保留
+  - `services/quota/backend/requirements.txt`：删除仅 seed_catalogs 使用的 `openpyxl`（quota src 全量 grep 确认无其他引用）
+  - `qa-tests/schema_check.py`：V-3 移出 KNOWN_VIOLATIONS；同时发现 HEAD 上已存在未登记的 12 处 `public.sys_user` 登录态跨服务直写（2026-09-23 凌晨 QA 防爆破改造引入、属 auth_service 复制簇），按流程登记为 V-4 待第 2 步收敛整改（登记前 HEAD 实跑 ERROR=12/退出码 1，登记后 ERROR=0/KNOWN=16/WARN=0）
+  - 文档同步：《数据库Schema所有权与变更约定》2.4 V-3 移入"已整改"+新增 V-4、第一节 drg 表说明、5.1 脚本目录/验收结果；《服务架构全景图》md+html quota/bern-drg 行；《MySQL-SQL方言转换规则》第 8/10/12 条路径引用
+- 验证：`py qa-tests/schema_check.py` → ERROR=0 KNOWN-VIOLATION=16 WARN=0 退出码 0；`diff` 两版 V3 语句体逐字节一致；`.venv python tools/seed_drg_catalogs.py` 真实跑通（手术目录 2053/3603/904 条计数吻合，CN-DRG 111k 行全部"已存在、新增 0 行"，幂等成立）；runner 真机落地 `migration.run('bern-drg',...)` → newly_applied=[3]，仅"Table already exists"警告；`import src.main`（quota）通过；`py_compile` 通过
+- 未动：quota 的 V3 文件一字节未改（校验和闸口）；`public.sys_user` 写路径代码未改（仅登记 V-4）；V-1（department）/V-2（sys_config）维持原状；migration_pg 归档、前端复制簇、其余服务未触碰
+
+---
+
 ## 2026-09-23 01:40 | 修复 | 深度 QA 全量回归：认证锁定簇 / 空事务清零 / dept_id 哨兵 / spa_server MIME / 门户卡片 dev 构建
 - 原因：用户要求"深度全面 QA + 修所有已知 bug"。六服务在跑通后暴露四类根因：① DATETIME naive 与 aware datetime 比较必抛 TypeError（登录锁定/密码过期 500），且门户 login 完全缺失失败计数（爆破旁路）；② `async with db.transaction():` 不绑定 `as conn`，语句走 autocommit 新连接，BEGIN 空转——全仓多处写路径无原子性也无审计上下文；③ MySQL 唯一键不去重 NULL，quota 全院行 dept_id=NULL 可无限重复；改基线文件后 checksum 防篡改闸口又拒绝启动；④ Windows 注册表把 `.js` 映射为 `text/plain`，spa_server 严格 MIME 校验下六前端全白屏（E2E 0/76），且本地 portal dist 是生产网关模式构建，卡片跳回 3001
 - 改动：
