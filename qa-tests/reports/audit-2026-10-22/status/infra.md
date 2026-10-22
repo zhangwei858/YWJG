@@ -37,7 +37,7 @@
 | INFRA-014 | P2 | 未知 /api 与 HEAD 被 SPA 回退吞掉返回 200 HTML | 未修 | `spa_server.py:71-76` translate_path 仅豁免 `/assets/`，未豁免 `/api/`；无 `do_HEAD` 覆写；`nginx.conf:157-161` `location /` 兜底门户，无 /api 404 块——原样 |
 | INFRA-015 | P2 | root 口令=应用口令，应用账号 GRANT ALL@'%' | 未修 | `docker-compose.infra.yml:10,13` 仍 MYSQL_ROOT_PASSWORD=${DB_PASSWORD}=MYSQL_PASSWORD；`deploy/mysql/init-databases.sh:24` 仍 `GRANT ALL … TO '${MYSQL_USER}'@'%'` |
 | INFRA-016 | P2 | audit_log 缺 2026-10/11 分区，脚本只比最大边界检不出空洞 | 未修 | live 干跑 `audit_partitions.py` 今日输出仍是"现有边界 ['2026-09-01','2026-10-01','2026-12-01','2027-01-01']+pmax，分区充足"；`:92` 仍 `b > bounds[-1]` 单点比较，空洞逻辑未修 |
-| INFRA-017 | P2 | audit_log IP/URL/UA 恒 NULL 且无 LOGIN 事件 | 已修✅(工作区) | live SELECT：`LOGIN 23 / LOGIN_FAIL 14 / REVOKE 9` 行 request_ip 空值=0，当日新增行已带上下文（request_ip 96 行、request_url 27 行非空）；迁移历史 uaca_pre=4、cooperation_main=3（V3__audit_request_context.sql、uaca audit_context.py 已落库）。残留：`get_request_context` 仍是死代码（仅 3 处 def+Depends 别名，dependencies.py:123/143），XFF 信任问题归其他批收尾 |
+| INFRA-017 | P2 | audit_log IP/URL/UA 恒 NULL 且无 LOGIN 事件 | 已修✅(A0 收尾) | 复核阶段依据（原 live SELECT：LOGIN/LOGIN_FAIL/REVOKE 行 request_ip 全非空，但 request_url 仅部分；`get_request_context` 死代码；XFF 无条件采信）成立。**A0 收尾**：① 三处 `core/dependencies.py:123-143` 死代码 `get_request_context/RequestContextDep` 已删（admin/cooperation/quota）；② XFF 改为仅在直连对端命中 `TRUSTED_PROXY_CIDRS` 时采信（`audit_context.client_ip_of`，默认不信任何 XFF）；③ LOGIN/LOGIN_FAIL 直插行补写 request_url/request_method（`uaca-pre/services/auth_service.py::_audit_login`）。live：`audit_log` 最新 LOGIN/LOGIN_FAIL 行五列全非空（url=`http://127.0.0.1:8002/api/v1/uaca/auth/login`、method=POST、role=admin、UA 按请求实值）。nginx 侧 real_ip 配置仍属 INFRA-018（B8） |
 | INFRA-018 | P2 | 登录限流 5r/m 按 IP，六服务共用 zone，NAT 出口误封 | 未修 | `nginx.conf:50` 仍 `rate=5r/m`、`:80,85,90,95,100` 五个 login location 共用 auth_limit；无 real_ip 配置，原样 |
 | INFRA-019 | P2 | V-1/V-2 违规写路径仍在线上，schema_check 恒退 0 | 未修 | live openapi：8003 `POST/PUT/DELETE /api/v1/quota/departments*` 与 8001 `PUT /api/v1/cooperation/system/configs/{key}` 仍在（departments.py:38/56/66、system.py:33）；`schema_check.py:83-88` KNOWN_VIOLATIONS 两条仍登记，`:234-236` 仅 errors 触发 return 1；文档 `:79-80` 整改未执行 |
 | INFRA-020 | P2 | 容器 root 运行、无 healthcheck/资源/日志限制、tag 浮动 | 未修 | `grep -rn "USER\|HEALTHCHECK" services/*/backend/Dockerfile` 无输出；`grep -l healthcheck services/*/docker-compose.yml deploy/nginx-gateway/docker-compose.yml` 无输出；`nginx:1.25-alpine`/`mysql:8.0` 等浮动 tag 原样 |
@@ -71,7 +71,7 @@
 9. INFRA-013/014/027：spa_server.py 改 ThreadingHTTPServer、/api 不回落、do_HEAD 代理、关目录列表、502 不回显（B8）。
 10. INFRA-015：root 独立口令、应用账号最小权限+网段限定、备份只读账号（B8；生产口令变更需甲方配合）。
 11. INFRA-016：audit_partitions.py 改逐月覆盖判定，补建 p202610/p202611 并清 pmax（B8，dev 库可先干跑再 --apply）。
-12. INFRA-017：主症状已修✅；收尾项（删 get_request_context 死代码、XFF 信任网关）归 uaca-pre/cooperation 批。
+12. INFRA-017：主症状与收尾项均已落地（A0：删 `get_request_context` 死代码、XFF 改 `TRUSTED_PROXY_CIDRS` 白名单、LOGIN 行补 url/method）；nginx `real_ip` 信任链属 INFRA-018 仍待 B8。
 13. INFRA-018：限流阈值/维度调整+real_ip 信任链（B8）。
 14. INFRA-019：quota  departments 写接口下线=延后-其他批（B5）；cooperation system PUT 下线=延后-其他批（B2）；schema_check KNOWN 移除+到期硬失败（B8，随后）；文档 `:145` 一并订正（B8）。
 15. INFRA-020：Dockerfile 非 root USER、compose healthcheck/资源/日志轮转、镜像固定 digest（B8）。

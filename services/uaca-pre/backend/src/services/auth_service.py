@@ -5,8 +5,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from ywjg_common.audit_context import (
+    IP_VAR,
+    METHOD_VAR,
+    URL_VAR,
+    USER_AGENT_VAR,
+    current_request_context,
+)
+
 from ..config import get_settings
-from ..core.audit_context import apply_audit_session, current_request_ip, current_user_agent
 from ..core.exceptions import AuthError, ValidationError
 from ..core.security import (
     create_access_token,
@@ -41,14 +48,19 @@ async def _current_epoch(user_id: int) -> str:
 
 async def _audit_login(success: bool, user_id: Optional[int], username: str,
                        role_code: Optional[str], detail: Optional[str]) -> None:
-    """登录成功/失败写精简审计行（UACA-020）：不落全行 JSON，带 IP/UA。"""
+    """登录成功/失败写精简审计行（UACA-020）：不落全行 JSON，带请求上下文。
+
+    直插 audit_log 不经触发器，故请求侧列由共享审计上下文显式取值。
+    """
     try:
+        ctx = current_request_context()
         await db.execute(
             """
             INSERT INTO audit_log
                 (user_id, user_name, user_role, module, action, target_type, target_id,
-                 target_name, error_msg, request_ip, user_agent, result, created_at, is_deleted)
-            VALUES (COALESCE($1, 0), $2, $3, 'auth', $4, 'sys_user', $5, NULL, $6, $7, $8, $9, NOW(3), 0)
+                 target_name, error_msg, request_url, request_method, request_ip,
+                 user_agent, result, created_at, is_deleted)
+            VALUES (COALESCE($1, 0), $2, $3, 'auth', $4, 'sys_user', $5, NULL, $6, $7, $8, $9, $10, $11, NOW(3), 0)
             """,
             user_id,
             username,
@@ -56,8 +68,10 @@ async def _audit_login(success: bool, user_id: Optional[int], username: str,
             "LOGIN" if success else "LOGIN_FAIL",
             str(user_id) if user_id is not None else None,
             detail,
-            current_request_ip(),
-            current_user_agent(),
+            ctx.get(URL_VAR),
+            ctx.get(METHOD_VAR),
+            ctx.get(IP_VAR),
+            ctx.get(USER_AGENT_VAR),
             1 if success else 0,
         )
     except Exception:  # 审计失败不影响主流程
@@ -129,8 +143,9 @@ async def login(req: LoginRequest) -> dict:
     # 6. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户；
     #    心跳类 UPDATE 不再产生全行审计，登录审计由 _audit_login 精简落库）
     async with db.transaction() as conn:
-        await db.set_user_context(conn, row["id"], row["username"], "auth")
-        await apply_audit_session(conn, row["role_code"])
+        # 登录请求尚无 Bearer token，中间件取不到角色 → 用 DB 查出的 role_code 覆盖
+        await db.set_user_context(conn, row["id"], row["username"], "auth",
+                                  role=row["role_code"])
         await conn.execute(
             """
             UPDATE sys_user

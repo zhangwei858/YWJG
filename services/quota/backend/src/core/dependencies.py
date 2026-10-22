@@ -5,7 +5,7 @@ import logging
 from typing import Annotated, Optional
 
 import jwt
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Header
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..config import Settings, get_settings
@@ -119,25 +119,3 @@ def require_permission(perm_code: str):
 
     return _checker
 
-
-async def get_request_context(
-    request: Request,
-    user: CurrentUserDep,
-) -> dict[str, str]:
-    """构造审计上下文（IP、UA、用户信息）。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    client_ip = forwarded.split(",")[0].strip() if forwarded else (
-        request.client.host if request.client else "unknown"
-    )
-    return {
-        "user_id": str(user.user_id),
-        "user_name": user.username,
-        "role_code": user.role_code,
-        "client_ip": client_ip,
-        "user_agent": request.headers.get("user-agent", ""),
-        "request_url": str(request.url),
-        "request_method": request.method,
-    }
-
-
-RequestContextDep = Annotated[dict[str, str], Depends(get_request_context)]

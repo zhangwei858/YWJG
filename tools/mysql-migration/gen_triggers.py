@@ -33,6 +33,9 @@ TRIG_RE = re.compile(
     r'EXECUTE (?:PROCEDURE|FUNCTION)\s+(?:"(?P<fnq>[^"]+)"|(?P<fn>[\w$.]+))'
     r'\s*\((?P<args>[^)]*)\)', re.I | re.S)
 
+# V2 基线里的存储过程体（历史版本，校验和不可改）。请求上下文列（user_role/request_url/
+# request_method/request_ip/user_agent）由各服务的 V*__unify_audit_context.sql 尾巴迁移
+# 重建覆盖，权威口径见 packages/shared-python/ywjg_common/audit_context.py。
 AUDIT_PROC = """DROP PROCEDURE IF EXISTS `public`.`sp_audit_log` //
 CREATE PROCEDURE `public`.`sp_audit_log`(
     IN p_module VARCHAR(32), IN p_action VARCHAR(16), IN p_target_type VARCHAR(64),

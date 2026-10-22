@@ -20,6 +20,18 @@
 
 ---
 
+## 2026-10-22 15:45 | 修复 | 审计上下文收口 A0：会话变量唯一权威 + sp_audit_log 统一（CM-010 回归 / SHR-017 / UACA-018 残留 / INFRA-017 收尾 / ADMIN O-3）
+- 原因：`public.sp_audit_log` 是共享例程，被 cooperation-main V3 与 uaca-pre V3 两份内容不一致的脚本先后 DROP/CREATE，后应用者胜出——现体不写 `request_url/request_method` 且只读 `@app_role/@app_user_agent`，而 cooperation 应用层写的是 `@app_ua/@app_user_role/@app_url/@app_method` → 四列无消费方恒空（仅 request_ip 生效）；同时 `ywjg_common/database.py` `_CTX_VARS` 只复位 3 个变量，请求侧会话变量随连接回池残留（串号）；administration/quota 的 `get_request_context` 是从未被消费的死代码，两个服务因此从未有过请求上下文；uaca 中间件无条件采信 `X-Forwarded-For`，审计 IP 可伪造
+- 改动：
+  - **共享层**：新增 `packages/shared-python/ywjg_common/audit_context.py`（8 项 `AUDIT_CONTEXT_VARS` 唯一命名清单 + 列宽截断 + `AuditContextMiddleware` + XFF 白名单）；`database.py`（`_CTX_VARS` 引用同一清单、`set_user_context` 一条 SET 写满八项并新增 `role=` 覆盖、`transaction()` 退出全量复位）；`config.py` 新增 `TRUSTED_PROXY_CIDRS`（str 逗号分隔）
+  - **迁移**：六份逐字相同的 tail 迁移 `V*__unify_audit_context.sql`（cooperation V4 / uaca V5 / administration V6 / bern-drg V4 / quota V4 / data-front V3）重建 `sp_audit_log` 补齐 url/method 并统一变量名；已应用版本字节与校验和未动
+  - **服务接线与去重**：六个 `main.py` 统一 `add_audit_middleware(app)`；删除 `services/uaca-pre/backend/src/core/audit_context.py` 与 14 处 `apply_audit_session` 调用（roles/dict/config/user/auth），`_audit_login` 直插行补 url/method；删除 cooperation `institution_service.py` 的 `_set_request_context/_REQUEST_CTX_VARS/request_ctx` 三层传参与 `api/v1/institutions.py::_request_ctx`；删除 admin/coop/quota 三处 `core/dependencies.py:123-143` 死代码 `get_request_context/RequestContextDep`；`tools/mysql-migration/gen_triggers.py` 登记 V2 历史体与尾巴迁移的指向说明
+  - **测试与台账**：新增 `qa-tests/unit/test_audit_context.py`（9 例：清单同源、XFF 信任、列宽截断、写满八项、缺省 NULL、role 覆盖、验签取角色；`.gitignore` 屏蔽 `tests/` 目录，故置于已入库的 `qa-tests/unit/` 下）；`fix-log/audit-context-A0-fix.md` 新建；`status/ARGUS.md`（队列①②置已完成 + 计数 86/129/0 + 状态词表补 A0 词）与 `status/{cooperation-main,shared-packages,infra,uaca-pre,administration}.md` 逐条回写
+- 验证：`pytest qa-tests/unit/test_audit_context.py` → **9 passed**；六后端重启后 `/health` 全 200，`schema_migrations_*` 新尾巴版本 administration=6 / uaca_pre=5 / cooperation_main=4 / bern_drg=4 / quota=4 / data_front=3，六份 `unify_audit_context` 校验和同为 `86537659ca98…`；`information_schema.ROUTINES` 现体 `request_url`/`@app_role`/`@app_user_agent`/`p_system = 1` 四项命中均为 1；live 复算——修前 `POST /institutions` → `audit_log` 四列 NULL，修后同请求 `user_role=admin / request_method=POST / request_url=http://127.0.0.1:8001/api/v1/cooperation/institutions / user_agent=curl/8.21.0` 五列全非空，随后不带 UA 的 PUT 行 `user_agent=NULL`（不继承），`:8004`/`:8003` department UPDATE 行五列全非空，`:8002` LOGIN/LOGIN_FAIL 行五列全非空；`.logs/qa/pool_reset_check.py` → `POOL RESET OK`（裸写不继承上个请求上下文）；六服务 `app.user_middleware` 均含 `AuditContextMiddleware`，`compileall` 六服务源码全通过；探针已回收（`public.institution` 回到 0 行、其 7 条审计行删除、`department` id=901 名称还原、user_admin `login_fail_count=0/locked_until=NULL`）
+- 未动：B5 quota / B6 bern-drg / B7 data-front 业务逻辑与 B8 infra 部署面（这三门只挂中间件，无逻辑改动）；任何已应用迁移的字节与校验和（含 uaca V3、cooperation V3、各服务 V2 例程）；`audit_log` 表结构/分区与 `trg_audit_*` 触发器；前端与 `packages/shared`(JS)；bern-drg/data-front 缺失的 `set_user_context` 写路径（归 B6/B7）；uaca 其余 5 未修 + 6 部分修复项（归 B3）
+
+---
+
 ## 2026-10-22 16:10 | 修复 | 深度审计修复落地：B1 共享包 + B2 cooperation-main + B3 uaca-pre + B4 administration（247 条审计中的前四批）
 - 原因：2026-10-22 全量代码审计（基线 master@50eca8b）报出 247 缺陷（P0 25/P1 76/P2 97/P3 49），按 MASTER-SUMMARY 批次计划 B1-B8 推进。本条登记 B1/B2/B3/B4 四批已落地改动：跨单元同根因 R1-R7（/auth/me org_logo_url 500、审计 password_hash/PII 泄漏、end_date 当天漏查、登出黑名单/refresh 竞态、登录失败计数非原子、SSO postMessage 无 origin 校验、权限点未播种）及各服务专属 P0/P1
 - 改动：

@@ -119,6 +119,12 @@ class Settings(BaseSettings):
     login_max_fail: int = Field(default=5, alias="LOGIN_MAX_FAIL")
     login_lock_minutes: int = Field(default=15, alias="LOGIN_LOCK_MINUTES")
     log_level: str = Field(default="info", alias="LOG_LEVEL")
+    # 受信反向代理网段（逗号分隔 CIDR/IP，如 "127.0.0.1/32,10.0.0.0/8"）。
+    # 仅当直连对端落在这些网段时才采信 X-Forwarded-For（审计 IP 防伪造，
+    # 见 ywjg_common.audit_context）。默认空 = 任何 XFF 都不信，用 socket 对端地址。
+    # 用 str 而非 List[str]：pydantic-settings 对复杂类型的环境变量源强制 JSON 解析，
+    # 逗号分隔写法会直接报错
+    trusted_proxy_cidrs: str = Field(default="", alias="TRUSTED_PROXY_CIDRS")
 
     model_config = {
         # 依次查找：服务 cwd（backend/）下的 env.conf，向上三级到仓库根 env.conf。

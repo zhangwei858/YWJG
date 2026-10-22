@@ -33,7 +33,7 @@
 | UACA-015 | P1 | PII 加密用仓库占位密钥 | 未修❌ | `env.conf:29` 仍为 `your_32_byte_aes_key_here!!!`；工作区仅加启动 CRITICAL 告警（`src/config.py`）+共享字节长度校验改良（SHR-014），dev 补零兜底仍在、无 key_version/轮换/重加密 |
 | UACA-016 | P2 | sys_config 无种子无新增接口 | 延后-产品 | live：`GET /system/configs`→[]、`select count(*) from sys_config`→0；system.py/config_service 无 POST/DELETE（工作区未改）。配置项清单需产品口径后随迁移播种 |
 | UACA-017 | P2 | 审计日期边界/user_id=0 过滤缺陷 | 已修✅ | uaca 本地实现 `services/audit_service.py`（fromisoformat 归一、end 含整天、user_id is not None）；共享侧 SHR-018 `< 次日`。live：10-01~10-22 total=449（原为 0）、user_id=0 total=187 全为 0、非法日期 422 字段化、AuditLogs.vue 加 value-format |
-| UACA-018 | P2 | 审计 IP/UA/角色恒空 | 已修✅(有残留) | `main.py` 请求上下文中间件 + `core/audit_context.py` 写 @app_ip/@app_user_agent/@app_role + V3 sp_audit_log 消费。live：96 条 request_ip 非空，最新行 ip/ua 有值。残留：dict/config 写路径 apply_audit_session 未传 role_name → user_role 仍空 |
+| UACA-018 | P2 | 审计 IP/UA/角色恒空 | 已修✅(A0 收尾) | 复核阶段依据（`main.py` 本地中间件 + `core/audit_context.py` 写 @app_ip/@app_user_agent/@app_role、live ip/ua 有值但 dict/config 路径 role 仍空）成立。**A0 收尾**：本地实现删除，改挂共享 `AuditContextMiddleware`；`set_user_context` 一条 SET 写满八项（未传 role 的 dict/config/user 写路径由 JWT `role` 声明自动补齐），登录用 `role=` 覆盖。live：`PUT :8004/:8003/departments/901`、`POST :8001/institutions` 等新审计行 `user_role=admin` 非空，`LOGIN/LOGIN_FAIL` 行五列全非空 |
 | UACA-019 | P2 | 字典/配置操作人被强制记 system | 已修✅ | V3 sp_audit_log 优先消费会话变量（p_system 降为兜底语义）；live：10-22 后 dict_item 行 user_id=9002/user_admin（原 0/system） |
 | UACA-020 | P2 | 登录审计归属错+每次 2 条全行 | 已修✅ | V3 trg_audit_sys_user_upd 心跳降噪（仅登录列变化不记）；`auth_service._audit_login` 精简 LOGIN/LOGIN_FAIL 行带 IP/UA。live：module='auth' LOGIN 23/LOGIN_FAIL 14 条，sys_user 无全行心跳新增 |
 | UACA-021 | P2 | 422 原生 detail 数组破坏契约 | 已修✅ | `core/exceptions.py:78-94` 注册 RequestValidationError → {code:422,message,data.errors}。live：GET /users?role_id=abc 返回新契约。残留：共享前端 request 拦截器 detail 数组分支未清理（无害） |
@@ -70,13 +70,13 @@
 - **UACA-037（剩余）【P3】** —— 本单元：role_code pattern/min_length=2。
 - **UACA-012/021（残留提示）** —— 前端共享包：need_change_password 强制跳改密；request 拦截器清理 detail 分支。
 - **UACA-016 【P2】延后-产品**、**UACA-034 【P3】延后-迁移**：见上表。
-- 小项：**UACA-018 残留** —— dict/config 写路径 `apply_audit_session(conn, role_name)` 补传角色（一行级修复）。
+- 小项：**UACA-018 残留**（已完成·A0）—— `core/audit_context.py` 与 14 处 `apply_audit_session` 调用整体删除（roles 3 / dict 3 / user 6 / config 1 / auth 1），请求上下文改由共享 `AuditContextMiddleware` 采集、`set_user_context` 一次写满八项会话变量（dict/config 等未传角色的写路径因此自动带上 `user_role`）；登录路径无 token，用 `set_user_context(..., role=row["role_code"])` 覆盖。
 
 ## 风险与遗留
 
 1. **无 fix-log**：工作区改动 docstring 自称"2026-10-22 审计批次 B3"，但无逐条修复留痕/验证记录，本台账即首次补账；改动真伪只能靠代码+live 反推。
 2. **测试数据未清理**（疑为修复会话自测残留）：`sys_user` 9009 `qa1022v_iso`(org_id=18)/9010 `qa1022v_pwd`、`sys_role` 5 `qa1022v_role`、`department` 904 `QA_A2`、`institution` 18「B3测试机构…」(乱码)、`dict_item` qa1022v_dict（v1→v2 痕迹）、audit_log 中 qa1022v/LOGIN 系列行。同名重建将触发 UACA-005 未修路径。
-3. **审计会话变量复位缺口**：`ywjg_common/database.py` `_CTX_VARS` 仍只复位 @app_user_id/@app_user_name/@app_module，V3/audit_context 新增的 **@app_ip/@app_user_agent/@app_role 未加入复位清单**——连接池复用会把上一次请求的 IP/UA/角色串写进后续（含其他服务写同一池路径的）审计行，属工作区改动引入的新隐患。
+3. **审计会话变量复位缺口**（已闭·A0）：复核时 `ywjg_common/database.py` `_CTX_VARS` 只复位 @app_user_id/@app_user_name/@app_module，V3/audit_context 新增的 @app_ip/@app_user_agent/@app_role 未入清单——连接池复用会把上一次请求的 IP/UA/角色串写进后续审计行。A0 已把 `_CTX_VARS` 改为引用 `audit_context.AUDIT_CONTEXT_VARS`（8 项，与写入清单同源），并由单测 `test_transaction_reset_covers_every_context_var` 断言两者一致；实测裸写（不调 `set_user_context` 的第二条连接复用）审计行五列全 NULL。
 4. **admin 无跨机构特权**：org 过滤对 is_admin 同样生效（list/get/update 均按本人 org），多机构统一运维暂不可行；需产品确认是否给超管显式跨机构开关。
 5. **epoch 吊销链覆盖不全**：其他服务（8001 门户等）签发的 access token 无 epoch 声明，uaca 侧仅黑名单兜底；全链路吊销待 shared login_router/auth_service 批次统一（packages/shared-python 同批 M 文件中，未在复核范围展开）。
 6. UACA-011/025 残留提权面：跨账号"升他人到 admin"未限 level；超管可 PATCH [] 清空系统角色权限。

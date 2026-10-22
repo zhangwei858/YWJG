@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from ywjg_common import migration
+from ywjg_common.audit_context import add_audit_middleware
 from .config import get_settings
 from .core.exceptions import register_exception_handlers
 from .database import db
@@ -75,20 +76,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # UACA-018：把客户端 IP / User-Agent 存入 contextvars，
-    # 写库时由 core.audit_context.apply_audit_session 落入审计会话变量
-    from .core.audit_context import client_ip_of, set_request_context
-
-    @app.middleware("http")
-    async def _audit_request_middleware(request: Request, call_next):
-        try:
-            set_request_context(
-                client_ip_of(request),
-                (request.headers.get("user-agent") or "")[:256],
-            )
-        except Exception:  # 审计上下文失败不影响请求
-            pass
-        return await call_next(request)
+    add_audit_middleware(app)
 
     register_exception_handlers(app)
     app.include_router(v1_router)

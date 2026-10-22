@@ -1,7 +1,7 @@
 """医疗机构 API 路由。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import NotFoundError, success
@@ -9,17 +9,6 @@ from ...schemas.institution import InstitutionCreate, InstitutionUpdate
 from ...services import institution_service
 
 router = APIRouter(prefix="/institutions", tags=["医疗机构"])
-
-
-def _request_ctx(request: Request, user: CurrentUser) -> dict[str, str]:
-    """提取审计触发器需要的请求上下文（CM-010）。"""
-    return {
-        "ip": request.client.host if request.client else "",
-        "ua": request.headers.get("user-agent", ""),
-        "url": request.url.path,
-        "method": request.method,
-        "role": user.role_code,
-    }
 
 
 @router.get("")
@@ -46,13 +35,10 @@ async def get_institution(
 @router.post("")
 async def create_institution(
     data: InstitutionCreate,
-    request: Request,
     user: CurrentUser = Depends(require_permission("institution:write")),
 ):
     """创建机构。"""
-    result = await institution_service.create_institution(
-        data, user.user_id, request_ctx=_request_ctx(request, user)
-    )
+    result = await institution_service.create_institution(data, user.user_id)
     return success(result, "创建成功")
 
 
@@ -60,12 +46,11 @@ async def create_institution(
 async def update_institution(
     institution_id: int,
     data: InstitutionUpdate,
-    request: Request,
     user: CurrentUser = Depends(require_permission("institution:write")),
 ):
     """更新机构。"""
     result = await institution_service.update_institution(
-        institution_id, data, user.user_id, request_ctx=_request_ctx(request, user)
+        institution_id, data, user.user_id
     )
     return success(result, "更新成功")
 
@@ -73,13 +58,10 @@ async def update_institution(
 @router.delete("/{institution_id}")
 async def delete_institution(
     institution_id: int,
-    request: Request,
     user: CurrentUser = Depends(require_permission("institution:write")),
 ):
     """软删除机构。"""
-    result = await institution_service.delete_institution(
-        institution_id, user.user_id, request_ctx=_request_ctx(request, user)
-    )
+    result = await institution_service.delete_institution(institution_id, user.user_id)
     # CM-020: 删除不存在/已删除的机构返回 404，不再静默成功
     if not result:
         raise NotFoundError("机构不存在或已删除")

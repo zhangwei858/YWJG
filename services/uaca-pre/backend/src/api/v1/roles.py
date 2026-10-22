@@ -14,7 +14,6 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from ...core.audit_context import apply_audit_session
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import NotFoundError, ConflictError, ValidationError, PermissionError_, success
 from ...database import db
@@ -100,7 +99,6 @@ async def create_role(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role")
-        await apply_audit_session(conn, user.role_name)
         role_id = await conn.insert(
             """
             INSERT INTO sys_role (role_code, role_name, description, level, is_system)
@@ -166,7 +164,6 @@ async def update_role(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role")
-        await apply_audit_session(conn, user.role_name)
         await conn.execute(
             """
             UPDATE sys_role
@@ -217,7 +214,6 @@ async def update_permissions(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role_permission")
-        await apply_audit_session(conn, user.role_name)
         await conn.execute("DELETE FROM sys_role_permission WHERE role_id = $1", role_id)
         if perm_codes:
             # 先 INSERT 再校验影响行数：数量不符即回滚（事务保护）

@@ -2,7 +2,7 @@
 
 > 复核方式：只读。以 B2 fix-log（`fix-log/cooperation-main-fix.md`）声明为索引，逐条读当前 `services/cooperation-main/**` 与 `packages/shared*` 代码 + `git diff @50eca8b` 比对；live 仅执行 GET / SELECT（8001 + MySQL med_admin）。写路径类修复（create/delete 的 422/404）不做 live 复跑，按代码路径判定并在依据中注明。
 > 跨批事实：B1 已改 `packages/shared-python`、`packages/shared`；B3 于 10:48 应用 `services/uaca-pre/.../V3__audit_mask_and_role_perm_audit.sql`，**重建了同名的 `public.sp_audit_log`**（覆盖 B2 于 10:19 应用的 V3），这是 CM-010 判"复核不符"的直接原因。
-> 迁移登记实况（SELECT）：`schema_migrations_cooperation_main` = 1,2,3；`sys_permission` 已由 uaca V4 播种 111 行。
+> 迁移登记实况（SELECT）：复核阶段 `schema_migrations_cooperation_main` = 1,2,3；A0 修复批追加 4（`unify_audit_context`）；`sys_permission` 已由 uaca V4 播种 111 行。
 
 ## 汇总
 
@@ -10,12 +10,13 @@
 |---|---|---|
 | 复核通过 | 13 | CM-004 005 007 008 009 014 016 018 020 022(部分) 023 031 032 |
 | 声明已修(未复核) | 0 | — |
-| 复核不符 | 1 | CM-010 |
+| 已修✅(A0 修复批) | 1 | CM-010 |
+| 复核不符 | 0 | —（原 CM-010 已在 A0 收口） |
 | 未修（本单元残余/未动） | 5 | CM-011 019 025 026 030 |
 | 延后-其他批 | 10 | CM-001 002 003 006 012 013 021 027 028 029（其中 CM-006/027/028 为 B1 未兑现项，见待办 T-2/T-3/T-4） |
 | 延后-产品 | 3 | CM-015 017 024 |
 
-合计 13 + 0 + 1 + 5 + 10 + 3 = **32**（全部条目已逐条复核，无"声明已修(未复核)"）。
+合计 13 + 0 + 1 + 0 + 5 + 10 + 3 = **32**（全部条目已逐条复核，无"声明已修(未复核)"）。
 
 ## 逐条状态表
 
@@ -30,7 +31,7 @@
 | CM-007 | P1 | 驾驶舱/门户展示伪造数据 | 复核通过 | `LeaderDashboard.vue` mock 待办数组/94.5·97.2·88.6·3.2 硬编码/6 组假趋势/三个假环形柱图/`['1月'..'6月']` 假轴全部删除，待办改 `loadTasks()` 调 `getPendingTasks({limit:8})`，失败/空走空态与"—（数据建设中）"；`Portal.vue:200-235,346-354` 同步（mock 预警数组 → `ref([])` + `el-empty`） |
 | CM-008 | P2 | "核心制度执行率"实为资质合规率 | 复核通过 | 两处该卡标签均改为"资质合规率"，与所绑 `credential_compliance_rate` 一致；`supervision_pass_rate` 仍未上卡（fix-log 已声明不重算口径，一致） |
 | CM-009 | P2 | 机构 CRUD 审计记 system/0 | 复核通过 | `institution_service.py:44-62 _run_write`：事务内 `db.set_user_context(conn, operator_id, None, "institution")` + 请求上下文，create/update/delete 三条写全部经它；路由传 `user.user_id`。DB 最新 institution 行(id=368)仍 0/system，但该 institution（id=18 TESTFIX1022）`created_by IS NULL`，为 B3 直连 SQL 写入，非本服务 API → 不作反证；写路径未复跑 |
-| CM-010 | P2 | 审计触发器不回填 url/method/ip/ua/role | **复核不符** | B2 声明已修并 10:19 应用 cooperation V3；但 10:48 B3 uaca V3 重建同一 `public.sp_audit_log`，现体（information_schema 读取）INSERT 列清单**不含 request_url/request_method**，且只读 `@app_role/@app_ip/@app_user_agent`。本服务应用层写的是 `@app_url/@app_method/@app_ua/@app_user_role`（`institution_service.py:13-19`）→ 无消费方，回归为"url/method/user_agent/user_role 恒空，仅 request_ip 仍有效"。fix-log 当时的验证在其批次窗口内成立，现不成立 |
+| CM-010 | P2 | 审计触发器不回填 url/method/ip/ua/role | **已修✅(A0)** | 复核阶段判"复核不符"的依据（B3 uaca V3 重建同一 `public.sp_audit_log`，现体不写 request_url/request_method 且只读 `@app_role/@app_ip/@app_user_agent`，本服务应用层 `@app_url/@app_method/@app_ua/@app_user_role` 无消费方）成立。**A0 修复**：会话变量命名以 `packages/shared-python/ywjg_common/audit_context.py::AUDIT_CONTEXT_VARS` 八项为唯一权威，请求侧上下文改由共享中间件采集（本服务 `institution_service.py` 的 `_set_request_context`/`_REQUEST_CTX_VARS` 与 `api/v1/institutions.py::_request_ctx` 已删除，写路径只调 `set_user_context`）；六服务分发逐字相同的 tail 迁移（cooperation V4 等，校验和同为 `86537659ca98…`）重建 `sp_audit_log` 补齐 request_url/request_method。live 复验见下方"依据"补记 |
 | CM-011 | P2 | 黑名单只写不读，登出后 AT 仍可用 | 未修(读侧本单元) | 写侧 B1 已修（`login_router.py:35-51` 解析 access jti → `auth_service.py:240-242` 落 `blacklist:{jti}`）；读侧仍缺：`services/cooperation-main/backend/src/core/dependencies.py` 全文无 blacklist 查询（grep 全仓仅 2 处命中均在共享写侧）。B2 把它整体归 B1 不准确——消费点属本单元 |
 | CM-012 | P2 | postMessage 不校验 event.origin | 延后-其他批 | B1 SHR-010 已修并核实：`packages/shared/src/sso/index.ts:57-101` 新增 `SSO_ALLOWED_ORIGINS` + `isTrustedSsoMessage(event)`（origin 白名单且 `event.source === window.opener/window.parent`），`initSSOLogin` 先校验后消费 |
 | CM-013 | P2 | 登录失败计数非原子 | 延后-其他批 | B1 SHR-004 已修并核实：`auth_service.py:78-96` 单条 `SET locked_until=IF(login_fail_count+1>=N,…), login_fail_count=login_fail_count+1` 后回读真实计数 |
@@ -54,6 +55,16 @@
 | CM-031 | P3 | CSV 导出公式注入 | 复核通过 | `frontend/src/utils/export.ts:6-14`：首字符 `/^[=+\-@]/` 前置 `'` 后再做引号/逗号/换行转义 |
 | CM-032 | P3 | 机构列表不过滤 status=0 | 复核通过 | `sql/institutions.py:12` 加 `AND i.status = 1`；live `GET /institutions` 仅返回 status=1 行（TESTFIX1022），软删 TEST01 未出现 |
 
+## A0 修复复验（2026-10-22 15:37-15:41，MySQL localhost:3308）
+
+修前（同一路径复现）：`POST /api/v1/cooperation/institutions` → `audit_log id=38`：`request_url/request_method/user_role/user_agent` 四列全 NULL，仅 `request_ip` 有值。
+
+修后（live + 真表重算）：
+- `POST /api/v1/cooperation/institutions` → `audit_log id=39`：`user_role=admin`、`request_method=POST`、`request_url=http://127.0.0.1:8001/api/v1/cooperation/institutions`、`user_agent=curl/8.21.0`、`request_ip=127.0.0.1` 五列全非空。
+- 同一连接池随后 `PUT …/institutions/2`（curl 抑制 UA）→ `id=40`：`user_agent=NULL` 而其余四列有值 → 证明请求间不继承、不复位残留（原 `_CTX_VARS` 三项复位缺口已闭）。
+- 库内 `sp_audit_log`：`information_schema.ROUTINES` 现体 `LIKE '%request_url%'=1`、`LIKE '%@app_role%'=1`、`LIKE '%@app_user_agent%'=1`、保留 `p_system = 1` 分支；六服务 `schema_migrations_*.unify_audit_context` 校验和同为 `86537659ca98…`。
+- 探针数据已清理：`public.institution` 回到 0 行，`audit_log WHERE target_type='institution'` 0 行（上表 id=38/39/40 三条随探针一并删除，数值为本条复验当时读得）。
+
 ## 待办清单（未修项 + 转呈项，注明归属）
 
 **T-1【转呈项·本单元 B2，P1-P2】Portal.vue 未接 SSO 登出广播与 interval 停发（SHR-011 发送侧 / SHR-010 配套）**
@@ -66,7 +77,7 @@
 **T-4【转呈·B1】CM-028 rejectedTokens 无上限**：`packages/shared/src/sso/index.ts:25`，建议环形 N=16 或 Map+时间清理。
 **T-5【转呈·B1】CM-029 残余**：降级存储仍无容量上限（`redis_client.py:114-121`）。
 **T-6【本单元 B2】CM-011 读侧黑名单**：`core/dependencies.py get_current_user` 增加 `redis_client.exists("blacklist:{jti}")` 短路 401（写侧 B1 已就绪）。
-**T-7【跨批协调】CM-010 回归**：`public.sp_audit_log` 被 cooperation V3 与 uaca V3 先后 DROP/CREATE，会话变量命名不一致（`@app_ua/@app_url/@app_method/@app_user_role` vs `@app_user_agent/@app_role`，且现体不写 request_url/request_method）。归属：B3(uaca) + B8(基础设施) + 总收口，需统一命名约定与迁移所有权（单一权威重建脚本），再决定本单元应用层是否继续 SET。
+**T-7【已收口·A0】CM-010 回归**：`public.sp_audit_log` 被 cooperation V3 与 uaca V3 先后 DROP/CREATE、会话变量命名不一致的问题，已由 A0 统一：命名权威 = `packages/shared-python/ywjg_common/audit_context.py::AUDIT_CONTEXT_VARS`（8 项），请求侧采集 = 共享 `AuditContextMiddleware`（六服务 `main.py` 统一挂载），重建脚本 = 各服务 tail 迁移 `V*__unify_audit_context.sql`（六份逐字相同，幂等冗余分发，符合 `docs/数据库Schema所有权与变更约定.md`）。本单元应用层不再自行 `SET` 会话变量（`institution_service.py`/`api/v1/institutions.py` 相关代码已删）。
 **T-8【本单元】CM-019 残余**：incident 预警补 `dept_name`（或前端按 title/detail 兜底）+ `api/dashboard.ts AlertItem` 声明 `dept_name`。
 **T-9【产品口径】CM-015 / CM-017 / CM-024**：NULL 机构行可见语义、督导合格率分母与空数语义、global_search 的 org/dept 过滤 —— 决策后由本单元实现。
 **T-10【页面/契约决策】CM-025 / CM-026 / CM-030**：扫码 tab 下线或接真实 API、docs/openapi 按 `app_env` 禁用（CM-026 亦可归 B8 部署开关）、删除或补齐 AppSidebar/AppLayout 死导航。

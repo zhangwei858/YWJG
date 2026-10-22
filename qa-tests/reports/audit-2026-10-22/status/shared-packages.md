@@ -9,8 +9,9 @@
 ## 汇总
 
 - 复核通过 **24**（fix-log 声明已修的全部 24 个缺陷编号均属实，其中 SHR-002/010/011 为"声明范围内（共享侧）属实、服务/门户侧留待对应批次"）
+- 已修✅(A0 修复批) **1**（SHR-017：审计请求上下文收口，`audit_context.py` + `database.py` 复位清单）
 - 声明已修(未复核) **0**
-- 未修 **11**（SHR-017/020/022/023/025/026/027/029/033/035/036，其中多数为 fix-log 声明未修且复核确认仍未修）
+- 未修 **10**（SHR-020/022/023/025/026/027/029/033/035/036，其中多数为 fix-log 声明未修且复核确认仍未修）
 - 未修(转呈) **1**（CM-023：audit_service user_name LIKE 未转义通配符）
 - 延后-其他批 **1**（SHR-024：fix-log 漏登条目；写入侧降噪实质已由 B3/V3 触发器覆盖）
 
@@ -34,7 +35,7 @@
 | SHR-014 | P2 | AES 密钥三缺陷 | 复核通过 | `config.py:83-104` 按 UTF-8 字节计长、>32 字节 RuntimeError、<32 dev 兜底补 0+CRITICAL、production fail-fast。live 复现：仓库根加载 Settings，占位 29 字符键 → 32 字节 + CRITICAL 告警打印，与声明一致 |
 | SHR-015 | P2 | decode_token 无必需声明 | 复核通过 | `security.py:159-165` `options={"require":["exp","iat","sub","type","jti"]}`；单测 `test_token_without_required_claims_rejected` 在册 |
 | SHR-016 | P2 | JWT 路径字段无 alias | 复核通过 | `config.py:62-67` `Field(default="", alias="JWT_*_KEY_PATH")`+属性兜底 :69-80。live 复现：仓库根 `get_settings().jwt_private_key_path` → `/…/.secrets.local/jwt-private.pem`（env.conf 生效，不再回退 cwd/secrets） |
-| SHR-017 | P2 | 审计 IP/UA/role 永远为空 | 未修（延后；DB 通道已就绪） | 共享侧复核属实未修：`database.py:38` `_CTX_VARS` 仍 3 个变量、`set_user_context` :327-344 不传 ip/ua/role。交叉引用：uaca-pre 工作区 `V3__audit_mask_and_role_perm_audit.sql`（UACA-018，10:48:34 已应用，schema_migrations_uaca_pre=1,2,3,4）令 `sp_audit_log` 读取 `@app_role/@app_ip/@app_user_agent`；uaca-pre 本地 `core/audit_context.py:44-46` 已写入。live：近 100 条审计 ip/ua 填充 69、role 67（module=auth 37/37 全填充）——但共享包扩展与命名统一（cooperation 用 `@app_ua/@app_user_role`，V3 读 `@app_user_agent/@app_role`）仍待归位 |
+| SHR-017 | P2 | 审计 IP/UA/role 永远为空 | 已修✅(A0) | 复核依据（`database.py:38` `_CTX_VARS` 仅 3 变量、`set_user_context` 不传 ip/ua/role；uaca 与 cooperation 两套会话变量命名不一致）成立。**A0 修复**：新增 `packages/shared-python/ywjg_common/audit_context.py` 作为命名与采集唯一权威（8 变量清单 `AUDIT_CONTEXT_VARS` + `AuditContextMiddleware` + XFF 仅在 `TRUSTED_PROXY_CIDRS` 命中直连对端时采信）；`database.py` `_CTX_VARS` 引用同一清单、`set_user_context` 一条 SET 写满八项（缺项显式 NULL）、`transaction()` 退出复位八项；cooperation `@app_ua/@app_user_role` 与 uaca `core/audit_context.py` 两套本地实现删除，六服务 `main.py` 统一挂中间件。单测 `qa-tests/unit/test_audit_context.py` → 9 passed；live 复验见 `status/cooperation-main.md` "A0 修复复验" |
 | SHR-018 | P2 | end_date 漏当天 | 复核通过 | `audit_service.py:71-74` `created_at < DATE_ADD($n, INTERVAL 1 DAY)`；live：GET `end_date=2026-10-22` total=449 与不带日期 total=449 相等（原 0） |
 | SHR-019 | P2 | CORS 缺 3007 | 复核通过 | `config.py:106-118` 默认含 3007；live：GET `8007/api/v1/df/auth/me` Origin=http://localhost:3007 → 200 + `access-control-allow-origin: http://localhost:3007` |
 | SHR-020 | P2 | baseline 只登记不校验 | 未修（复核确认属实） | `migration.py:278-285` baseline 仅 INSERT 历史表；`_run_locked` 无对象存在性自检，二次 run 因 `version in applied_map` 静默跳过——现状与审计一致 |
@@ -59,7 +60,7 @@
 ## 待修/待办清单（含归入共享层的新增项）
 
 1. **【转呈归位】CM-023 → 共享层新增待修**：`audit_service.py:64` LIKE 通配符转义（`%`→`\%`、`_`→`\_` + `ESCAPE '\\'`），一行修复，建议 B1 补单或并入 B8；同时给 LIKE 前缀匹配加索引评估。
-2. **SHR-017 收口（B1 补单 + 跨批协同）**：共享 `database.py` `_CTX_VARS`/`set_user_context` 扩为 6 变量（+`@app_role/@app_ip/@app_user_agent`，与已上线 V3 `sp_audit_log` 读取名严格对齐），各服务 `deps.get_request_context` 接入调用点；**新增命名统一项**：cooperation-main `institution_service.py:14` 现写 `@app_ua/@app_user_role`，与 V3 读取的 `@app_user_agent/@app_role` 不一致（其行 ip 能落库、ua/role 恒 NULL）——归 B2 改名或本项统一。
+2. **SHR-017 收口（已完成·A0）**：共享 `audit_context.py` 把会话变量扩为 8 项权威清单（`@app_user_id/@app_user_name/@app_module/@app_role/@app_ip/@app_user_agent/@app_url/@app_method`），`set_user_context` 一次写满、`transaction()` 全量复位；请求侧采集从"各服务 `deps.get_request_context` 接入"改为共享 `AuditContextMiddleware`（三处 `core/dependencies.py:123-143` 的死代码 `get_request_context/RequestContextDep` 已删除）；cooperation-main 的 `@app_ua/@app_user_role` 命名分歧由 tail 迁移统一（六份逐字相同的 `V*__unify_audit_context.sql`）。
 3. **SHR-002 黑名单消费接入（B2/B5-B7）**：其余 5 服务 `get_current_user` 补 `blacklist:{jti}` 校验（uaca-pre 已接，可作模板）；接入后本项才算全链路闭环。
 4. **SHR-010/011 Portal 发送侧（B2）**：Portal.vue `handleLogout` 接 `broadcastLogoutToChildren` + 清 500ms interval；`:281` 去掉"读不到就回退捕获旧 token"的注入路径；一次性注入+ACK 停发。
 5. **SHR-024 台账补记（B3）**：fix-log 漏登本条；写入侧降噪实质已由 V3/UACA-020 覆盖，请 B3 fix-log 正式认领映射（SHR-024↔UACA-020），共享失败路径代码是否保留裸更新待 B3 结论。

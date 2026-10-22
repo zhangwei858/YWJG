@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from ..core.audit_context import apply_audit_session
 from ..core.exceptions import ConflictError, NotFoundError
 from ..database import db
 from ..schemas.system_management import DictItemCreate, DictItemUpdate
@@ -63,7 +62,6 @@ async def create_dict_item(req: DictItemCreate, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
-        await apply_audit_session(conn)
         new_id = await conn.insert(
             """
             INSERT INTO dict_item (dict_code, dict_value, dict_label, parent_code, sort_order, remark)
@@ -100,7 +98,6 @@ async def update_dict_item(item_id: int, req: DictItemUpdate, operator_id: int) 
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
-        await apply_audit_session(conn)
         await conn.execute(
             """
             UPDATE dict_item
@@ -130,7 +127,6 @@ async def delete_dict_item(item_id: int, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
-        await apply_audit_session(conn)
         # dict_item 没有 updated_by 列：操作人由审计上下文 @app_user_id 记录
         await conn.execute(
             "UPDATE dict_item SET is_deleted = 1, updated_at = NOW() WHERE id = $1",

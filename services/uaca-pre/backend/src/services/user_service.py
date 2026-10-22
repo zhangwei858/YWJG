@@ -9,7 +9,8 @@
 - UACA-030 [P2] PUT /users/{id}/password 仅允许改自己的密码
 - UACA-031 [P2] 重置密码解锁（login_fail_count=0 / locked_until=NULL）并重置过期时间
 - UACA-012 [P1] 改密/重置写入 password_expired_at（90 天）
-- UACA-018 [P2] 写库前补写 @app_ip/@app_user_agent/@app_role 审计会话变量
+- UACA-018 [P2] 审计 IP/UA/角色：写库时由 set_user_context 从共享请求中间件的
+  contextvars 取，本文件不再单独补写会话变量
 """
 from __future__ import annotations
 
@@ -17,7 +18,6 @@ import logging
 import re
 from typing import Any, Optional
 
-from ..core.audit_context import apply_audit_session
 from ..core.exceptions import ConflictError, NotFoundError, PermissionError_, ValidationError
 from ..core.security import get_aes, hash_password, verify_password
 from ..database import db
@@ -286,7 +286,6 @@ async def create_user(req: UserCreate, operator) -> UserOut:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, getattr(operator, "role_name", None))
         new_id = await conn.insert(
             """
             INSERT INTO sys_user (
@@ -370,7 +369,6 @@ async def update_user(user_id: int, req: UserUpdate, operator) -> UserOut:
     )
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(sql, *args)
     if result == "UPDATE 0":
         raise NotFoundError("用户不存在")
@@ -397,7 +395,6 @@ async def change_password(user_id: int, old_password: str, new_password: str, op
     new_hash = hash_password(new_password)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         await conn.execute(
             """
             UPDATE sys_user SET password_hash = $1,
@@ -423,7 +420,6 @@ async def reset_password(user_id: int, new_password: str, operator) -> UserOut:
     new_hash = hash_password(new_password)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(
             """
             UPDATE sys_user SET password_hash = $1,
@@ -456,7 +452,6 @@ async def change_user_status(user_id: int, status: int, operator) -> None:
         await _assert_not_last_admin(user_id, "禁用该管理员")
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(
             """
             UPDATE sys_user SET status = $2, updated_at = NOW(), updated_by = $3
@@ -480,7 +475,6 @@ async def delete_user(user_id: int, operator) -> None:
         await _assert_not_last_admin(user_id, "删除该管理员")
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(
             """
             UPDATE sys_user SET is_deleted = 1, updated_at = NOW(), updated_by = $2
