@@ -13,6 +13,8 @@ export interface MetricConfig {
   category: string
   category_name: string
   unit: string
+  /** 越高越好/越低越好/适中；库里未配置时后端按编码推断后返回 */
+  direction: string
   target_value: number | null
   warning_low: number | null
   warning_high: number | null
@@ -43,6 +45,7 @@ export interface MetricUpdateReq {
   unit?: string
   direction?: string
   description?: string
+  data_source?: string
   is_active?: number
 }
 
