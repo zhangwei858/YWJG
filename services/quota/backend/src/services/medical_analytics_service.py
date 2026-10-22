@@ -742,16 +742,19 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
     minimal = int(mvi_row["minimal"]) if mvi_row["minimal"] else 0
     
     # 低风险死亡率（近似）
+    # 正则必须自己占一个编号：与 month_key 共用 $1 时 sqlbind 不会报错（实参全被引用，
+    # SHR-032 只对未用实参告警），表现是静默按 `month_key='<正则>'` 过滤出 0 行 → PF014 恒 0。
+    low_risk_args = [*args, LOW_RISK_KEYWORDS]
+    low_risk_ph = f"${len(low_risk_args)}"
     low_risk_row = await db.fetchrow(
         f"""
         SELECT
-            COALESCE(SUM(CASE WHEN dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_total,
-            COALESCE(SUM(CASE WHEN is_death AND dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_deaths
+            COALESCE(SUM(CASE WHEN dx_name REGEXP {low_risk_ph} THEN 1 ELSE 0 END), 0) AS low_risk_total,
+            COALESCE(SUM(CASE WHEN is_death AND dx_name REGEXP {low_risk_ph} THEN 1 ELSE 0 END), 0) AS low_risk_deaths
         FROM `drg`.`medical_record_fact` f
         WHERE 1=1 {where}
         """,
-        LOW_RISK_KEYWORDS,
-        *args,
+        *low_risk_args,
     )
     low_risk_total = int(low_risk_row["low_risk_total"]) if low_risk_row["low_risk_total"] else 0
     low_risk_deaths = int(low_risk_row["low_risk_deaths"]) if low_risk_row["low_risk_deaths"] else 0
@@ -948,169 +951,6 @@ async def get_guokao_detail(indicator_code: str) -> dict:
 
 
 # =====================================================
-# task-013: 单病种质量
-# =====================================================
-
-# 单病种列表排序字段白名单
-SINGLE_DISEASE_SORTS = {"case_count", "avg_los", "avg_cost", "death_rate"}
-
-# 系统分类列表（含前端显示名）
-SYSTEM_CATEGORIES = [
-    ("心血管", "心血管系统"),
-    ("神经", "神经系统"),
-    ("呼吸", "呼吸系统"),
-    ("消化", "消化系统"),
-    ("肾脏", "肾脏/泌尿系统"),
-    ("骨科", "骨科"),
-    ("妇产科", "妇产科"),
-    ("内分泌", "内分泌系统"),
-    ("肿瘤", "肿瘤"),
-    ("眼科", "眼科"),
-    ("儿科", "儿科"),
-    ("重症", "重症"),
-    ("其他", "其他"),
-]
-
-
-async def get_single_diseases(
-    system_name: Optional[str] = None,
-    keyword: Optional[str] = None,
-    page: int = 1,
-    page_size: int = 20,
-    sort: str = "case_count",
-    order: str = "desc",
-    only_with_cases: bool = False,
-) -> dict:
-    """单病种列表：基于 t_drg_single_disease join MEDICAL_RECORD_FACT 聚合。"""
-    # 排序白名单
-    sort_col = sort if sort in SINGLE_DISEASE_SORTS else "case_count"
-    order_dir = "ASC" if order == "asc" else "DESC"
-
-    # 系统筛选
-    where_conditions = ["1=1"]
-    args: list[str] = []
-    if system_name:
-        where_conditions.append(f"sd.system_name = ${len(args) + 1}")
-        args.append(system_name)
-    if keyword:
-        # 关键词拆分为逗号分隔词组，每个词用 LIKE 模糊匹配诊断名称（MySQL LIKE 本身不区分大小写）
-        terms = [t.strip() for t in keyword.split(",") if t.strip()]
-        if terms:
-            ilike_clauses = []
-            for i, term in enumerate(terms):
-                arg_idx = len(args) + 1
-                ilike_clauses.append(f"f.dx_name LIKE ${arg_idx}")
-                args.append(f"%{term}%")
-            where_conditions.append(f"({' OR '.join(ilike_clauses)})")
-
-    where_clause = " AND ".join(where_conditions)
-
-    # 系统分类统计（系统名称 + 病种数）
-    system_rows = await db.fetch(
-        """
-        SELECT system_name, COUNT(*) AS disease_count
-        FROM `drg`.`t_drg_single_disease`
-        WHERE is_deleted = 0
-        GROUP BY system_name
-        ORDER BY system_name
-        """
-    )
-    systems = [{"system_name": r["system_name"], "disease_count": int(r["disease_count"])} for r in system_rows]
-
-    # 主查询：LEFT JOIN 确保无病例的病种也返回（case_count=0）
-    # 用 LEFT JOIN 病案宽视图 + GROUP BY 聚合每个病种的病例数
-    total = await db.fetchval(
-        f"""
-        SELECT COUNT(*) FROM `drg`.`t_drg_single_disease` sd
-        WHERE sd.is_deleted = 0
-          AND {" AND ".join(where_conditions)}
-        """,
-        *args,
-    )
-    total = int(total or 0)
-
-    # 过滤无病例病种（可选）
-    if only_with_cases:
-        # 用子查询统计：只计算有病例匹配的病种
-        # 构建关键词 LIKE 条件
-        if terms:
-            keyword_clauses = []
-            for term in terms:
-                arg_idx = len(args) + 1
-                keyword_clauses.append(f"f.dx_name LIKE ${arg_idx}")
-                args.append(f"%{term}%")
-            keyword_where = "(" + " OR ".join(keyword_clauses) + ")"
-        else:
-            keyword_where = "1=1"
-
-        # 构造主查询的 WHERE（过滤条件 + 关键词）
-        filtered_conditions = [wc for wc in where_conditions if wc != '1=1']
-        if keyword_where != "1=1":
-            filtered_conditions.append(keyword_where)
-        combined_filter = " AND ".join(filtered_conditions) if filtered_conditions else "1=1"
-
-        # 重新计算总数（仅含有病例的病种）
-        total = await db.fetchval(
-            f"""
-            SELECT COUNT(*) FROM `drg`.`t_drg_single_disease` sd
-            WHERE sd.is_deleted = 0
-              AND EXISTS (
-                SELECT 1 FROM `drg`.`medical_record_fact` f
-                WHERE f.dx_name LIKE '%' || sd.keywords || '%'
-                  AND {combined_filter}
-              )
-            """,
-            *args,
-        )
-        total = int(total or 0)
-
-    offset = max(0, (page - 1) * page_size)
-    rows = await db.fetch(
-        f"""
-        SELECT
-            sd.disease_code,
-            sd.disease_name,
-            sd.system_name,
-            sd.keywords,
-            COUNT(f.id) AS case_count,
-            ROUND(AVG(f.los_days), 1) AS avg_los,
-            ROUND(AVG(f.total_cost), 0) AS avg_cost,
-            COALESCE(SUM(CASE WHEN f.is_death THEN 1 ELSE 0 END), 0) AS death_count
-        FROM `drg`.`t_drg_single_disease` sd
-        LEFT JOIN `drg`.`medical_record_fact` f ON f.dx_name LIKE '%' || sd.keywords || '%'
-            AND {" AND ".join(where_conditions)}
-        WHERE sd.is_deleted = 0
-        GROUP BY sd.disease_code, sd.disease_name, sd.system_name, sd.keywords
-        ORDER BY {sort_col} {order_dir}, sd.disease_name
-        LIMIT ${len(args) + 1} OFFSET ${len(args) + 2}
-        """,
-        *args,
-        page_size,
-        offset,
-    )
-
-    items = []
-    for r in rows:
-        case_count = int(r["case_count"])
-        death_count = int(r["death_count"])
-        pass_rate = _pct(case_count - death_count, case_count)
-        items.append({
-            "disease_code": r["disease_code"],
-            "disease_name": r["disease_name"],
-            "system_name": r["system_name"],
-            "case_count": case_count,
-            "avg_los": _to_float(r["avg_los"]),
-            "avg_cost": _to_float(r["avg_cost"]),
-            "death_count": death_count,
-            "death_rate": _pct(death_count, case_count),
-            "pass_rate": pass_rate,
-        })
-
-    return {"total": total, "systems": systems, "items": items}
-
-
-
-# =====================================================
 # task-014: 病案明细查询 + 导出
 # =====================================================
 
@@ -1235,101 +1075,6 @@ async def get_records(
         })
 
     return {"total": total, "items": items}
-
-
-async def get_records_export(
-    month_key: Optional[str] = None,
-    dept_code: Optional[str] = None,
-    keyword: Optional[str] = None,
-    has_surgery: Optional[int] = None,
-    discharge_way: Optional[str] = None,
-    min_los: Optional[float] = None,
-    max_los: Optional[float] = None,
-    min_cost: Optional[float] = None,
-    max_cost: Optional[float] = None,
-    page_size: int = 5000,
-) -> list[dict]:
-    """全量导出：与 get_records 同参数但返回完整数组（无分页）。"""
-    where = ""
-    args: list[str] = []
-    idx = 1
-
-    if month_key:
-        where += f" AND month_key = ${idx}"
-        args.append(month_key)
-        idx += 1
-    if dept_code:
-        where += f" AND dept_code = ${idx}"
-        args.append(dept_code)
-        idx += 1
-    if keyword:
-        terms = [t.strip() for t in keyword.split(",") if t.strip()]
-        if terms:
-            # 多关键词（逗号分隔）= 任一命中：括号包住 OR，每个词一个独立占位符
-            where += " AND (" + " OR ".join(f"dx_name LIKE ${idx + i}" for i in range(len(terms))) + ")"
-            args.extend(f"%{t}%" for t in terms)
-            idx += len(terms)
-    if has_surgery is not None:
-        where += f" AND has_surgery = ${idx}"
-        args.append(bool(has_surgery))
-        idx += 1
-    if discharge_way:
-        where += f" AND discharge_way = ${idx}"
-        args.append(discharge_way)
-        idx += 1
-    if min_los is not None:
-        where += f" AND los_days >= ${idx}"
-        args.append(str(min_los))
-        idx += 1
-    if max_los is not None:
-        where += f" AND los_days <= ${idx}"
-        args.append(str(max_los))
-        idx += 1
-    if min_cost is not None:
-        where += f" AND total_cost >= ${idx}"
-        args.append(str(min_cost))
-        idx += 1
-    if max_cost is not None:
-        where += f" AND total_cost <= ${idx}"
-        args.append(str(max_cost))
-        idx += 1
-
-    rows = await db.fetch(
-        f"""
-        SELECT id, id AS patient_no, dept_name, dx_code, dx_name,
-               surgery_name, surgery_level, los_days, total_cost, self_pay,
-               discharge_way, discharge_date, gender, age, pay_way, admission_way,
-               record_quality
-        FROM `drg`.`medical_record_fact`
-        WHERE 1=1 {where}
-        ORDER BY discharge_date DESC
-        LIMIT ${idx}
-        """,
-        *args,
-        page_size,
-    )
-    return [
-        {
-            "id": int(r["id"]),
-            "patient_no": str(r["id"]),
-            "dept_name": r["dept_name"],
-            "dx_code": r["dx_code"] or "",
-            "dx_name": r["dx_name"] or "",
-            "surgery_name": r["surgery_name"] or "",
-            "surgery_level": r["surgery_level"] or "-",
-            "los_days": int(r["los_days"]) if r["los_days"] is not None else None,
-            "total_cost": round(float(r["total_cost"]), 2) if r["total_cost"] is not None else None,
-            "self_pay": round(float(r["self_pay"]), 2) if r["self_pay"] is not None else None,
-            "discharge_way": r["discharge_way"] or "",
-            "discharge_date": str(r["discharge_date"])[:10] if r["discharge_date"] else None,
-            "gender": r["gender"] or "",
-            "age": r["age"] or "",
-            "pay_way": r["pay_way"] or "",
-            "admission_way": r["admission_way"] or "",
-            "record_quality": r["record_quality"] or "",
-        }
-        for r in rows
-    ]
 
 
 # =====================================================
@@ -1556,6 +1301,16 @@ async def get_quality_trends(months: int = 6) -> dict:
 # =====================================================
 
 
+# 单病种列表排序字段白名单：值为可直接进 ORDER BY 的表达式，与 SELECT 别名同名；
+# death_rate 用 death_count/case_count 原值排序，与接口返回的百分比口径单调等价
+SINGLE_DISEASE_SORTS = {
+    "case_count": "`case_count`",
+    "avg_los": "`avg_los`",
+    "avg_cost": "`avg_cost`",
+    "death_rate": "(`death_count` / NULLIF(`case_count`, 0))",
+}
+
+
 async def get_single_diseases(
     system_name: Optional[str] = None,
     keyword: Optional[str] = None,
@@ -1563,23 +1318,41 @@ async def get_single_diseases(
     page_size: int = 15,
     sort: str = "case_count",
     order: str = "desc",
-    show_only_with_cases: bool = False,
+    only_with_cases: bool = False,
 ) -> dict:
-    """单病种列表。"""
-    sort_whitelist = {"case_count", "avg_los", "avg_cost", "death_rate"}
-    sort_col = sort if sort in sort_whitelist else "case_count"
+    """单病种列表：目录 LEFT JOIN 病案事实，按 keywords（逗号分隔）逐词匹配主要诊断。
+
+    total 与分页读同一条聚合 SQL，keyword 与"仅显示有病例"都下推到 WHERE/HAVING；
+    若在 Python 里对分页结果再过滤，total 与页内容会互相错位（第 1 页少几条、总数还是全量）。
+    """
+    sort_expr = SINGLE_DISEASE_SORTS.get(sort, SINGLE_DISEASE_SORTS["case_count"])
     order_dir = "ASC" if order == "asc" else "DESC"
-    
+
     where_clauses = ["sd.is_deleted = 0"]
     args: list[Any] = []
     idx = 1
-    
+
     if system_name:
         where_clauses.append(f"sd.system_name = ${idx}")
         args.append(system_name)
         idx += 1
-    
-    base_sql = f"""
+
+    if keyword:
+        terms = [t.strip() for t in keyword.split(",") if t.strip()]
+        if terms:
+            # 一个词一个占位符，病种名与目录关键词任一命中即可（前端搜索框提示"诊断名称"）
+            where_clauses.append(
+                "(" + " OR ".join(
+                    f"(sd.disease_name LIKE ${idx + i} OR sd.keywords LIKE ${idx + i})"
+                    for i in range(len(terms))
+                ) + ")"
+            )
+            args.extend(f"%{t}%" for t in terms)
+            idx += len(terms)
+
+    having = "HAVING case_count > 0" if only_with_cases else ""
+
+    agg_sql = f"""
         SELECT sd.disease_code, sd.disease_name, sd.system_name,
                COALESCE(SUM(CASE WHEN f.dx_name IS NOT NULL THEN 1 ELSE 0 END), 0) AS case_count,
                ROUND(AVG(f.los_days), 1) AS avg_los,
@@ -1596,27 +1369,27 @@ async def get_single_diseases(
             )
         WHERE {' AND '.join(where_clauses)}
         GROUP BY sd.disease_code, sd.disease_name, sd.system_name
-        ORDER BY `case_count` {order_dir}, sd.disease_code
+        {having}
     """
-    
-    # 总数（含无病例的）
-    total_sql = f"SELECT COUNT(*) AS cnt FROM `drg`.`t_drg_single_disease` WHERE is_deleted = 0"
-    if system_name:
-        total_sql += f" AND system_name = ${idx}"
-        args.append(system_name)
-    total_row = await db.fetchrow(total_sql, *args)
+
+    total_row = await db.fetchrow(f"SELECT COUNT(*) AS cnt FROM ({agg_sql}) q", *args)
     total = int(total_row["cnt"]) if total_row["cnt"] else 0
-    
-    offset = (page - 1) * page_size
-    rows = await db.fetch(f"{base_sql} LIMIT ${idx} OFFSET ${idx + 1}", *args, page_size, offset)
-    
+
+    offset = max(0, (page - 1) * page_size)
+    rows = await db.fetch(
+        f"{agg_sql} ORDER BY {sort_expr} {order_dir}, sd.disease_code"
+        f" LIMIT ${idx} OFFSET ${idx + 1}",
+        *args,
+        page_size,
+        offset,
+    )
+
     items = []
     for r in rows:
         case_count = int(r["case_count"]) if r["case_count"] else 0
         death_count = int(r["death_count"]) if r["death_count"] else 0
         death_rate = _pct(death_count, case_count)
-        pass_rate = _pct(case_count - death_count, case_count) if case_count > 0 else 100.0
-        
+
         items.append({
             "disease_code": r["disease_code"],
             "disease_name": r["disease_name"],
@@ -1626,19 +1399,16 @@ async def get_single_diseases(
             "avg_cost": _to_float(r["avg_cost"]),
             "death_count": death_count,
             "death_rate": death_rate,
-            "pass_rate": pass_rate,
+            "pass_rate": _pct(case_count - death_count, case_count) if case_count > 0 else 100.0,
         })
-    
-    # 系统分类统计
+
+    # 系统分类统计：目录口径，不随 keyword 变（页签计数用于导航而非结果集）
     sys_rows = await db.fetch(
-        "SELECT system_name, COUNT(*) AS cnt FROM `drg`.`t_drg_single_disease` WHERE is_deleted = 0 GROUP BY system_name ORDER BY cnt DESC"
+        "SELECT system_name, COUNT(*) AS cnt FROM `drg`.`t_drg_single_disease` "
+        "WHERE is_deleted = 0 GROUP BY system_name ORDER BY cnt DESC"
     )
     systems = [{"system_name": r["system_name"] or "其他", "disease_count": int(r["cnt"])} for r in sys_rows]
-    
-    if show_only_with_cases:
-        items = [i for i in items if i["case_count"] > 0]
-        total = len(items)
-    
+
     return {"total": total, "systems": systems, "items": items}
 
 

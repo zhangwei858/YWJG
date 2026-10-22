@@ -234,6 +234,10 @@ async function handleExport() {
       min_cost: minCost.value ?? undefined,
       max_cost: maxCost.value ?? undefined,
     })
+    if (!data.length) {
+      ElMessage.warning('当前筛选条件下没有可导出的记录')
+      return
+    }
     exportToCsv(
       `病案明细_${monthKey.value || '全年'}_${new Date().toISOString().slice(0, 10)}`,
       [
@@ -257,8 +261,10 @@ async function handleExport() {
       data as unknown as Array<Record<string, unknown>>,
     )
     ElMessage.success(`已导出 ${data.length} 条记录`)
-  } catch {
-    /* 拦截器已提示 */
+  } catch (e) {
+    // 拦截器只提示非 2xx；响应结构异常/CSV 生成本身失败必须在这里说出口，
+    // 否则用户点了"导出"却什么都没拿到（原空 catch 就是这个静默面）
+    ElMessage.error(`导出失败：${(e as Error)?.message || '未知错误'}`)
   }
 }
 

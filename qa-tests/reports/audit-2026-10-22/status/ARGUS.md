@@ -6,9 +6,9 @@
 > 分支 `fix/audit-2026-1022`，每批一 commit；A0（审计上下文收口）已完成，B3（uaca-pre 收尾）已完成，
 > B1（共享包 10 条未修 + 跨单元转呈 5 条）已完成（含 B1 二轮前端会话簇与 B1e refresh 收敛），
 > B2（cooperation-main 残余 4 条 + T-1 Portal 发送侧）已完成，**本单元未修清零**；
-> **B5 quota 的 Q1 部门域（004/011/016）+ Q2 指标域（006/007/014/021/022 复验/023/031 新发现）已完成**
-> （42/42 live PASS + V5 迁移已应用），quota 未修 24→15；
-> 其余按下方队列推进（**接续 B5 的 Q3 医疗分析 P0：001/002/003/005**）。**
+> **B5 quota 的 Q1 部门域（004/011/016）+ Q2 指标域（006/007/014/021/022 复验/023/031 新发现）+ Q3 医疗分析 P0（001/002/003/005）已完成**
+> （Q1/Q2 42/42 + Q3 48/48 live PASS + V5 迁移已应用，Q3 无结构变更），quota 未修 24→12；
+> 其余按下方队列推进（**接续 B5 的 Q4 口径/死数据/P3 簇：008 009 010 012 015 018 024 025 026 028 029 033**）。**
 
 ## 状态词表
 
@@ -33,15 +33,15 @@
 | cooperation-main | 32 | 23（含 A0：CM-010；**B1 二轮/B1e 转呈闭口 5 条：CM-006 011 027 028 029**；**B2：CM-019 025 026 030 + T-1 发送侧**） | — | **0** | 0 | 0 | 9（其他批6/产品3） | status/cooperation-main.md |
 | administration | 23 | 19 | — | 2（013 新功能/023 P3） | 0 | 0 | 0（016/018 归产品口径已计入未修列外，见台账） | status/administration.md |
 | uaca-pre | 39 | **35**（B3 新修/闭残留 11 条 + SHR-024↔UACA-020 认领 + V6 权限补种） | 0 | 0 | 0 | 0 | 4（产品2〔016/024剩余〕/迁移1〔034〕/其他批1〔028〕） | status/uaca-pre.md |
-| quota | 32 | 10（**B5 Q1/Q2**：004 006 007 011 014 016 021 023 031〔本轮新发现〕+ 022〔共享层 `docs_urls`，本批对 8003 复验〕） | — | 15 | 0 | 2（027/030） | 5（产品4〔017/019/020/032〕/迁移1〔013〕） | status/quota.md |
+| quota | 33 | 14（**B5 Q1/Q2**：004 006 007 011 014 016 021 023 031〔本轮新发现〕+ 022〔共享层 `docs_urls`，本批对 8003 复验〕；**B5 Q3**：001 002 003 005） | — | 12（含 033〔Q3 期间新登记，归 Q4〕） | 0 | 2（027/030） | 5（产品4〔017/019/020/032〕/迁移1〔013〕） | status/quota.md |
 | bern-drg | 23 | 0 | — | 22 | 0 | 0 | 1（产品） | status/bern-drg.md |
 | data-front | 33 | 1（DF-028 共享层） | — | 30 | 0 | 0 | 2（产品1/迁移1） | status/data-front.md |
 | infra | 31 | 1（INFRA-017） | — | 30 | 0 | 0 | 0 | status/infra.md |
-| **合计** | **249** | **124** | **0** | **100** | **0** | **2** | **21** | |
+| **合计** | **250** | **128** | **0** | **97** | **0** | **2** | **21** | |
 
-> 合计口径：247 = 条数列之和；各状态列相加 = 245，差的 2 条是 administration 的 ADMIN-016/018
+> 合计口径：250 = 条数列之和；各状态列相加 = 248，差的 2 条是 administration 的 ADMIN-016/018
 > （复核时按"归产品口径"登记在状态列之外，见该行备注），列-行对齐由 B9 收尾统一订正。
-> 本表由复核快照改为**随修复批滚动**：B1（二轮 + B1e）后 shared 25→35、coop 14→19；B2 后 coop 19→23（未修 4→0，本单元残余清零）；**B5 Q1/Q2 后 quota 30→32（新登记 QUOTA-031 本轮 live 复验发现并已修、QUOTA-032 分类词表分裂延后-产品）、已修 0→10、未修 24→15**。
+> 本表由复核快照改为**随修复批滚动**：B1（二轮 + B1e）后 shared 25→35、coop 14→19；B2 后 coop 19→23（未修 4→0，本单元残余清零）；**B5 Q1/Q2 后 quota 30→32（新登记 QUOTA-031 本轮 live 复验发现并已修、QUOTA-032 分类词表分裂延后-产品）、已修 0→10、未修 24→15**；**B5 Q3 后 quota 32→33（新登记 QUOTA-033 keywords 口径分裂归 Q4）、已修 10→14、未修 15→12**。
 
 ## 修复阶段优先级队列
 
@@ -61,13 +61,15 @@
    - 落点：`services/cooperation-main/**`（`dashboard_service.py:379-396`、`api/dashboard.ts:64`、`Login.vue`、`Portal.vue:266-346`、删除 `components/Layout/*` 三件）+ 必要越界三处：`packages/shared-python/ywjg_common/config.py:34-46`（`docs_urls` 唯一权威 + 六 `main.py` 分发）、`auth/auth_service.py:123-132`（登录侧 epoch）、`packages/shared/src/auth/index.ts:48-57/163-172`（登出请求自带 Authorization）。
    - 证据：`.logs/qa/b2_verify.py` **38/38**（含以 `APP_ENV=production` 真起 :8009 实例的 404/404/404 + /health 200 + 业务路由 401，与 CM-019 三条探针真表重算逐条相等）+ `.logs/qa/b2_portal_sso_verify.py` **15/15**（真实浏览器 window.open 子窗口、`SSO_LOGOUT` 后 `SSO_AUTH` 归零、子窗口凭据清空未被复活、旧 AT 后端 401、重登后新 token 再被采纳）；单元 `qa-tests/unit` **93 passed**（新增 `test_shared_token_policy.py` 14）+ node 12 passed；六 SPA `vue-tsc --noEmit` 全 0；探针回收 `sys_user/sys_role/t_admin_incident/audit_log = 0/0/0/0`，:8009 已退出。fix-log 见 `fix-log/cooperation-main-fix.md` 第二轮。
    - **仍留**：CM-015/017/024（产品口径）、CM-021/022/026 的 `env.conf` 侧（B8）、`sys_user.org_id=1` 悬挂数据（uaca 域写侧）。
-6. **B5 quota（进行中：Q1/Q2 已闭，剩 Q3/Q4 共 15 条）**：
+6. **B5 quota（进行中：Q1/Q2/Q3 已闭，剩 Q4 共 12 条）**：
    - **已完成 Q1 部门域**（004/011/016）：动态 SET、环路检测（写侧拦 + 读侧对存量断父链升根）、`DEPARTMENT_GET/SUBTREE/HAS_CHILDREN/SOFT_DELETE/SUMMARY/build_update` 全部内联 org 归属。
    - **已完成 Q2 指标域**（006/007/014/021/023 + 031 + 022 复验）：新尾巴迁移 `V5__metrics_direction_and_unique.sql` 补 `direction` 列、`report_dept_id` NULL→0 折算后收紧 NOT NULL DEFAULT 0、按 (metric_id, report_dept_id, report_period) 去重建唯一键；服务侧 upsert（`ON DUPLICATE KEY UPDATE … id=LAST_INSERT_ID(id)`）+ 看板 tie-break + 配置级目标回落 + 全院哨兵出口；删死代码 `sql/metrics.py`（239 行）与 `get_metric`。
+   - **已完成 Q3 医疗分析 P0**（001/002/003/005）：删被覆盖的死实现（`medical_analytics_service.py:975-1109`）与零引用符号（`get_records_export`、`SYSTEM_CATEGORIES`），生效版 `get_single_diseases`(:1314-1412) 改为**一个 args/idx 累加器同喂 total 与分页**、keyword 拆词下推 SQL、`only_with_cases` 改 `HAVING case_count > 0`（路由参数改名与前端同名）、排序走白名单常量；`get_guokao` 低风险正则自占编号(:747-757) 根治"共用 `$1` → PF014 静默恒 0"；`/records/export` 恢复裸数组契约 + 前端导出空结果/失败两条 toast 出口。文件 2381→2148 行，**无结构变更**（迁移历史仍 version=5）。
+   - **Q3 期间新登记**：QUOTA-033（P2，归 Q4）国考 PF010 的 EXISTS 把整串 `keywords` 当 LIKE 模式，而单病种列表/详情用 JSON_TABLE 逗号拆词 → 多词病种恒漏计（同批探针：列表命中 9 例 vs PF010 分母 5 例）。
    - **本轮 live 复验新发现并修掉**：QUOTA-031 `PUT /metrics/targets/{id}` 因 `update_target` 读 `req.passing_threshold`（列名）而 schema 字段叫 `warning_low`（入参名）→ 必 500 AttributeError；静态台账未收录，被同批 006 的 500 掩盖。
-   - **本轮踩到的自引入回归（已闭）**：`DEPARTMENT_SOFT_DELETE` 加 `$3` 归属谓词时把占位符与实参顺序写反（`updated_by←org_id`、`org_id←operator_id`），参数个数与"是否被引用"都正确 → SHR-032 告警不响、静态无感，表现为叶子科室删除返回**假 404**。教训：**归属谓词改动必须有真库断言**（Q1-11 是唯一抓到它的一条）。
-   - **仍留 15 条**：Q3 = 001 002 003 005（P0 医疗分析，含 `medical_analytics_service.py:975-1109` 死代码让位）；Q4 = 008 009 010 012 015 018 024 025 026 028 029；027/030 待澄清、013 归迁移、017/019/020/032 归产品。
-   - 证据：`.logs/qa/b5_verify.py` **42/42**（Q1 13 + Q2 28 + 回收 1，判定规则在 harness 内独立实现）、单元 93 passed、`schema_check.py` ERROR=0、quota `vue-tsc` exit=0、:8009 生产实例复验 docs 三件套 404；fix-log 见 `fix-log/quota-fix.md`。
+   - **本轮踩到的自引入回归（已闭）**：`DEPARTMENT_SOFT_DELETE` 加 `$3` 归属谓词时把占位符与实参顺序写反（`updated_by←org_id`、`org_id←operator_id`），参数个数与"是否被引用"都正确 → SHR-032 告警不响、静态无感，表现为叶子科室删除返回**假 404**。教训：**归属谓词改动必须有真库断言**（Q1-11 是唯一抓到它的一条）。同一类盲区在 Q3 再现：QUOTA-002 的"两个编号共用"实参全被引用，SHR-032 也不响 → 静默错值，只有灌数据后按月重算才抓到。
+   - **仍留 12 条**：Q4 = 008 009 010 012 015 018 024 025 026 028 029 + 033；027/030 待澄清、013 归迁移、017/019/020/032 归产品。
+   - 证据：`.logs/qa/b5_verify.py` **42/42**（Q1 13 + Q2 28 + 回收 1，判定规则在 harness 内独立实现）、`.logs/qa/b5_q3_verify.py` **48/48**（Q3 四组，含"改前基线先复现、改后逐值重算"）、单元 93 passed、`schema_check.py` ERROR=0、quota `vue-tsc` exit=0、:8009 生产实例复验 docs 三件套 404；fix-log 见 `fix-log/quota-fix.md`（第一~三轮）。
 7. **B6 bern-drg**：22 未修，P0 两条：001 anomalies int() 崩溃、002 假 404 真写库（先写后校验）；drg 库六表空，灌数据即爆发。
 8. **B7 data-front**：30 未修，P0 三条原样：DF-001 大写标识符白名单、DF-002 水位漏数、DF-003 导入假成功。
 9. **B8 infra**：30 未修，P0 三条：INFRA-001/002 compose env_file+网络、INFRA-003 nginx rewrite 顺序；INFRA-005 env.conf 口令在仓（行命中确认，未回显）。
@@ -85,11 +87,13 @@
 
 - 六后端 8001/8002/8003/8004/8006/8007 均在线（/docs 200）。
 - `reports/unauth-scan.json`=`[]`；`reports/get-endpoint-scan.json` 剩 1 条（已判误报）。
-- fix-log 已有：administration / cooperation-main / shared-packages / **uaca-pre（B3）** / audit-context-A0 / **quota（B5 Q1+Q2）**。
+- fix-log 已有：administration / cooperation-main / shared-packages / **uaca-pre（B3）** / audit-context-A0 / **quota（B5 Q1+Q2+Q3）**。
 - 六后端于 2026-10-22 21:0x 由 `.logs/qa/restart-backends.sh` 整树重启（加载 B5 Q1/Q2 代码，六端口 /health 均 200）；quota 迁移历史 `public.schema_migrations_quota` V1~V5 连续、无缺版；`/docs` 在 `APP_ENV=development` 下仍 200（CM-026/QUOTA-022 的开关是环境驱动，生产切换见 B8）；
   前端 vite dev 门户 3001 与 uaca 3002 在线；六个 SPA `vue-tsc --noEmit` 全 exit=0（本批另单独复跑 quota = exit=0）。
+- **drg 库探针事实（B5 Q3 确立，B6 bern-drg 直接复用）**：`drg.medical_record_fact` 与 `v_drg_mr_wide` 是**视图**（写它报 1368/1288），基表是 `drg.t_drg_mr`（中文列名，`出院时间` 存 'YYYY/M/D' 字符串、`离院方式`='5' 判死亡，视图用 `DATE_FORMAT` 派生 `month_key` 并按正则筛日期）；Q3 用 `.logs/qa/b5_q3_lib.py` 灌 10 行病案 + 5 条单病种目录 + 3 条国考定义（`QA_B5_`/`qa_b5_` 前缀、id 段 950001-950011），跑完回收 `删除={'mr_base':10,'sd':5,'ind':3}` → **残留 0/0/0/0**，当前 drg 库回到空表基线。
+- **独立重算的两个数值陷阱**：①应用连接带 `PIPES_AS_CONCAT`（`packages/shared-python/ywjg_common/database.py:63-64` init_command），服务里 `'%' || x || '%'` 是**有效写法**不是 PG 残留，但 harness 的 pymysql 会话没有该模式，重算必须用 `CONCAT()` 或 Python `in`；②MySQL 对 DECIMAL 是 half-up、Python `round()` 是银行家舍入（6.25 → 6.3 / 6.2），重算须用 `Decimal.quantize(..., ROUND_HALF_UP)`，否则把正确实现判成 FAIL。
 - **B5 期间事实订正**：3308 验证库 `quota.t_quota_metric_data` 已随 V5 完成 NULL→0 折算与去重（迁移前后各 20 行、无重复键）；`docs/数据库结构说明.md` 改为工具重生成，同趟带出两处**既有文档漂移**（`admin.t_admin_new_tech.org_id`、`quota.t_quota_qc_data.dept_id` 早已是 NOT NULL DEFAULT 0，文档原写可空）。
 - **复验陷阱（下批必读）**：Windows 下 uvicorn `reload=True` 是三层进程树（venv 启动器 → `run.py` 父进程持监听 socket →
   `--multiprocessing-fork` 子进程服务）。只杀 netstat 里的端口属主会留下孤儿子进程**用旧代码在同端口继续服务**，
-  表现为"源码已有路由/新逻辑但 live 仍走旧行为"。restart 脚本已改为整树 kill + 端口未真空出即拒绝启动。
+  表现为"源码已有路由/新逻辑但 live 仍走旧行为"。restart 脚本已改为整树 kill + 端口未真空出即拒绝启动。**B5 Q3 复现**：改完 `medical_analytics_service.py` 后 `reload=True` 未热更（冒烟仍返回改前的 1064 500），必须跑整树重启脚本再验——每次改服务后先做一次"能区分改前/改后"的冒烟调用，别默认热更生效。
 - 本目录（status/）为复核阶段唯一权威台账；ARGUS.md 计数与 8 份单元台账一致。

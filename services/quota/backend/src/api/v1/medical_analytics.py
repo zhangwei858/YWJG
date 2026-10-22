@@ -156,12 +156,12 @@ async def get_single_diseases(
     page_size: int = Query(15, ge=1, le=100),
     sort: str = Query("case_count", description="排序字段"),
     order: str = Query("desc", description="排序方向"),
-    show_only_with_cases: bool = Query(False, description="仅显示有病例"),
+    only_with_cases: bool = Query(False, description="仅显示有病例"),
     user: CurrentUser = Depends(require_permission("analytics")),
 ):
     """单病种列表。"""
     result = await medical_analytics_service.get_single_diseases(
-        system_name, keyword, page, page_size, sort, order, show_only_with_cases,
+        system_name, keyword, page, page_size, sort, order, only_with_cases,
     )
     return success(result)
 
@@ -227,7 +227,9 @@ async def export_medical_records(
         month_key, dept_code, keyword, has_surgery, discharge_way,
         min_los, max_los, min_cost, max_cost,
     )
-    return success({"total": len(items), "items": items})
+    # 裸数组契约：前端 `exportRecords` 直接把它交给 exportToCsv 并读 data.length
+    # （frontend/src/api/medicalAnalytics.ts:389），包一层 {total,items} 会让导出静默产出空文件
+    return success(items)
 
 
 # =====================================================
