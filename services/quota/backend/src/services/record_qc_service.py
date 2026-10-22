@@ -8,9 +8,22 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
+from ..core.exceptions import ValidationError
 from ..database import db
 
 logger = logging.getLogger(__name__)
+
+# QUOTA-012：写侧科室存在性校验。`t_quota_rec_qc.department_id` 上没有外键，而列表/科室统计的
+# 口径是 `JOIN `public`.`department` … AND is_deleted = 0`，不校验就会写出"接口返回成功、列表永远查不到"
+# 的悬空记录（total 与明细同时错位）。
+_DEPARTMENT_EXISTS = (
+    "SELECT EXISTS(SELECT 1 FROM `public`.`department` WHERE id = $1 AND is_deleted = 0)"
+)
+
+
+async def _ensure_department_exists(department_id: int) -> None:
+    if not await db.fetchval(_DEPARTMENT_EXISTS, department_id):
+        raise ValidationError(f"科室不存在: {department_id}")
 
 RECORD_TYPE_MAP = {
     "入院记录": "入院记录",
@@ -92,6 +105,8 @@ async def get_stats(
             ROUND(AVG(rqt.score), 1) as avg_score,
             SUM(CASE WHEN rqt.status = '需整改' THEN 1 ELSE 0 END) as need_fix
         FROM t_quota_rec_qc rqt
+        # 科室分组按 dept 归组，未挂到有效科室的记录无法归组，这里保持 INNER JOIN：
+        # "各科室之和 ≤ overall.total" 是预期差值，差额即悬空/软删科室的记录（QUOTA-012 核查结论）。
         JOIN `public`.`department` d ON d.id = rqt.department_id AND d.is_deleted = 0
         {where}
         GROUP BY d.id, d.dept_name
@@ -168,6 +183,10 @@ async def list_cases(
         idx += 1
 
     # 总数
+    # QUOTA-012：计数不 JOIN、明细原为 INNER JOIN `public`.`department` → 科室被软删（或历史悬空 ID）的
+    # 记录算进 total 却永远不出现在 items 里，表现为"共 23 条、逐页翻完只有 20 条"。
+    # 改为两侧同一口径：明细用 LEFT JOIN（科室名留空但记录可见），计数保持不 JOIN。
+    # 写侧同时补上科室存在性校验，杜绝新悬空行。
     count_row = await db.fetch(
         f"SELECT COUNT(*) as c FROM t_quota_rec_qc rqt {where}",
         *args,
@@ -201,7 +220,9 @@ async def list_cases(
             rqt.qc_date,
             rqt.status
         FROM t_quota_rec_qc rqt
-        JOIN `public`.`department` d ON d.id = rqt.department_id AND d.is_deleted = 0
+        # 与列表同口径（QUOTA-012）：LEFT JOIN，科室缺失时 dept_name 为空但仍计入明细，
+        # 否则 total 与逐页条数对不上。
+        LEFT JOIN `public`.`department` d ON d.id = rqt.department_id AND d.is_deleted = 0
         LEFT JOIN `public`.`sys_user` su ON su.id = rqt.qc_person_id AND su.is_deleted = 0
         {where}
         ORDER BY rqt.`{sort_field}` {sort_dir}
@@ -238,6 +259,7 @@ async def create_case(
     created_by: int = 0,
 ) -> dict[str, Any]:
     """创建内涵质控任务记录。"""
+    await _ensure_department_exists(department_id)
     status = _status_from_score(score)
 
     new_id = await db.insert(
@@ -293,6 +315,7 @@ async def update_case(
     idx = 1
 
     if department_id is not None:
+        await _ensure_department_exists(department_id)
         updates.append(f"department_id = ${idx}")
         args.append(department_id)
         idx += 1

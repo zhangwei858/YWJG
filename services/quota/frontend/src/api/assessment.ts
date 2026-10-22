@@ -88,7 +88,6 @@ export interface PHIndicatorDetail extends PHIndicator {
   eval_period?: string
   data_source?: string
   remark?: string
-  history?: Array<{ period: string; value: number; rank: number }>
 }
 
 export function getPHAssessmentOverview() {

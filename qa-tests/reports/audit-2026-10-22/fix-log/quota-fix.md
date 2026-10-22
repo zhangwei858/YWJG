@@ -8,7 +8,8 @@
 - **Q1 部门域**：QUOTA-004 / 011 / 016 —— 三条同源于"科室 SQL 没有 org 归属、UPDATE 固定全列 SET、父子关系无环检测"。
 - **Q2 指标域**：QUOTA-006 / 007 / 014 / 021 / 023 + 新登记 031（本轮 live 复验发现）+ 032（登记不修，延后-产品）—— 五条同源于"指标域接口契约从未被列支撑"：`direction` 在 PG 存档与 MySQL V1 里都不存在，"适中"判定是死代码；`report_dept_id` 可空使唯一键无从建立；DTO 缺列使前端弹窗恒空白。
 - **Q3 医疗分析域**：QUOTA-001 / 002 / 003 / 005 + 新登记 033（登记不修，归 Q4）—— 四条同源于"`medical_analytics_service.py` 里同名函数被后定义覆盖 + 占位符编号手工累加"：生效的 `get_single_diseases` 只有一份参数化正确的实现的上半身，`args` 却 append 两次把 `LIMIT` 顶成字符串；`get_guokao` 的低风险正则与 `month_key` 抢同一个 `$1`。
-- 闸门：`.logs/qa/b5_verify.py`（live 打 8003 + pymysql 独立重算 + 探针回收）**42/42 PASS**、`.logs/qa/b5_q3_verify.py` **48/48 PASS**；`qa-tests/unit` **93 passed**；`qa-tests/schema_check.py` **ERROR=0**；quota 前端 `vue-tsc --noEmit` **exit=0**。
+- **Q4 口径 / 死数据 / P3 簇**：QUOTA-008 / 009 / 010 / 012 / 015 / 018 / 024 / 025 / 026 / 028 / 029 / 033 + live 复验新登记 034 —— 同源于"同一指标在两条代码路径上各写一份"：环比月与当期月各算、总览与方法链详情各算、单病种与国考各自解释 `keywords`、active/inactive 两分支各自拼期间谓词。修法是把来源收敛成一份片段常量 + 谓词同源，剩下三条（010 伪造趋势、024 跑批复活软删、028 恒真 HAVING）是死数据/噪音。
+- 闸门：`.logs/qa/b5_verify.py`（live 打 8003 + pymysql 独立重算 + 探针回收）**42/42 PASS**、`.logs/qa/b5_q3_verify.py` **48/48 PASS**、`.logs/qa/b5_q4_verify.py` **100/100 PASS**；`qa-tests/unit` **93 passed**；`qa-tests/schema_check.py` **ERROR=0 / KNOWN-VIOLATION=5 / WARN=0**；quota 前端 `vue-tsc --noEmit` **exit=0**。
 
 ---
 
@@ -110,26 +111,94 @@
 
 - 现象：同一个 `t_drg_single_disease.keywords`（逗号多词）在两处解释不同——单病种列表/详情用 `JSON_TABLE(CONCAT('["', REPLACE(keywords,',','","'), '"]'))` 拆词逐词 LIKE（:1363-1369、:1432、:1460、:1483），国考 PF010 的 EXISTS 把**整串**当模式（:771-775 `f.dx_name LIKE '%' || sd.keywords || '%'`）→ 多词病种永不命中、整批不进分母。
 - 实测（同一批探针）：列表口径命中 9 例（含 SD01 4 例），PF010 分母只有 5 例 → PF010 全年 = 60.0（2/5 死亡），按列表口径应 ≈66.7（3/9）。harness B3 用**现状口径**重算仍 PASS，说明这是口径选择而非实现 bug，故登记不擅改：统一到拆词（推荐，写法现成、改动局部）还是统一到整串（则须把列表侧改回）属产品口径，归 Q4 处理。
+- **Q4 已按拆词口径收口**（见第四节 QUOTA-025+033），本条记的是当时的判定过程与实测差；行号以 `status/quota.md` 的终值为准。
+
+> 行号口径：本节（Q3）的 file:line 是当时快照；Q4 在同一文件加了说明注释后，`medical_analytics_service.py` 后续行号整体 +2 左右。终值一律以 `status/quota.md` 逐条表为准，勿按本节行号跳读。
 
 ---
 
-## 四、总验证账
+## 四、Q4 口径 / 死数据 / P3 簇（2026-10-23）
+
+范围：QUOTA-008 / 009 / 010 / 012 / 015 / 018 / 024 / 025 / 026 / 028 / 029 / 033 + live 复验新登记 **034**（022 由共享层 `docs_urls` 承载，本批只做 quota 侧复验）。**无结构变更**（迁移历史仍 `public.schema_migrations_quota` version=5）。探针沿用 Q3 的 `.logs/qa/b5_q3_lib.py` 与 `QA_B5_`/`qa_b5_` 前缀，另加 Q4 段 id 950012-950020、科室 `QA_B5_Q4*`、`t_drg_cn_drg/cn_drg_weight/cn_catalog/grp/hqms` 与 `t_quota_rec_qc` 探针。harness：`.logs/qa/b5_q4_verify.py`，**100/100 PASS**（A 12 / B 8 / C 21 / D 11 / E 11 / F 16 / G 5 / H 11 / 回收 Z 4；84 次真实调用无 5xx）。
+
+### QUOTA-008 + QUOTA-018 【P1/P2】费用控制上期映射 + 多分项费用 NULL 连带剔除 ✅
+
+- 根因：①`prev_month` 用 `dt - timedelta(days=30)`，1 月 31 日 → 1 月 1 日，"上月"落在**同一个月**，环比恒 0；②平均材料/药品费写 `AVG(fee_22 + fee_23)`，MySQL 里 `NULL + 数` = NULL → 只录了 22 没录 23 的病例**整例被 AVG 剔除**，同时空串 `''` 不过数值 REGEXP 也变 NULL。两类都是"少算分母"的静默错数。
+- 文件：`medical_analytics_service.py:1923` 改 `(cur_dt.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")`（月初回退一天必落上一自然月），current/previous 两侧七个指标统一走 `_calc_period_stats`(:1843-1847)，不再各抄一份模板；口径片段三件套 `:187 _mr_num`（单列清洗，空串/NULL/中文占位→NULL）、`:198 _mr_comp_sum`（分项 `COALESCE(...,0)` 相加，缺项按 0 计入）、`:200 _mr_avg`（"任一分项有值即计入该病例"的平均），`_MATERIAL_COLS/_DRUG_COLS`(:206-207) 为唯一分项来源。HQMS(:2258-2265) 的 avg_drug/avg_material 同法，药占比/耗材占比统一 `SUM(分项)/SUM(总费用)`，不再 avg/avg 与 sum/sum 混用。
+- 验证（live，A 组 12 + B 组 8）：A1-A4 逐指标 current/previous/mom 三值 = `drg.t_drg_mr` + `t_drg_fee` 独立重算；**A3/A4 是判别性断言**——探针 950001 只有 22、950014 只有 23、950016 两项都空串，新口径平均耗材费 **5000.0**，旧 `AVG(22+23)` 得 **1000.0**，两个数不相等才能证明改动生效；A7 无数据月不报错且口径为 0；A8 不传期间走默认月；B2 HQMS 六个分项逐值=按 `t_drg_fee` 独立透视重算；B3 断言与旧 `AVG(13+14+15)` **不相等**；A8 空月与 B 组占比同为重算值。
+
+### QUOTA-009 + QUOTA-026 【P1/P3】quality alerts 后置过滤 + P90 全表口径 + 阈值 None 静默 0 ✅
+
+- 根因：①`alert_type` 在**分页之后**用 Python `continue` 筛，total 不含该条件 → 页内容比 total 少、翻页错乱；②P90 阈值子查询扫全表，与主查询的月份/科室范围无关，"高费用"判据随范围变化时纹丝不动；③`trends` 的高费用判据只写 `total_cost > $1`，阈值取不到（该期无数据）时绑 NULL，`NULL > NULL` 既非真也非假 → CASE 落 ELSE，**high_cost 显示 0 而不是"无阈值"**。
+- 文件：`get_quality_alerts`(:1262-1378) 三段下推——`:1321` 起 alert_type 判据进 WHERE、total 与明细共用同一 `where_clauses`、`:1294` `p90_scope = "".join(f" AND {c}" for c in where_clauses[1:])` 让 P90 与主查询同范围同实参(:1300)；`:1312` `if p90_threshold is None` 显式守卫；阈值在 summary(:1252)/alerts(:1377)/trends(:1427) 三处如实回显，空集为 null。`get_quality_trends`(:1402) 改 `CASE WHEN $1 IS NOT NULL AND total_cost IS NOT NULL AND total_cost > $1`。
+- 验证（live，C 组 21）：C1 三个范围（全院/月/科室）的 summary 计数与阈值逐一=重算；C4 十组 `alert_type × 月份/科室` 的 total 与 id 集合=真表重算；C5 保留 `all`=全部病例的原语义（改前注释即"始终返回全部病例"，未借修 bug 偷换口径）；C6 逐页条数相加=total；C7 每条 item 都 > 阈值且响应带阈值（**scoped P90=70000 vs 全表=45000**，两个数不同才证明范围真的下推了）；C8 趋势五条序列含 high_cost 与逐月重算相等且带阈值字段；空月 2099-01 返回 null 阈值 + 0 计数而非伪 0。闸门 H2（函数体内 `continue`=0）、H3（p90 引用 2 处共享实参）、H4（三处回显）。
+
+### QUOTA-025 + QUOTA-033 【P3/P2】国考详情方法链分叉 + keywords 口径分裂 ✅
+
+- 根因：①`get_guokao_detail` 的 monthly 与 dept_distribution 各自手抄一份聚合列，detail 那份缺 `low_risk_death_rate`/`single_disease_rate` 两个分支 → PF010/PF014 的 monthly **恒 null**；科室分布用整表 `COUNT(*) GROUP BY dept`，与任何指标的分母都无关；②`t_drg_single_disease.keywords` 是逗号多词，单病种列表/详情用 JSON_TABLE 拆词逐词 LIKE，而国考 PF010 的 EXISTS 把**整串**当 LIKE 模式 → `心肌梗死,STEMI` 这类目录项永远 0 命中、整批不进分母。
+- 文件：`_GUOKAO_AGG_COLUMNS`(:801-816) 与 `_guokao_value`(:754) 成为总览/详情**唯一**方法链来源（monthly :1024-1037、dept_distribution :1039-1058）；新增命中判据片段 `_SD_HIT`(:153-161)，国考侧三处引用（:814/:815 的 sd_total/sd_deaths、:903 的单病种分母），整串写法全文清除（闸门 H8：`_SD_HIT` 引用 4 处）。**口径选择记入注释**(:147-152)：单病种列表/详情从目录出发 LEFT JOIN 病例，国考从病例出发算分母，方向相反所以不共用同一个 Python 常量，**共用的是同一条拆词规则（逗号分隔 + TRIM + LIKE），三处必须同步改**——这就是 QUOTA-033 的病灶。
+- 验证（live，D 组 11）：D1 PF004/PF014/PF010 逐月值=独立重算且非空（PF010 2024-01=57.14 / 02=100.0 / 03=75.0）；D2 科室分布 count = 该指标自己的分母（PF004 8/7、PF014 5/2、PF010 7/6，三组互不相同，证明不再是全量 15 例）；D3 详情 monthly 与总览 `/guokao` 跨端点逐月一致；**D4 是本批判别性最强的一条**：同批探针整串口径命中 8 例 vs 拆词 13 例，接口 2024-02=100.0 与拆词重算相等；D5 `QA_B5_STEMI`（诊断名只含第二关键词）确实进了 PF010 分母。
+- **诚实登记：这是一次有意的行为变更**。PF010 分母与数值随口径改变而改变（全年 8 例→9 例、60.0%→66.67%），Q3 harness 的 `sd_expected_guokao()` 已同步改为拆词口径后 Q3 **48/48** 复跑通过。选拆词的理由：既有目录数据就是逗号分隔多关键词，整串匹配让这类条目永远漏计，是错数而不是另一种合理口径。
+
+### QUOTA-029 + QUOTA-034 【P3/P2】drg-structure 的 disease_type 恒空 + 期间不过滤 ✅
+
+- 根因：①`disease_type` 取自 `cc_mcc_type` 却没进 SELECT，恒为 ""；而它原来 JOIN 的 `t_drg_cn_catalog` 只为拿 `mdc_name`，该表唯一键含 `manual_version` → 同一 drg_code 跨版本成倍复制行，INNER JOIN 又让目录缺失的在组 DRG **整行消失**；②（034，灌 Q4 探针时暴露）两个分支都不带 `analysis_period` 条件，`?month_key=` 只回显在 period 字段上，`t_drg_group` 逐期存快照 → 同一 DRG 返回多行。
+- 文件：`get_drg_structure_report`(:1992) active 分支 `LEFT JOIN drg.t_drg_cn_drg d`(:2024) + SELECT `d.cc_mcc_type`(:2025)，inactive 同样带(:2047)，DTO :2079 `disease_type` 不再恒 ""；换表根因写进 :2014-2017；期间谓词 `period_pred`(:2008) 与 `d_period_pred`(:2042) **同源**，占位符编号按实参个数现算，`LIMIT/OFFSET` 不再是写死的 `$2/$3`。
+- 验证（live，E 组 11）：E3 disease_type 与目录 `cc_mcc_type` 逐值相等（QA_B5_E1=MCC / QA_B5_E2=CC）；**E4 判别性**：`t_drg_cn_catalog` 真实 0 行时 active 仍返回 2 行（改前 INNER JOIN → 恒空）；E2 按期过滤后 total 与 codes=重算（2024-01=E1+E2 / 2024-02=E1+E3）；E5/E5b 分页 total 与页长解耦、逐页互斥且拼起来=全量；E6 inactive 随期间变化（全部=E4；2024-01=E3+E4；2024-02=E2+E4）；E1 如实记录"不传期间=返回全部期间快照"的现状语义。闸门 H6（函数体代码行内 0 处目录表引用）、H7（两分支谓词各 1 处定义）。
+
+### QUOTA-012 + QUOTA-015 【P1/P2】record_qc 科室归属口径 + qc_date 入参校验 ✅
+
+- 根因：①计数不 JOIN、明细 INNER JOIN `public.department` → 科室被软删（或历史悬空 ID）的记录算进 total 却永远不出现在 items，实测"共 3 条、翻完只有 1 条"；写侧对 `department_id` 无任何存在性校验，可随意写进悬空归属；②`qc_date` 是裸 str，`'2026-13-45'` 一路走到 INSERT 撞 MySQL 1292 冒 500 并把库内原文透出。
+- 文件：`record_qc_service.py:190` 计数保持不 JOIN、`:225` 明细改 `LEFT JOIN \`public\`.\`department\` d … AND d.is_deleted = 0`（科室名留空但记录可见）；`:19-26` 新增 `_DEPARTMENT_EXISTS`/`_ensure_department_exists`（带 `is_deleted=0`），create :262、update :318 各前置一次；`api/v1/record_qc.py:33/:56` 两侧 `department_id` 加 `ge=1` 堵住 0/负数绕过；`:19-30 _qc_date_or_raise()` 按声明格式 `strptime` 判定，`CaseCreate`(:47)/`CaseUpdate`(:70) 各挂一个 `field_validator("qc_date")`（Update 侧 None 直通，部分更新不受影响）。
+- 验证（live，F 组 16）：F1 total=3=明细（改前 3 vs 1）；F2 空科室名 2 条 + 有效科室 1 条；F5/F6 不存在(900123)与软删科室 POST 均 422「科室不存在」且库内探针行数仍=3；F7 合法科室仍 200（校验没把正常写入拦死）；F9/F10 PUT 悬空/软删 422 且同请求内的 score **未部分生效**；F11 三种非法 `qc_date`（`2026-13-45`/`abc`/`2024-02-30`，末条专挑"格式对但日历不存在"）→ 422 + `errors[].field="qc_date"` + 响应体不含 `1292/incorrect datetime/truncated/pymysql/INSERT INTO` 任一关键词 + 库内探针行 0；F12 PUT 非法值 422 且库内保持 `2024-01-15`；F14 删除写入门探针后回到 3 条基线。闸门 H11（校验定义 1 + create/update 各调用 1 次）。
+- 关于"泄漏 DB 错误"半：核实为**不需要改**——`core/exceptions.py` 是共享层 shim，脱敏在 `ywjg_common/exceptions.py` 按 `app_debug and app_env != "production"` 生效，开发环境回显原文是既有设计（否则无法定位 1062/1048），生产行为由 B1b 的 `test_shared_exceptions.py` 覆盖。
+
+### QUOTA-010 【P1】删除硬编码模拟历史趋势 ✅
+
+- 判断：不是"加演示标注"，而是**删除**。三级公立医院绩效考核数据对外报送，按 `base_score` 递减编造的 4 期走势（score-5/-3/-1、rank+200/+120/+50）是错数，标"演示"仍然出现在同一个响应字段里，下游无从分辨。
+- 文件：`assessment_service.py:90-116 get_indicator` 删除伪造数组，只回显 `t_quota_ph_score` 当期实分，:110-115 留注释说明真实历史只能来自逐期落库；前端 `api/assessment.ts` 的 `history` 字段声明同步删除（无消费方，不留死字段）。
+- 验证（live，G 组 5）：G1 六指标详情可取；G2 六个响应 0 处 `history`；G3 逐值=库（73.8/83.1/1802），如实回显而不是补 0；G4 静态断言伪造数组与"模拟历史趋势"注释各 0 处残留；G5 前端契约同步。
+
+### QUOTA-024 【P3】跑批 upsert 复活软删行 ✅（**静态闭口，如实登记**）
+
+- 文件：`sql/consume.py:143`（`upsert_monthly_metrics`）与 :169（`upsert_doc_counts`）两条 `ON DUPLICATE KEY UPDATE` 去掉 `is_deleted=0`，只更新数值列；:145-146/:171 注释写明"软删是人为决定，跑批只更新数值、不改删除位"；:107 是水位表 `t_quota_consume_state` 的 upsert，本就无删除位。闸门 H9 断言"SQL upsert 子句 3 处（散文提及 1 处）、重置删除位 0 处"。
+- **无 live 复验**：跑批链路需要 `datafront.ods_ba_index/ods_mr_doc` 有数并触发 `quota_qc_batch`，属 B7/B8 的 ETL 面。台账与 ARGUS 均按"静态闭口"标注，真库断言（软删行跑批后仍 `is_deleted=1`）挂 B7/B8 补。
+
+### QUOTA-028 【P3】删除 HQMS 恒真 HAVING ✅
+
+- 文件：`get_hqms_single_disease_report`(:2177) 尾部 `HAVING COUNT(*) > 0` 删除——GROUP BY 出来的组必非空，恒真条件只让读者误以为它在筛什么。全文复扫 HAVING 仅剩两处**有语义**的：:1484 单病种 `HAVING case_count > 0`（`only_with_cases` 的真实实现）与 :1456 的说明文字。
+- 验证：live B5 断言 HQMS 结果集与去掉 HAVING 的重算行数一致（探针里刻意含"规则命中但病例数为 0"的目录项，改前改后都不该被它影响——用这条证明删的是噪音不是口径）。
+
+### QUOTA-022 【P3】quota 侧 docs 复验 ✅（修法在共享层 B2）
+
+- `services/quota/backend/src/main.py:79` 用 `**docs_urls(settings.app_env)`；本批按 B2 同法对 **quota 自身**复验：`APP_ENV=production APP_DEBUG=false` 起临时实例 :8009 → `/docs`、`/openapi.json`、`/redoc` 全 404，而 `/health` 200、`/api/v1/quota/metrics/config` 未带 token 仍 401（只注销文档，服务与路由表完好）；开发实例 8003 三件套仍 200。
+
+### 本批踩到的两类"假信号"（闸门自引入，全部是断言侧返工，不是代码问题）
+
+1. **静态字符串闸门必须去注释后再匹配**。修 bug 时习惯在源码注释里原样引用改前写法（"改前用 `dt - timedelta(days=30)`"），于是整文件 `in` 匹配把"注释提到旧写法"判成"旧写法还在"——本批 H1/H6/H9 三条首版全因此假 FAIL。返工方式：harness 加 `code_only()` 剔除 `#`/`--` 开头行；H9 还要按"赋值/子句形态"过滤，因为 `sql/consume.py:121` 的 docstring 里那句"幂等：…ON DUPLICATE KEY UPDATE 覆盖"是散文不是 SQL。
+2. **`schema_check.py` 不剥注释**，所以代码注释里写裸表名会被判成跨库违规 ERROR。本批 `record_qc_service.py:17/:186` 的 QUOTA-012 说明注释写了 `JOIN department` → ERROR=2（自引入假阳性）。决策是**不放宽闸门**，把注释里的表名限定全（`` `public`.`department` ``），复跑得 ERROR=0 / KNOWN-VIOLATION=5 / WARN=0。
+3. 顺带一次台账失真：`_SD_HIT` 的头注释原写"单病种列表/详情/国考 PF010 共用本片段"，实际列表/详情是**方向相反的内联写法**，不共用同一常量。注释重写后同文件后续行号整体 +2，本批所有 file:line 引用重新 grep 过一遍。教训：**台账里的行号必须在最后一批代码改动之后再核对**，否则证据指向的不是被验的代码。
+4. E5 首版用"不传期间的 active 全量"验分页互斥，而跨期快照合法地会让同一 `drg_code` 出现两次 → 假 FAIL。互斥性只在**同一期间内**成立，改为 `month_key=2024-01` 分页并另加 E5b 记录不传期间的现状 total。
+
+## 五、总验证账
 
 | 项 | 结果 |
 |---|---|
 | `.logs/qa/b5_verify.py`（live 8003 + 真表独立重算 + 探针回收） | **42/42 PASS**（Q1 13 项 + Q2 28 项 + 回收 1 项；Q3 改完后回归重跑仍 42/42） |
-| `.logs/qa/b5_q3_verify.py`（Q3：单病种/国考/导出） | **48/48 PASS**（A 组 19 + B 组 8 + C 组 9 + D 组 10，D9/D10 为全局闸门） |
-| 判定重算 | `expect_status()` 在 harness 内**独立实现**（不与被测代码共享），Q2-19/22 逐条对照、Q2-23 计数自洽（`compliant/warning/noncompliant` 与逐项判定一致）、Q2-16/20/21 与 pymysql 直查逐值相等；Q3 的 `sd_rows()`/`sd_expected_guokao()` 同样独立实现（拆词口径给 A2、整串口径给 B3），A18 用"详情月度合计=列表 case_count"做跨端点自洽 |
-| 反向验证 | Q2-4/26 等断言"至少一条非空/条数=2"，排除空集恒真；Q3 的 A3/A8/A9/A11/A12/B2/C5 都要求非零命中或改前改后值差（如 PF014 分月 0.0 → 33.33），C5 首版空集恒真已返工；回收闸门要求删除计数非零，排除"探针没建起来所以残留=0" |
-| `qa-tests/unit` | **93 passed**（本批无新增单元，异常契约与 docs 分发闸门由 B1b/B2 的 `test_shared_exceptions.py`/`test_shared_token_policy.py` 常驻） |
-| `qa-tests/schema_check.py` | **ERROR=0**，KNOWN-VIOLATION=5（`quota→public.department` 写路径仍是已登记的 V-1 历史违规，行号随本批重排为 :57/:79/:92） |
-| quota 前端 `vue-tsc --noEmit` | exit=0（Q3 改 `MedicalRecords.vue` 后重跑） |
-| 六后端 | `.logs/qa/restart-backends.sh` 整树重启后 `/health` 全 200；迁移历史 V1~V5 连续（Q3 无结构变更，version 仍 5） |
-| 探针回收 | Q1/Q2：`qa_b5_`/`QA_B5_` 前缀 metric/data/tgt/dept 残留 **0/0/0/0**（本次删除 data=2 tgt=2 metric=1）；基线阶段被改动的 `SEED_M01` 指标名已按 `qa-tests/seed_test_data.sql:124` 复原为 `SEED_病案首页主要诊断编码正确率` 并回读确认。Q3：drg 探针 `删除={'mr_base':10,'sd':5,'ind':3}` → `残留={'mr_base':0,'view_fact':0,'sd':0,'ind':0}` |
+| `.logs/qa/b5_q3_verify.py`（Q3：单病种/国考/导出） | **48/48 PASS**（A 组 19 + B 组 8 + C 组 9 + D 组 10，D9/D10 为全局闸门）；**Q4 改完后复跑仍 48/48**，唯一改动是 `sd_expected_guokao()` 的口径随 033 换成拆词（PF010 全年 8 例→9 例、60.0%→66.67%） |
+| **`.logs/qa/b5_q4_verify.py`（Q4：口径/死数据/P3 簇）** | **100/100 PASS**（A 12 + B 8 + C 21 + D 11 + E 11 + F 16 + G 5 + H 11 + 回收 Z 4；84 次真实调用零 5xx；改完两处注释后复跑仍 100/100） |
+| 判定重算 | `expect_status()` 在 harness 内**独立实现**（不与被测代码共享），Q2-19/22 逐条对照、Q2-23 计数自洽（`compliant/warning/noncompliant` 与逐项判定一致）、Q2-16/20/21 与 pymysql 直查逐值相等；Q3 的 `sd_rows()`/`sd_expected_guokao()` 同样独立实现（拆词口径给 A2、整串口径给 B3），A18 用"详情月度合计=列表 case_count"做跨端点自洽；Q4 每个断言都带一份独立重算副本：费用控制按 `t_drg_mr`+`t_drg_fee` 逐分项透视、HQMS 六分项同法、alerts 在 Python 里按同范围自己算 P90 与 id 集合、guokao detail 的 monthly/dept_distribution 各自按指标分母重算、drg-structure 按 `t_drg_group`+`t_drg_cn_drg` 重算 `disease_type`、rec_qc 按真表 `COUNT(*)` 与 LEFT JOIN 明细条数对照 |
+| 反向验证 | Q2-4/26 等断言"至少一条非空/条数=2"，排除空集恒真；Q3 的 A3/A8/A9/A11/A12/B2/C5 都要求非零命中或改前改后值差（如 PF014 分月 0.0 → 33.33），C5 首版空集恒真已返工；**Q4 的"改后必须与改前不同"是刻意设计**：A3/A4 平均耗材费 5000.0 ≠ 旧 `AVG(22+23)` 的 1000.0、C7 scoped P90 70000 ≠ 全表 45000、D4 拆词命中 13 例 ≠ 整串 8 例、E4 目录表 0 行时 active 仍返回 2 行、B3 断言与 `AVG(13+14+15)` **不相等**、F1 total 3=明细 3（改前 3 vs 1）；回收闸门要求删除计数非零，排除"探针没建起来所以残留=0" |
+| `qa-tests/unit` | **93 passed**（Q4 无新增单元，异常契约与 docs 分发闸门由 B1b/B2 的 `test_shared_exceptions.py`/`test_shared_token_policy.py` 常驻） |
+| `qa-tests/schema_check.py` | **ERROR=0 / KNOWN-VIOLATION=5 / WARN=0**，KNOWN 仍是 `quota→public.department` 写路径的 V-1 历史违规（行号随本批重排为 :57/:79/:92）。Q4 一度因注释里裸写 `JOIN department` 冒出 2 条 ERROR，属闸门不剥注释的自引入假阳性，见上一节第 2 条 |
+| quota 前端 `vue-tsc --noEmit` | exit=0（Q3 改 `MedicalRecords.vue`、Q4 删 `api/assessment.ts` 的 `history` 与补 `medicalAnalytics.ts` 的 `high_cost_threshold`/`dept_distribution` 声明后各重跑一次） |
+| 六后端 | `.logs/qa/restart-backends.sh` 整树重启后 `/health` 全 200；迁移历史 V1~V5 连续（**Q3/Q4 均无结构变更，version 仍 5**） |
+| 探针回收 | Q1/Q2：`qa_b5_`/`QA_B5_` 前缀 metric/data/tgt/dept 残留 **0/0/0/0**（本次删除 data=2 tgt=2 metric=1）；基线阶段被改动的 `SEED_M01` 指标名已按 `qa-tests/seed_test_data.sql:124` 复原为 `SEED_病案首页主要诊断编码正确率` 并回读确认。Q3：drg 探针 `删除={'mr_base':10,'sd':5,'ind':3}` → `残留={'mr_base':0,'view_fact':0,'sd':0,'ind':0}`。Q4：`删除={'rec_qc':4,'dept':2,'mr_q4':5,'fee':20,'cn_drg':4,'cn_weight':4,'grp':4,'hqms':1,'mr_base':10,'sd':5,'ind':3}` → 业务表残留全 0（hqms 回到 **10 行真实 seed**，非探针）、费用子表随 `t_drg_fee` 外键级联清空（950001~950099 段 0 行）、`audit_log` 796→825 只做增量核对（触发器 append-only，**不删审计行**） |
 
-## 五、未动与遗留
+## 六、未动与遗留
 
-- **未动**：`record_qc*`（012/015）、`assessment*`（010）、`consume.py`（024）、`homepage_qc`（020）、`quality`（019）；`medical_analytics_service.py` 本批只重写单病种/国考/导出三段，同文件内的 008(:1761)/009(:1185-1227)/025(:920-948)/026(:1262-1272)/028(:2125)/029(:1932)/033(:771-775)/018(:1712-1713, :2115-2116) 原样留给 Q4；`api/v1/departments.py` 只加 org 透传不改路由；五个兄弟服务与 `packages/**` 零改动（022 复用 B2 已落地的共享 `docs_urls`）；`env.conf` 的 `APP_ENV/APP_DEBUG` 归 B8；`quota.t_quota_ph_ind` 的 `is_national` 与本批 `MetricTargetCreate` 移除的同名字段无关（前者是国考标记，有列）。
+- **B5 全批未动**：`homepage_qc`（020）、`quality`（019）两个死模块仍原样（缺 seed/写接口，产品口径）；`api/v1/departments.py` 只加 org 透传不改路由；五个兄弟服务与 `packages/**` 零改动（022 复用 B2 已落地的共享 `docs_urls`）；`env.conf` 的 `APP_ENV/APP_DEBUG` 归 B8；`quota.t_quota_ph_ind` 的 `is_national` 与 Q2 里 `MetricTargetCreate` 移除的同名字段无关（前者是国考标记，有列）。
 - **V-1 仍在**：quota 写 `public.department`（owner=administration）是约定文档 2.4 的已登记历史违规，本批只补归属过滤、**没有**把写路径迁到 administration API —— 属业务整改，不在本批范围。
-- **遗留（后续批）**：Q4 = 008/009/010/012/015/018/024/025/026/028/029 + 新登记 033；027/030 待审计方澄清定位；013 归迁移批；017/019/020/032 归产品口径。
-- **harness 未入库**：`.logs/` 被 gitignore 排除，断言与实测值已抄录进本文件；下次回归需按本文重写或从备份分支取回。Q3 的灌数据脚手架（`b5_q3_lib.py`）与视图/PIPES_AS_CONCAT/ROUND 三个坑已在"前置"小节写清，Q4 直接复用。
+- **遗留（后续批）**：027/030 待审计方澄清定位；013 归迁移批；017/019/020/032 归产品口径；**QUOTA-024 的 live 批次断言挂 B7/B8**（本批静态闭口，跑批链路需要 datafront ODS 有数 + 触发 `quota_qc_batch`）。
+- **工具切换（B6 起生效）**：新 harness 一律用 **Node** 写，真表重算所需的 MySQL 访问靠 `mysql2`（devDependencies，用户已授权安装）；`.logs/qa/b5_*.py` 保留复用、不主动移植。
+- **harness 未入库**：`.logs/` 被 gitignore 排除，断言与实测值已抄录进本文件；下次回归需按本文重写或从备份分支取回。Q3 的灌数据脚手架（`b5_q3_lib.py`）与视图/`PIPES_AS_CONCAT`/ROUND 三个坑已在"前置"小节写清，Q4 直接复用；Q4 额外确立的两条闸门纪律（去注释再匹配、`schema_check.py` 不剥注释）见第四节末。

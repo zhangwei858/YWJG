@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from ..database import db
@@ -143,6 +144,22 @@ ADMISSION_WAY_MAP = {
 # （本期无独立低风险病种字典，第5期可接入官方低风险病种清单精化）
 LOW_RISK_KEYWORDS = "阑尾炎|剖宫产|正常分娩|白内障|疝|鞘膜积液|包皮环切|扁桃体"
 
+# 单病种命中判据：`t_drg_single_disease.keywords` 是逗号分隔的多关键词，必须拆词逐词匹配。
+# 整串当模式（LIKE '%' || keywords || '%'）时 `心肌梗死,STEMI` 这类目录项永远匹配不上，
+# 该病种的全部病例都不进分母。本片段供**从病例出发**的查询用（国考 PF010 的 SUM(CASE WHEN …)，
+# 外层病例表别名必须是 f）；单病种列表/详情（`get_single_diseases` / `get_single_disease_detail`）
+# 是从目录出发 LEFT JOIN 病例，方向相反，用同规则的内联写法。三处拆词规则（逗号分隔 + TRIM +
+# LIKE）必须同步改，否则口径再次分裂——这就是 QUOTA-033 的病灶。
+_SD_HIT = """EXISTS (
+            SELECT 1 FROM `drg`.`t_drg_single_disease` sd
+            JOIN JSON_TABLE(
+                CONCAT('["', REPLACE(sd.keywords, ',', '","'), '"]'),
+                '$[*]' COLUMNS(kw VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')
+            ) jt ON TRUE
+            WHERE sd.is_deleted = 0 AND TRIM(sd.keywords) <> ''
+              AND f.dx_name LIKE '%' || TRIM(jt.kw) || '%'
+        )"""
+
 
 def _p90_sql(where: str = "") -> str:
     """P90 标量子查询：MySQL 无 PERCENTILE_CONT，按 PG 连续分位数定义取
@@ -160,6 +177,34 @@ def _pct(numerator: Any, denominator: Any) -> float:
     except (TypeError, ValueError):
         return 0.0
     return round(n / d * 100, 2) if d else 0.0
+
+
+# 病案首页（`drg`.`v_drg_mr_wide`，别名固定为 mr）的费用列是 VARCHAR 且大量留空，
+# 以下四个片段统一"脏值置 NULL"的清洗与多分项求和口径，供费用控制与 HQMS 两张报表共用。
+_MONEY_RE = "^[0-9]+(\\\\.[0-9]+)?$"
+
+# 数值列清洗：非数字（空串/中文占位）置 NULL 后参与聚合
+_mr_num = lambda col: (
+    f"CASE WHEN mr.`{col}` REGEXP '{_MONEY_RE}' THEN mr.`{col}` ELSE NULL END"
+)
+
+# QUOTA-018 多分项费用求和：`AVG(a + b + c)` 只要有一项为空整行即 NULL。
+# 病案首页的 14.中成药费/15.中草药费/23.手术用一次性材料费 大量留空，改前这些病例整体退出分子，
+# avg_drug / avg_material / 药占比被系统性低估（缺的是"分项"而不是"整笔费用"）。
+# 口径：行内只要有任一分项可解析，缺失分项按 0 计并让该行参与统计；全部分项都不可解析的行
+# 视为"无该项数据"，不进均值分母（与 HQMS 报送一致）。
+_mr_any = lambda cols: "(" + " OR ".join(
+    f"mr.`{c}` REGEXP '{_MONEY_RE}'" for c in cols) + ")"
+_mr_comp_sum = lambda cols: "(" + " + ".join(
+    f"COALESCE({_mr_num(c)}, 0)" for c in cols) + ")"
+_mr_avg = lambda cols: (
+    f"AVG(CASE WHEN {_mr_any(cols)} THEN {_mr_comp_sum(cols)} END)"
+)
+
+# 分项列集：费用控制报表只用耗材两项，HQMS 单病种用药费三项 + 耗材两项。
+# 两个报表共用同一份定义，避免"耗材口径在一边补了 23 列、另一边没补"。
+_MATERIAL_COLS = ('22.治疗用一次性医用材料费', '23.手术用一次性医用材料费')
+_DRUG_COLS = ('13.西药费', '14.中成药费', '15.中草药费')
 
 
 def _build_filters(
@@ -682,6 +727,94 @@ COMPUTABLE_INDICATORS: dict[str, str] = {
     "PF010": "single_disease_rate",  # 单病种质量控制（近似）
 }
 
+# 国考指标值与达标判定：方法名 → 原始计数算值 / 阈值。总览、月度趋势、科室分布三处共用
+# 同一段代码——只在其中一处抄方法链，新指标（PF010/PF014）在详情里就恒 None（QUOTA-025）。
+_GUOKAO_DENOMINATOR = {
+    "surgery_rate": "total",
+    "minimally_invasive_rate": "surgeries",
+    "level4_rate": "surgeries",
+    "day_surgery_rate": "total",
+    "avg_los": "total",
+    "low_risk_death_rate": "low_risk_total",
+    "single_disease_rate": "sd_total",
+}
+
+# 达标阈值（近似判定，无外部目标值配置）：(阈值, 方向)，"le" 为越小越好
+_GUOKAO_THRESHOLDS = {
+    "surgery_rate": (50, "ge"),
+    "minimally_invasive_rate": (10, "ge"),
+    "level4_rate": (4, "ge"),
+    "day_surgery_rate": (10, "ge"),
+    "avg_los": (9.5, "le"),
+    "low_risk_death_rate": (5, "le"),
+    "single_disease_rate": (95, "ge"),
+}
+
+
+def _guokao_value(method: str, c: dict) -> Optional[float]:
+    """按方法名从原始计数算国考指标值；比率类分母为 0 时按 _pct 口径返回 0。"""
+    if method == "surgery_rate":
+        return _pct(c["surgeries"], c["total"])
+    if method == "minimally_invasive_rate":
+        return _pct(c["minimal"], c["surgeries"])
+    if method == "level4_rate":
+        return _pct(c["level4"], c["surgeries"])
+    if method == "day_surgery_rate":
+        return _pct(c["day_surgery"], c["total"])
+    if method == "avg_los":
+        return c["avg_los"]
+    if method == "low_risk_death_rate":
+        return _pct(c["low_risk_deaths"], c["low_risk_total"])
+    if method == "single_disease_rate":
+        return _pct(c["sd_total"] - c["sd_deaths"], c["sd_total"])
+    return None
+
+
+def _guokao_status(method: str, value: Optional[float]) -> str:
+    th = _GUOKAO_THRESHOLDS.get(method)
+    if th is None:
+        return "待采集"
+    limit, direction = th
+    if value is None:  # 仅 avg_los 无数据时为 None，沿原判定的"未达标"
+        return "未达标"
+    return "达标" if (value <= limit if direction == "le" else value >= limit) else "未达标"
+
+
+def _guokao_counts(r: dict) -> dict:
+    """聚合行 → 数值字典（NULL 计数按 0，avg_los 保持 None 以区分"无数据"）。"""
+    return {
+        "total": int(r["total"] or 0),
+        "surgeries": int(r["surgeries"] or 0),
+        "level4": int(r["level4"] or 0),
+        "day_surgery": int(r["day_surgery"] or 0),
+        "minimal": int(r["minimal"] or 0),
+        "low_risk_total": int(r["low_risk_total"] or 0),
+        "low_risk_deaths": int(r["low_risk_deaths"] or 0),
+        "sd_total": int(r["sd_total"] or 0),
+        "sd_deaths": int(r["sd_deaths"] or 0),
+        "avg_los": float(r["avg_los"]) if r["avg_los"] is not None else None,
+    }
+
+
+# 国考分组原始计数：月度趋势与科室分布共用。$1 固定留给低风险关键词正则
+# （两条查询都只传这一个实参，编号被引用两次属正常复用，不是 QUOTA-002 的共用缺陷）。
+_GUOKAO_AGG_COLUMNS = f"""
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN f.has_surgery THEN 1 ELSE 0 END), 0) AS surgeries,
+            COALESCE(SUM(CASE WHEN f.surgery_level = '4' THEN 1 ELSE 0 END), 0) AS level4,
+            COALESCE(SUM(CASE WHEN f.day_surgery = '1' THEN 1 ELSE 0 END), 0) AS day_surgery,
+            ROUND(AVG(f.los_days), 1) AS avg_los,
+            COALESCE(SUM(CASE WHEN EXISTS (
+                SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
+                WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
+                  AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
+            ) THEN 1 ELSE 0 END), 0) AS minimal,
+            COALESCE(SUM(CASE WHEN f.dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_total,
+            COALESCE(SUM(CASE WHEN f.is_death AND f.dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_deaths,
+            COALESCE(SUM(CASE WHEN {_SD_HIT} THEN 1 ELSE 0 END), 0) AS sd_total,
+            COALESCE(SUM(CASE WHEN {_SD_HIT} AND f.is_death THEN 1 ELSE 0 END), 0) AS sd_deaths
+"""
+
 
 async def get_guokao(month_key: Optional[str] = None) -> dict:
     """国考指标总览：从 t_drg_perf_ind 读取定义，对可计算指标实时计算。"""
@@ -758,7 +891,6 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
     )
     low_risk_total = int(low_risk_row["low_risk_total"]) if low_risk_row["low_risk_total"] else 0
     low_risk_deaths = int(low_risk_row["low_risk_deaths"]) if low_risk_row["low_risk_deaths"] else 0
-    low_risk_death_rate = _pct(low_risk_deaths, low_risk_total)
     
     # 单病种质量控制（近似：命中单病种目录的病例中死亡数为0的比例）
     single_disease_row = await db.fetchrow(
@@ -768,19 +900,26 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
             COALESCE(SUM(CASE WHEN is_death THEN 1 ELSE 0 END), 0) AS sd_deaths
         FROM `drg`.`medical_record_fact` f
         WHERE 1=1 {where}
-          AND EXISTS (
-            SELECT 1 FROM `drg`.`t_drg_single_disease` sd
-            WHERE sd.is_deleted = 0
-              AND (f.dx_name LIKE '%' || sd.keywords || '%')
-          )
+          AND {_SD_HIT}
         """,
         *args,
     )
     sd_total = int(single_disease_row["total_sd"]) if single_disease_row["total_sd"] else 0
     sd_deaths = int(single_disease_row["sd_deaths"]) if single_disease_row["sd_deaths"] else 0
-    single_disease_rate = _pct(sd_total - sd_deaths, sd_total)
     
     # 3. 构建指标列表
+    counts = {
+        "total": total,
+        "surgeries": surgeries,
+        "level4": level4,
+        "day_surgery": day_surgery,
+        "minimal": minimal,
+        "low_risk_total": low_risk_total,
+        "low_risk_deaths": low_risk_deaths,
+        "sd_total": sd_total,
+        "sd_deaths": sd_deaths,
+        "avg_los": avg_los,
+    }
     items = []
     dimensions: dict[str, dict] = {}
     
@@ -796,27 +935,8 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
         
         if is_computable:
             method = COMPUTABLE_INDICATORS[code]
-            if method == "surgery_rate":
-                value = _pct(surgeries, total)
-                status = "达标" if value >= 50 else "未达标"
-            elif method == "minimally_invasive_rate":
-                value = _pct(minimal, surgeries)
-                status = "达标" if value >= 10 else "未达标"
-            elif method == "level4_rate":
-                value = _pct(level4, surgeries)
-                status = "达标" if value >= 4 else "未达标"
-            elif method == "day_surgery_rate":
-                value = _pct(day_surgery, total)
-                status = "达标" if value >= 10 else "未达标"
-            elif method == "avg_los":
-                value = avg_los
-                status = "达标" if value and value <= 9.5 else "未达标"
-            elif method == "low_risk_death_rate":
-                value = low_risk_death_rate
-                status = "达标" if value <= 5 else "未达标"
-            elif method == "single_disease_rate":
-                value = single_disease_rate
-                status = "达标" if value >= 95 else "未达标"
+            value = _guokao_value(method, counts)
+            status = _guokao_status(method, value)
         
         item = {
             "indicator_code": code,
@@ -894,58 +1014,48 @@ async def get_guokao_detail(indicator_code: str) -> dict:
     }
     
     if is_computable:
-        # 月度趋势
+        method = COMPUTABLE_INDICATORS[indicator_code]
+
+        # 月度趋势与科室分布共用 _GUOKAO_AGG_COLUMNS + _guokao_value：
+        # 原实现给 monthly 单独抄了一份方法链（只有 4 个方法），PF010/PF014 不在里面
+        # → 详情里 value 恒 None；科室分布则 COUNT(*) 全量病例，不带指标口径。
         monthly_rows = await db.fetch(
-            """
-            SELECT month_key,
-                   COUNT(*) AS total,
-                   COALESCE(SUM(CASE WHEN has_surgery THEN 1 ELSE 0 END), 0) AS surgeries,
-                   COALESCE(SUM(CASE WHEN surgery_level = '4' THEN 1 ELSE 0 END), 0) AS level4,
-                   COALESCE(SUM(CASE WHEN day_surgery = '1' THEN 1 ELSE 0 END), 0) AS day_surgery,
-                   ROUND(AVG(los_days), 1) AS avg_los
-            FROM `drg`.`medical_record_fact`
+            f"""
+            SELECT month_key AS grp, {_GUOKAO_AGG_COLUMNS}
+            FROM `drg`.`medical_record_fact` f
             GROUP BY month_key
             ORDER BY month_key
-            """
+            """,
+            LOW_RISK_KEYWORDS,
         )
-        
-        method = COMPUTABLE_INDICATORS[indicator_code]
         for r in monthly_rows:
-            total = int(r["total"]) if r["total"] else 0
-            surgeries = int(r["surgeries"]) if r["surgeries"] else 0
-            level4 = int(r["level4"]) if r["level4"] else 0
-            day_surgery = int(r["day_surgery"]) if r["day_surgery"] else 0
-            avg_los = float(r["avg_los"]) if r["avg_los"] else None
-            
-            value = None
-            if method == "surgery_rate":
-                value = _pct(surgeries, total)
-            elif method == "level4_rate":
-                value = _pct(level4, surgeries)
-            elif method == "day_surgery_rate":
-                value = _pct(day_surgery, total)
-            elif method == "avg_los":
-                value = avg_los
-            
             result["monthly"].append({
-                "month": r["month_key"],
-                "value": value,
+                "month": r["grp"],
+                "value": _guokao_value(method, _guokao_counts(r)),
             })
-        
-        # 科室分布
+
         dept_rows = await db.fetch(
-            """
-            SELECT dept_code, dept_name, COUNT(*) AS cnt
-            FROM `drg`.`medical_record_fact`
+            f"""
+            SELECT dept_code AS grp_code, dept_name AS grp_name, {_GUOKAO_AGG_COLUMNS}
+            FROM `drg`.`medical_record_fact` f
             GROUP BY dept_code, dept_name
-            ORDER BY cnt DESC
-            LIMIT 10
-            """
+            """,
+            LOW_RISK_KEYWORDS,
         )
-        result["dept_distribution"] = [
-            {"dept_code": r["dept_code"], "dept_name": r["dept_name"], "count": int(r["cnt"])}
-            for r in dept_rows
-        ]
+        # top10 按"该指标口径的分母"降序（病例量），与改前的 ORDER BY cnt DESC 同族。
+        # 排的是聚合后的少量分组，不参与分页，不会有 total 与页错位的风险。
+        denom_key = _GUOKAO_DENOMINATOR[method]
+        dist = []
+        for r in dept_rows:
+            c = _guokao_counts(r)
+            dist.append({
+                "dept_code": r["grp_code"],
+                "dept_name": r["grp_name"],
+                "count": c[denom_key],
+                "value": _guokao_value(method, c),
+            })
+        dist.sort(key=lambda x: (-x["count"], x["dept_code"] or ""))
+        result["dept_distribution"] = dist[:10]
     
     return result
 
@@ -1103,9 +1213,10 @@ async def get_quality_summary(month_key: Optional[str] = None, dept_code: Option
         args.append(dept_code)
         where += f" AND dept_code = ${len(args)}"
     
-    p90_threshold = None  # 高额判定直接在 SQL 里用 P90 子查询，无需单独取阈值
-    
     # 汇总统计（使用子查询获取 P90，避免参数占位符冲突）
+    # QUOTA-026：阈值随聚合一起返回。改前 `high_cost_threshold` 恒为 None（占位死值），
+    # 前端类型却是 number|null，等于"高额病例有计数、判据金额永不可见"；无费用数据时
+    # 这里如实给出 null，与"阈值为 0"区分开。
     row = await db.fetchrow(
         f"""
         SELECT
@@ -1114,6 +1225,7 @@ async def get_quality_summary(month_key: Optional[str] = None, dept_code: Option
             COALESCE(SUM(CASE WHEN is_noncompliant THEN 1 ELSE 0 END), 0) AS noncompliant_count,
             COALESCE(SUM(CASE WHEN los_days >= 60 THEN 1 ELSE 0 END), 0) AS long_stay_count,
             COALESCE(SUM(CASE WHEN total_cost > {_p90_sql(where)} THEN 1 ELSE 0 END), 0) AS high_cost_count,
+            {_p90_sql(where)} AS p90_threshold,
             COALESCE(SUM(CASE WHEN is_death OR is_noncompliant THEN 1 ELSE 0 END), 0) AS replan_count,
             COALESCE(SUM(CASE WHEN record_quality = '甲' THEN 1 ELSE 0 END), 0) AS quality_jia,
             COALESCE(SUM(CASE WHEN record_quality = '乙' THEN 1 ELSE 0 END), 0) AS quality_yi,
@@ -1137,7 +1249,7 @@ async def get_quality_summary(month_key: Optional[str] = None, dept_code: Option
         "long_stay_rate": _pct(row["long_stay_count"], total),
         "high_cost_count": int(row["high_cost_count"]) if row["high_cost_count"] else 0,
         "high_cost_rate": _pct(row["high_cost_count"], total),
-        "high_cost_threshold": p90_threshold,
+        "high_cost_threshold": float(row["p90_threshold"]) if row["p90_threshold"] is not None else None,
         "replan_count": int(row["replan_count"]) if row["replan_count"] else 0,
         "replan_rate": _pct(row["replan_count"], total),
         "record_quality_stats": {
@@ -1178,19 +1290,46 @@ async def get_quality_alerts(
         where_clauses.append(f"(id LIKE ${idx} OR dx_name LIKE ${idx})")
         args.append(f"%{keyword}%")
         idx += 1
-    
+
+    # P90 子查询的过滤片段：与 where_clauses 同源，但取 " AND …" 前缀形式（_p90_sql 直接接在
+    # "WHERE total_cost IS NOT NULL" 之后），并复用同一批实参，两侧口径天然一致。
+    p90_scope = "".join(f" AND {c}" for c in where_clauses[1:])
+
     where = " AND ".join(where_clauses)
-    
+
+    # QUOTA-009：P90 阈值按同一过滤范围（月份/科室/关键词）计算，与 get_quality_summary 的
+    # high_cost_count 同口径；改前这里取全表 P90，科室/月份视图下"高额"判定与汇总对不上。
+    p90_row = await db.fetchrow(f"SELECT {_p90_sql(p90_scope)} AS p90", *args)
+    p90_threshold = float(p90_row["p90"]) if p90_row and p90_row["p90"] is not None else None
+
+    # QUOTA-009：alert_type 判据必须进 SQL。改前 total 用不带判据的 COUNT，items 却在取回一页后
+    # 才用 Python 过滤掉不匹配的行 → "total=40、本页只有 3 条"，且翻页漏掉真正匹配的病例。
+    # 下推后 total 与 items 共用同一谓词集，LIMIT/OFFSET 才与页码自洽。
+    if alert_type != "all":
+        if alert_type == "high_cost":
+            # QUOTA-026：空集（total_cost 全为 NULL）时 P90 为 NULL，高额口径无定义 →
+            # 显式空集，不把 "total_cost > NULL" 的三值逻辑留给调用方猜。
+            if p90_threshold is None:
+                where_clauses.append("0 = 1")
+            else:
+                where_clauses.append(f"total_cost > ${idx}")
+                args.append(p90_threshold)
+                idx += 1
+        elif alert_type == "death":
+            where_clauses.append("is_death")
+        elif alert_type == "noncompliant":
+            where_clauses.append("is_noncompliant")
+        elif alert_type == "long_stay":
+            where_clauses.append("los_days >= 60")
+        else:  # replan
+            where_clauses.append("(is_death OR is_noncompliant)")
+        where = " AND ".join(where_clauses)
+
     # 计算总数
     count_sql = f"SELECT COUNT(*) AS cnt FROM `drg`.`medical_record_fact` WHERE {where}"
     total_row = await db.fetchrow(count_sql, *args)
     total = int(total_row["cnt"]) if total_row["cnt"] else 0
 
-    # 计算 P90 阈值（用于 high_cost 过滤）
-    p90_row = await db.fetchrow(f"SELECT {_p90_sql()} AS p90")
-    p90_threshold = float(p90_row["p90"]) if p90_row and p90_row["p90"] is not None else None
-
-    # 查询数据（始终返回全部病例，alert_type 过滤在 Python 端按 p90_threshold 判断 high_cost）
     offset = (page - 1) * page_size
 
     rows = await db.fetch(
@@ -1210,22 +1349,8 @@ async def get_quality_alerts(
 
     items = []
     for r in rows:
-        # 跳过不匹配的 alert_type
-        if alert_type != "all":
-            match = False
-            if alert_type == "death" and r["is_death"]:
-                match = True
-            elif alert_type == "noncompliant" and r["is_noncompliant"]:
-                match = True
-            elif alert_type == "long_stay" and r["los_days"] and r["los_days"] >= 60:
-                match = True
-            elif alert_type == "high_cost" and r["total_cost"] and p90_threshold and float(r["total_cost"]) > p90_threshold:
-                match = True
-            elif alert_type == "replan" and (r["is_death"] or r["is_noncompliant"]):
-                match = True
-            if not match:
-                continue
-
+        # 标签与上面下推的判据同源（is_death / is_noncompliant / los_days>=60 / total_cost>P90），
+        # 不再另写一份匹配逻辑，避免"过滤用一套、展示用另一套"。
         alert_types = []
         if r["is_death"]:
             alert_types.append("death")
@@ -1233,6 +1358,8 @@ async def get_quality_alerts(
             alert_types.append("noncompliant")
         if r["los_days"] and r["los_days"] >= 60:
             alert_types.append("long_stay")
+        if p90_threshold is not None and r["total_cost"] is not None and float(r["total_cost"]) > p90_threshold:
+            alert_types.append("high_cost")
 
         items.append({
             "id": r["id"],
@@ -1263,14 +1390,18 @@ async def get_quality_trends(months: int = 6) -> dict:
     p90 = float(p90_row["p90"]) if p90_row and p90_row["p90"] is not None else None
 
     # 2. 按月聚合，用一次性算出的 P90
+    # QUOTA-026：P90 为 NULL（无费用数据）时改前渲染成 `total_cost > NULL`，恒为 UNKNOWN →
+    # 静默计 0，与"这批月份确实没有高额病例"在返回值上无法区分。显式加 `$1 IS NOT NULL` 守卫，
+    # 并把阈值随响应返回，让前端能区分"无阈值"与"零高额"。
     rows = await db.fetch(
         f"""
         SELECT month_key,
                COALESCE(SUM(CASE WHEN is_death THEN 1 ELSE 0 END), 0) AS deaths,
                COALESCE(SUM(CASE WHEN is_noncompliant THEN 1 ELSE 0 END), 0) AS noncompliant,
                COALESCE(SUM(CASE WHEN los_days >= 60 THEN 1 ELSE 0 END), 0) AS long_stay,
-               COALESCE(SUM(CASE WHEN total_cost > $1 THEN 1 ELSE 0 END), 0) AS high_cost,
-            COALESCE(SUM(CASE WHEN is_death OR is_noncompliant THEN 1 ELSE 0 END), 0) AS replan
+               COALESCE(SUM(CASE WHEN $1 IS NOT NULL AND total_cost IS NOT NULL AND total_cost > $1
+                                 THEN 1 ELSE 0 END), 0) AS high_cost,
+               COALESCE(SUM(CASE WHEN is_death OR is_noncompliant THEN 1 ELSE 0 END), 0) AS replan
         FROM `drg`.`medical_record_fact`
         GROUP BY month_key
         ORDER BY month_key DESC
@@ -1293,7 +1424,7 @@ async def get_quality_trends(months: int = 6) -> dict:
     
     # 按时间正序排列
     trends.reverse()
-    return {"trends": trends}
+    return {"trends": trends, "high_cost_threshold": p90}
 
 
 # =====================================================
@@ -1702,17 +1833,18 @@ async def _calc_period_stats(month_key: Optional[str]) -> dict:
         args.append(month_key)
 
     # 基础统计 + 费用指标（从 v_drg_mr_wide 兼容视图查询）
+    # QUOTA-018：avg_material_cost 是"治疗用 + 手术用"两项之和，改前写成 AVG(a + b)，
+    # 23 列留空的病例整行退出均值（与 HQMS 同一处缺陷）；改用共用的 _mr_avg 逐项兜底。
     base = await db.fetchrow(f"""
         SELECT
             COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN COALESCE(mr.`主要手术操作级别`, '-') <> '-' THEN 1 ELSE 0 END), 0) AS surgeries,
             COALESCE(SUM(CASE WHEN NULLIF(mr.`主要手术操作级别`, '-') = '4' THEN 1 ELSE 0 END), 0) AS level4,
-            ROUND(AVG(CASE WHEN mr.`住院总费用` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN mr.`住院总费用` ELSE NULL END), 2) AS avg_cost,
-            ROUND(AVG(CASE WHEN mr.`13.西药费` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN mr.`13.西药费` ELSE NULL END), 2) AS avg_drug_cost,
-            ROUND(AVG(CASE WHEN mr.`22.治疗用一次性医用材料费` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN mr.`22.治疗用一次性医用材料费` ELSE NULL END
-               + CASE WHEN mr.`23.手术用一次性医用材料费` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN mr.`23.手术用一次性医用材料费` ELSE NULL END), 2) AS avg_material_cost,
-            ROUND(AVG(CASE WHEN mr.`10.手术治疗费` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN mr.`10.手术治疗费` ELSE NULL END), 2) AS avg_surgery_cost,
-            ROUND(AVG(CASE WHEN mr.`23.手术用一次性医用材料费` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN mr.`23.手术用一次性医用材料费` ELSE NULL END), 2) AS avg_surgery_material_cost
+            ROUND(AVG({_mr_num('住院总费用')}), 2) AS avg_cost,
+            ROUND(AVG({_mr_num('13.西药费')}), 2) AS avg_drug_cost,
+            ROUND({_mr_avg(_MATERIAL_COLS)}, 2) AS avg_material_cost,
+            ROUND(AVG({_mr_num('10.手术治疗费')}), 2) AS avg_surgery_cost,
+            ROUND(AVG({_mr_num('23.手术用一次性医用材料费')}), 2) AS avg_surgery_material_cost
         FROM `drg`.`v_drg_mr_wide` mr
         WHERE mr.`出院时间` REGEXP '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$'{where}
     """, *args)
@@ -1748,67 +1880,57 @@ async def _calc_period_stats(month_key: Optional[str]) -> dict:
     }
 
 
+def _cost_indicator_value(ind: dict, stats: dict) -> Optional[float]:
+    """费用控制指标取值（本期与上期共用）。
+
+    改前只有 surgery_denominator 分支用一串互相覆盖的 `prev_stats.get(...)` 赋 prev_value，
+    比值分支与 else 分支直接写死 `prev_value = None` → 7 项里 5 项环比恒空，且本期与上期的
+    取数表达式各写一遍，容易走偏。
+    """
+    if not stats:
+        return None
+    name = ind["name"]
+    if ind.get("is_ratio"):
+        avg_cost = stats.get("avg_cost")
+        if not avg_cost:
+            return None
+        if "药占比" in name:
+            return round((stats.get("avg_drug_cost") or 0) / avg_cost * 100, 2)
+        if "耗材占比" in name:
+            return round((stats.get("avg_material_cost") or 0) / avg_cost * 100, 2)
+        return None
+    # 次均类：更具体的名称先匹配（"次均手术治疗/次均手术用一次性" 与 "次均费用" 不能互吃）
+    for key, col in (
+        ("次均手术治疗", "avg_surgery_cost"),
+        ("次均手术用一次性", "avg_surgery_material_cost"),
+        ("次均耗材费", "avg_material_cost"),
+        ("次均药费", "avg_drug_cost"),
+        ("次均费用", "avg_cost"),
+    ):
+        if key in name:
+            return stats.get(col)
+    return None
+
+
 async def get_cost_control_report(month_key: Optional[str] = None) -> dict:
     """费用控制指标报表：本期 vs 上期，含环比。"""
-    # 计算本期和上期
     current_stats = await _calc_period_stats(month_key)
-    # 上期 = 当前月的前一月
+    # QUOTA-008：上期 = 上一自然月。改前用 `strptime(month_key,"%Y-%m") - timedelta(days=30)`，
+    # 3 月会算成 1 月（3/1 减 30 天 = 1/31）跳过 2 月，10 月算成 9 月正确纯属巧合；
+    # 环比列因此拿的是"隔了一期"的数，与表头"上期"不符。
     prev_month = None
     if month_key:
         try:
-            from datetime import datetime, timedelta
-            dt = datetime.strptime(month_key, "%Y-%m")
-            prev_dt = dt - timedelta(days=30)
-            prev_month = prev_dt.strftime("%Y-%m")
+            cur_dt = datetime.strptime(month_key, "%Y-%m")
+            prev_month = (cur_dt.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
         except ValueError:
             pass
     prev_stats = await _calc_period_stats(prev_month) if prev_month else {}
 
     indicators = []
     for ind in COST_CONTROL_INDICATORS:
-        if ind.get("surgery_denominator"):
-            denom = current_stats["surgeries"] or 1
-            value = round(current_stats.get(ind["name"].split("（")[0].strip().replace("次均", "").replace("费用", "").replace("（元）", "").replace("材料", "").replace("用一次性", "").replace("手术", ""), 2)) if False else None
-            # 手动映射
-            if "次均费用" in ind["name"]:
-                value = current_stats["avg_cost"]
-            elif "次均药费" in ind["name"]:
-                value = current_stats["avg_drug_cost"]
-            elif "次均耗材费" in ind["name"]:
-                value = current_stats["avg_material_cost"]
-            elif "次均手术治疗" in ind["name"]:
-                value = current_stats["avg_surgery_cost"]
-            elif "次均手术用一次性" in ind["name"]:
-                value = current_stats["avg_surgery_material_cost"]
-            prev_value = prev_stats.get("avg_cost") if "次均费用" in ind["name"] else None
-            prev_value = prev_stats.get("avg_drug_cost") if "次均药费" in ind["name"] else prev_value
-            prev_value = prev_stats.get("avg_material_cost") if "次均耗材费" in ind["name"] else prev_value
-            prev_value = prev_stats.get("avg_surgery_cost") if "次均手术治疗" in ind["name"] else prev_value
-            prev_value = prev_stats.get("avg_surgery_material_cost") if "次均手术用一次性" in ind["name"] else prev_value
-        elif ind.get("is_ratio"):
-            if "药占比" in ind["name"]:
-                total = current_stats["total"] or 1
-                value = round((current_stats["avg_drug_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
-            elif "耗材占比" in ind["name"]:
-                total = current_stats["total"] or 1
-                value = round((current_stats["avg_material_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
-            else:
-                value = None
-            prev_value = None
-        else:
-            if "次均费用" in ind["name"]:
-                value = current_stats["avg_cost"]
-            elif "次均药费" in ind["name"]:
-                value = current_stats["avg_drug_cost"]
-            elif "次均耗材费" in ind["name"]:
-                value = current_stats["avg_material_cost"]
-            elif "药占比" in ind["name"]:
-                value = round((current_stats["avg_drug_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
-            elif "耗材占比" in ind["name"]:
-                value = round((current_stats["avg_material_cost"] or 0) / (current_stats["avg_cost"] or 1) * 100, 2) if current_stats["avg_cost"] else None
-            else:
-                value = None
-            prev_value = None
+        value = _cost_indicator_value(ind, current_stats)
+        prev_value = _cost_indicator_value(ind, prev_stats)
 
         # 环比计算
         mom_change = None
@@ -1876,48 +1998,73 @@ async def get_drg_structure_report(
     """DRG疾病结构报表：已开展/未开展。"""
     offset = (page - 1) * page_size
 
+    # QUOTA-034：`t_drg_group` 按 analysis_period 逐期存快照，改前两分支都不带期间条件，
+    # 传 ?month_key=2025-06 只是把入参回显在 period 字段上，实际返回全部期间（同一 DRG 多行）。
+    # 期间谓词与 LIMIT/OFFSET 共用一个 args，占位符编号按实参个数现算。
+    args: list[Any] = []
+    period_pred = ""
+    if month_key:
+        args.append(month_key)
+        period_pred = " AND g.analysis_period = $1"
+    ps_idx = len(args) + 1
+    off_idx = len(args) + 2
+
     if status == "active":
-        # 本院有病例的DRG
+        # 本院有病例的DRG。
+        # QUOTA-029：改前 cc_mcc_type 从未 SELECT（t_drg_group 也没有该列）→ disease_type 恒 ""。
+        # 取 t_drg_cn_drg（uk_drg_code 一对一，不会行膨胀）补 cc_mcc_type 与 mdc_name；
+        # 原来的 t_drg_cn_catalog JOIN 只为拿 mdc_name，但该表唯一键含 manual_version，
+        # 同一 drg_code 跨版本会成倍复制行（QUOTA-034），且 INNER JOIN 会让目录缺失的在组
+        # DRG 整行消失——两处都由换表解决。
         rows = await db.fetch(f"""
             SELECT g.drg_code, g.drg_name, g.weight_total AS weight,
                    g.case_count, g.avg_length_of_stay, g.avg_cost,
                    g.risk_level,
                    g.mdc_code,
-                   c.mdc_name
+                   d.mdc_name,
+                   d.cc_mcc_type
             FROM drg.t_drg_group g
-            JOIN drg.t_drg_cn_catalog c ON c.drg_code = g.drg_code AND c.is_deleted = 0
-            WHERE g.is_deleted = 0
+            LEFT JOIN drg.t_drg_cn_drg d ON d.drg_code = g.drg_code AND d.is_deleted = 0
+            WHERE g.is_deleted = 0{period_pred}
             ORDER BY g.weight_total DESC
-            LIMIT ${1} OFFSET ${2}
-        """, page_size, offset)
+            LIMIT ${ps_idx} OFFSET ${off_idx}
+        """, *args, page_size, offset)
 
-        total = await db.fetchval("SELECT COUNT(*) FROM drg.t_drg_group WHERE is_deleted = 0")
+        total = await db.fetchval(
+            f"SELECT COUNT(*) FROM drg.t_drg_group g WHERE g.is_deleted = 0{period_pred}",
+            *args,
+        )
         total = int(total or 0)
     else:
-        # 本院无病例的DRG
+        # 本院无病例的DRG（按同一期间口径：该期无在组记录即视为未开展）
+        d_period_pred = ""
+        if month_key:
+            d_period_pred = " AND g.analysis_period = $1"
         rows = await db.fetch(f"""
             SELECT d.drg_code, d.drg_name, w.weight_rw AS weight,
                    NULL AS case_count, NULL AS avg_length_of_stay,
                    NULL AS avg_cost, NULL AS risk_level,
-                   d.mdc_code, m.mdc_name
+                   d.mdc_code, m.mdc_name, d.cc_mcc_type
             FROM drg.t_drg_cn_drg d
             LEFT JOIN drg.t_drg_cn_drg_weight w ON w.drg_code = d.drg_code
             LEFT JOIN drg.t_drg_cn_mdc m ON m.mdc_code = d.mdc_code
             WHERE d.is_deleted = 0
               AND NOT EXISTS (
-                SELECT 1 FROM drg.t_drg_group g WHERE g.drg_code = d.drg_code AND g.is_deleted = 0
+                SELECT 1 FROM drg.t_drg_group g
+                WHERE g.drg_code = d.drg_code AND g.is_deleted = 0{d_period_pred}
               )
             ORDER BY d.drg_code
-            LIMIT ${1} OFFSET ${2}
-        """, page_size, offset)
+            LIMIT ${ps_idx} OFFSET ${off_idx}
+        """, *args, page_size, offset)
 
-        total = await db.fetchval("""
+        total = await db.fetchval(f"""
             SELECT COUNT(*) FROM drg.t_drg_cn_drg d
             WHERE d.is_deleted = 0
               AND NOT EXISTS (
-                SELECT 1 FROM drg.t_drg_group g WHERE g.drg_code = d.drg_code AND g.is_deleted = 0
+                SELECT 1 FROM drg.t_drg_group g
+                WHERE g.drg_code = d.drg_code AND g.is_deleted = 0{d_period_pred}
               )
-        """)
+        """, *args)
         if total is None:
             total = 0
         total = int(total)
@@ -2015,10 +2162,9 @@ async def export_indicators_report(report_type: str, month_key: Optional[str] = 
 # HQMS 单病种质量报表（规则表 drg.t_drg_hqms_single_disease）
 # ============================================================
 
-# 数值列清洗：脏数据（非数字）置 NULL 后参与聚合
-_HQMS_NUM = lambda col: (
-    f"CASE WHEN mr.`{col}` REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN mr.`{col}` ELSE NULL END"
-)
+# 数值列清洗与分项求和片段见文件头的 `_mr_num / _mr_any / _mr_comp_sum / _mr_avg`
+# （v_drg_mr_wide 别名 mr，费用控制报表与本报表共用同一套口径）。
+
 
 
 def _hqms_pct(num: Any, den: Any) -> Optional[float]:
@@ -2109,20 +2255,19 @@ async def get_hqms_single_disease_report(month_key: Optional[str] = None) -> dic
         SELECT r.disease_code, r.disease_name, r.system_name,
                COUNT(*) AS total,
                COALESCE(SUM(CASE WHEN mr.`离院方式` = '5' THEN 1 ELSE 0 END), 0) AS deaths,
-               COALESCE(SUM(CASE WHEN {_HQMS_NUM('其中：抗菌药物费')} > 0 THEN 1 ELSE 0 END), 0) AS antibiotic_used,
-               ROUND(AVG({_HQMS_NUM('实际住院（天）')}), 2) AS avg_los,
-               ROUND(AVG({_HQMS_NUM('住院总费用')}), 2) AS avg_cost,
-               ROUND(AVG({_HQMS_NUM('13.西药费')} + {_HQMS_NUM('14.中成药费')} + {_HQMS_NUM('15.中草药费')}), 2) AS avg_drug,
-               ROUND(AVG({_HQMS_NUM('22.治疗用一次性医用材料费')} + {_HQMS_NUM('23.手术用一次性医用材料费')}), 2) AS avg_material,
-               ROUND(SUM({_HQMS_NUM('13.西药费')} + {_HQMS_NUM('14.中成药费')} + {_HQMS_NUM('15.中草药费')})
-                     / NULLIF(SUM({_HQMS_NUM('住院总费用')}), 0) * 100, 2) AS drug_ratio,
-               ROUND(SUM({_HQMS_NUM('22.治疗用一次性医用材料费')} + {_HQMS_NUM('23.手术用一次性医用材料费')})
-                     / NULLIF(SUM({_HQMS_NUM('住院总费用')}), 0) * 100, 2) AS material_ratio
+               COALESCE(SUM(CASE WHEN {_mr_num('其中：抗菌药物费')} > 0 THEN 1 ELSE 0 END), 0) AS antibiotic_used,
+               ROUND(AVG({_mr_num('实际住院（天）')}), 2) AS avg_los,
+               ROUND(AVG({_mr_num('住院总费用')}), 2) AS avg_cost,
+               ROUND({_mr_avg(_DRUG_COLS)}, 2) AS avg_drug,
+               ROUND({_mr_avg(_MATERIAL_COLS)}, 2) AS avg_material,
+               ROUND(SUM({_mr_comp_sum(_DRUG_COLS)})
+                     / NULLIF(SUM({_mr_num('住院总费用')}), 0) * 100, 2) AS drug_ratio,
+               ROUND(SUM({_mr_comp_sum(_MATERIAL_COLS)})
+                     / NULLIF(SUM({_mr_num('住院总费用')}), 0) * 100, 2) AS material_ratio
         FROM matched m
         JOIN `drg`.`v_drg_mr_wide` mr ON mr.id = m.mr_id
         JOIN rules r ON r.disease_code = m.disease_code
         GROUP BY r.disease_code, r.disease_name, r.system_name
-        HAVING COUNT(*) > 0
         ORDER BY total DESC
     """, *args)
 

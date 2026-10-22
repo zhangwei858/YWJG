@@ -141,7 +141,9 @@ async def upsert_monthly_metrics(db) -> int:
                ROUND(avg_fee, 2), '元', 'data-front:ods_ba_index'
         FROM agg WHERE avg_fee IS NOT NULL
         ON DUPLICATE KEY UPDATE value=VALUES(value), period_end=VALUES(period_end),
-            source_note=VALUES(source_note), updated_at=NOW(), is_deleted=0
+            source_note=VALUES(source_note), updated_at=NOW()
+        -- QUOTA-024：原子句末尾带 `is_deleted=0`，跑批会把人工软删的月度汇总直接复活
+        -- （下一轮跑批即重新出现在看板）。软删是人为决定，跑批只更新数值、不改删除位。
         """
     )
 
@@ -165,6 +167,7 @@ async def upsert_doc_counts(db) -> int:
                cnt, '份', 'data-front:ods_mr_doc'
         FROM agg
         ON DUPLICATE KEY UPDATE value=VALUES(value), source_note=VALUES(source_note),
-            updated_at=NOW(), is_deleted=0
+            updated_at=NOW()
+        -- QUOTA-024：同上，去掉 `is_deleted=0`，跑批不复活人工软删行。
         """
     )

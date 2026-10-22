@@ -173,7 +173,7 @@ export interface GuokaoIndicatorDetail {
   orientation?: string
   computable: number
   monthly: Array<{ month: string; value: number | null }>
-  dept_distribution: Array<{ dept_code: string; dept_name: string; count: number }>
+  dept_distribution: Array<{ dept_code: string; dept_name: string; count: number; value: number | null }>
 }
 
 /** 获取国考指标总览 */
@@ -257,7 +257,10 @@ export function getQualityAlerts(params?: {
 
 /** 获取质量趋势 */
 export function getQualityTrends(params?: { months?: number }) {
-  return request.get<{ trends: QualityTrendItem[] }>('/medical-analytics/quality/trends', { params })
+  return request.get<{ trends: QualityTrendItem[]; high_cost_threshold: number | null }>(
+    '/medical-analytics/quality/trends',
+    { params },
+  )
 }
 
 // =====================================================
