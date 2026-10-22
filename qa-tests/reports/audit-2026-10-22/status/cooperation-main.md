@@ -1,0 +1,73 @@
+# cooperation-main 复核状态台账（2026-10-22 复核阶段）
+
+> 复核方式：只读。以 B2 fix-log（`fix-log/cooperation-main-fix.md`）声明为索引，逐条读当前 `services/cooperation-main/**` 与 `packages/shared*` 代码 + `git diff @50eca8b` 比对；live 仅执行 GET / SELECT（8001 + MySQL med_admin）。写路径类修复（create/delete 的 422/404）不做 live 复跑，按代码路径判定并在依据中注明。
+> 跨批事实：B1 已改 `packages/shared-python`、`packages/shared`；B3 于 10:48 应用 `services/uaca-pre/.../V3__audit_mask_and_role_perm_audit.sql`，**重建了同名的 `public.sp_audit_log`**（覆盖 B2 于 10:19 应用的 V3），这是 CM-010 判"复核不符"的直接原因。
+> 迁移登记实况（SELECT）：`schema_migrations_cooperation_main` = 1,2,3；`sys_permission` 已由 uaca V4 播种 111 行。
+
+## 汇总
+
+| 状态 | 计数 | 编号 |
+|---|---|---|
+| 复核通过 | 13 | CM-004 005 007 008 009 014 016 018 020 022(部分) 023 031 032 |
+| 声明已修(未复核) | 0 | — |
+| 复核不符 | 1 | CM-010 |
+| 未修（本单元残余/未动） | 5 | CM-011 019 025 026 030 |
+| 延后-其他批 | 10 | CM-001 002 003 006 012 013 021 027 028 029（其中 CM-006/027/028 为 B1 未兑现项，见待办 T-2/T-3/T-4） |
+| 延后-产品 | 3 | CM-015 017 024 |
+
+合计 13 + 0 + 1 + 5 + 10 + 3 = **32**（全部条目已逐条复核，无"声明已修(未复核)"）。
+
+## 逐条状态表
+
+| 编号 | 级别 | 标题(短) | 状态 | 复核依据 |
+|---|---|---|---|---|
+| CM-001 | P0 | /auth/me 取不存在的 org_logo_url | 延后-其他批 | 根因在共享件，B1 SHR-001 已修并核实：`auth_service.py:281` 现取 `org_row["logo_url"]`；live `GET /auth/me` → 200（org=None，因 user_admin.org_id=1 悬挂，见 CM-014） |
+| CM-002 | P0 | 审计 API 明文返回 password_hash/密文 | 延后-其他批 | 查询侧：`audit_service.py:22-39 _mask_audit_data` 白名单脱敏（live `GET /audit-logs` 见 `phone_encrypted:"******(已脱敏)"`）；写入侧+历史清洗：B3 `uaca V3` 已生效，SELECT `JSON_CONTAINS_PATH(before_data,'$.password_hash')` 计数 = 0（450 行全库）→ 跨批实质闭环 |
+| CM-003 | P1 | 审计 end_date 漏当天全天 | 延后-其他批 | `audit_service.py:56-60` 改 `created_at < DATE_ADD($n, INTERVAL 1 DAY)`；live `?end_date=2026-10-22` total=449（审计原为 0） |
+| CM-004 | P1 | overview?dept_id= 必 500 | 复核通过 | `dashboard_service.py:69-79` 改 `EXISTS (… t_admin_physician dp WHERE dp.id=c.physician_id AND dp.dept_id=$n AND dp.is_deleted=0)`；live `?dept_id=901` → 200 |
+| CM-005 | P1 | 软删同码重建 500 + 错误外泄 | 复核通过 | `sql/institutions.py:25-27` EXISTS_BY_CODE 去 `is_deleted=0` 并回传该列；`institution_service.py:64-74` 区分"已存在/已被历史机构占用"→422。写路径不做 live 复跑，代码路径与文案一致 |
+| CM-006 | P1 | refresh 签发的 token 丢 org_id | 延后-其他批(B1未兑现) | **仍未修**：`auth_service.py:192-207` refresh 的 SELECT 未取 `u.org_id`、`create_access_token(...)` 无 `extra`，而 login 侧 `:113-118` 仍带 `extra={"org_id"}`。B2 声明"归 B1"，B1 fix-log 未列该项 → 转呈 B1 补修 |
+| CM-007 | P1 | 驾驶舱/门户展示伪造数据 | 复核通过 | `LeaderDashboard.vue` mock 待办数组/94.5·97.2·88.6·3.2 硬编码/6 组假趋势/三个假环形柱图/`['1月'..'6月']` 假轴全部删除，待办改 `loadTasks()` 调 `getPendingTasks({limit:8})`，失败/空走空态与"—（数据建设中）"；`Portal.vue:200-235,346-354` 同步（mock 预警数组 → `ref([])` + `el-empty`） |
+| CM-008 | P2 | "核心制度执行率"实为资质合规率 | 复核通过 | 两处该卡标签均改为"资质合规率"，与所绑 `credential_compliance_rate` 一致；`supervision_pass_rate` 仍未上卡（fix-log 已声明不重算口径，一致） |
+| CM-009 | P2 | 机构 CRUD 审计记 system/0 | 复核通过 | `institution_service.py:44-62 _run_write`：事务内 `db.set_user_context(conn, operator_id, None, "institution")` + 请求上下文，create/update/delete 三条写全部经它；路由传 `user.user_id`。DB 最新 institution 行(id=368)仍 0/system，但该 institution（id=18 TESTFIX1022）`created_by IS NULL`，为 B3 直连 SQL 写入，非本服务 API → 不作反证；写路径未复跑 |
+| CM-010 | P2 | 审计触发器不回填 url/method/ip/ua/role | **复核不符** | B2 声明已修并 10:19 应用 cooperation V3；但 10:48 B3 uaca V3 重建同一 `public.sp_audit_log`，现体（information_schema 读取）INSERT 列清单**不含 request_url/request_method**，且只读 `@app_role/@app_ip/@app_user_agent`。本服务应用层写的是 `@app_url/@app_method/@app_ua/@app_user_role`（`institution_service.py:13-19`）→ 无消费方，回归为"url/method/user_agent/user_role 恒空，仅 request_ip 仍有效"。fix-log 当时的验证在其批次窗口内成立，现不成立 |
+| CM-011 | P2 | 黑名单只写不读，登出后 AT 仍可用 | 未修(读侧本单元) | 写侧 B1 已修（`login_router.py:35-51` 解析 access jti → `auth_service.py:240-242` 落 `blacklist:{jti}`）；读侧仍缺：`services/cooperation-main/backend/src/core/dependencies.py` 全文无 blacklist 查询（grep 全仓仅 2 处命中均在共享写侧）。B2 把它整体归 B1 不准确——消费点属本单元 |
+| CM-012 | P2 | postMessage 不校验 event.origin | 延后-其他批 | B1 SHR-010 已修并核实：`packages/shared/src/sso/index.ts:57-101` 新增 `SSO_ALLOWED_ORIGINS` + `isTrustedSsoMessage(event)`（origin 白名单且 `event.source === window.opener/window.parent`），`initSSOLogin` 先校验后消费 |
+| CM-013 | P2 | 登录失败计数非原子 | 延后-其他批 | B1 SHR-004 已修并核实：`auth_service.py:78-96` 单条 `SET locked_until=IF(login_fail_count+1>=N,…), login_fail_count=login_fail_count+1` 后回读真实计数 |
+| CM-014 | P2 | 悬挂 org_id 静默兜底第一个机构 | 复核通过 | `institution_service.py:147-161`："第一个启用机构"兜底已删除，悬挂时 WARN 并返回 None；live `/auth/me` org=null 与之一致。注：`sys_user.org_id=1` 悬挂本身（institution 无 id=1）仍在，属数据一致性/ uaca 侧 |
+| CM-015 | P2 | `_org_where` 用 OR org_id IS NULL | 延后-产品 | `dashboard_service.py:53-57` 原样：`AND (t.org_id = $n OR t.org_id IS NULL)`，NULL 行对全部机构可见；口径需产品定（fix-log 归类一致） |
+| CM-016 | P2 | alerts severity 过滤在 LIMIT 后 + expired 丢失 | 复核通过 | `dashboard_service.py:290-398`：credential 分档 CASE 下推 WHERE、supervision 在非 urgent 档跳过、incident 用 `(ir.incident_level>=3)=$n` 布尔下推，`severity_order={"expired":0,"urgent":1,"warning":2,"notice":3}`；前端 `dashboard.ts:63` 注释与 Portal/LeaderDashboard 的 expired→红 已同步。live `?severity=urgent` → 200 []（当前无匹配数据，未做数据级复现） |
+| CM-017 | P2 | 督导合格率分母剔除未完成 + 空数显示 100% | 延后-产品 | `dashboard_service.py:130-146` 分母仍 `SUM(CASE WHEN result IS NOT NULL …)`；`:547` `compliance_rate = 100.0`（空数据）仍在 → 与声明一致，待产品口径 |
+| CM-018 | P2 | pending-tasks status 收而不实现 | 复核通过 | `dashboard_service.py:173-277`：四路查询均按 `req.status` 生成 `st_cond` 并同步 LIMIT 占位（`${len(final_args)+1}` / physician 路 `${2+1}`）；live `?status=0&limit=3` → 200 |
+| CM-019 | P2 | 门户读后端不存在的 dept_name | 未修(部分残余) | 已补：credential 预警 `LEFT JOIN department d ON p.dept_id=d.id` + 输出 `dept_name`、supervision 同（`dashboard_service.py:296-366`）；**残余**：incident 预警仍硬编码 `"dept_name": ""`（:388），且 `frontend/src/api/dashboard.ts:58-66` 的 `AlertItem` 接口仍未声明 `dept_name`（Portal 以 any 消费）→ 归本单元 |
+| CM-020 | P2 | 删除不存在机构返回 200 假成功 | 复核通过 | `api/v1/institutions.py:74-84`：`delete_institution` 返回值 False → `raise NotFoundError("机构不存在或已删除")`（404）。DELETE 属写路径，未 live 复跑 |
+| CM-021 | P2 | REDIS_ENABLED=false 致吊销跨服务失效 | 延后-其他批 | B1 SHR-005 把降级实现由进程内存改为同机共享文件存储（`redis_client.py:26-81`，原子替换 + mtime 拉新 + `_persist_file` 落盘时剔过期键）→ 原"重启失忆/多 worker 各存一份/跨服务 epoch 不通"已消解。**残余**：`env.conf:23 REDIS_ENABLED=false` 未变、auth 模块无 fail-fast（仅 `connect()` WARN :88-91）→ 归 B8 部署 |
+| CM-022 | P2 | APP_DEBUG=true 外泄 SQL 细节 | 复核通过(部分) | `core/exceptions.py:110-118`：`debug_effective = app_debug and app_env != "production"`，生产固定"服务器内部错误"+ 单行 logger.error。残余：`env.conf` 仍 `APP_DEBUG=true`/`APP_ENV=development`，需 B8 保证生产 APP_ENV |
+| CM-023 | P2 | LIKE 通配符未转义致全量外泄 | 复核通过 | `dashboard_service.py:428-430` 依次转义 `\ % _`；live `search?keyword=%` → total=0（修前 12 全量），关键词正常。**残余**：共享 `audit_service.py:60` `user_name LIKE %…%` 仍未转义（归 B1） |
+| CM-024 | P3 | global_search 无机构/科室权限过滤 | 延后-产品 | `dashboard_service.py:436-460` 医师子查询仍只有 `p.is_deleted=0 AND (name LIKE …)`，无 `_org_where`；科室/制度同（与 fix-log"口径待产品定"一致） |
+| CM-025 | P3 | 登录页 APP 扫码死功能 + 公网二维码 | 未修 | `frontend/src/views/Login.vue` 无任何改动（git status 干净），仍 `api.qrserver.com` 静态图 + 无校验接口 |
+| CM-026 | P3 | /docs、/openapi.json 未鉴权暴露 | 未修 | `main.py:64-66` 仍无条件 `docs_url/redoc_url/openapi_url`；live 无 token `GET :8001/openapi.json` → 200 |
+| CM-027 | P3 | refresh 不校验角色已软删 | 延后-其他批(B1未列) | **仍未修**：`auth_service.py:192-199` refresh 的 `JOIN sys_role r` 无 `AND r.is_deleted = 0`（login `:54` 有）→ B1 fix-log 未收录，转呈 B1 |
+| CM-028 | P3 | rejectedTokens 名单只增不减 | 延后-其他批(B1未列) | **仍未修**：`packages/shared/src/sso/index.ts:25 const rejectedTokens = new Set<string>()`，`markTokenRejected` 无 N 上限/无时间清理；且因 Portal 未发 SSO_LOGOUT（见待办 T-1），该名单实际仅由 /auth/me 401 路径填充 → 转呈 B1 |
+| CM-029 | P3 | Redis 降级内存存储无容量上限 | 延后-其他批 | B1 重写后 `_persist_file`（:66-81）落盘时过滤 `e<=now`，跨进程重载亦丢弃过期键；但本进程 `_memory` 仍只在 `_mem_get` 命中时惰性删（:114-121），无容量上限/LRU → 缓解但未彻底修，归 B1 |
+| CM-030 | P3 | AppSidebar/AppLayout 死导航 | 未修 | `frontend/src/components/Layout/AppSidebar.vue`、`AppLayout.vue` 无改动（git status 干净），菜单仍指向 /physicians、/incidents（无路由 → 通配 404） |
+| CM-031 | P3 | CSV 导出公式注入 | 复核通过 | `frontend/src/utils/export.ts:6-14`：首字符 `/^[=+\-@]/` 前置 `'` 后再做引号/逗号/换行转义 |
+| CM-032 | P3 | 机构列表不过滤 status=0 | 复核通过 | `sql/institutions.py:12` 加 `AND i.status = 1`；live `GET /institutions` 仅返回 status=1 行（TESTFIX1022），软删 TEST01 未出现 |
+
+## 待办清单（未修项 + 转呈项，注明归属）
+
+**T-1【转呈项·本单元 B2，P1-P2】Portal.vue 未接 SSO 登出广播与 interval 停发（SHR-011 发送侧 / SHR-010 配套）**
+- 判定：**没接**。① `services/cooperation-main/frontend/src/views/Portal.vue` 全文无 `SSO_LOGOUT`、无 `broadcastLogoutToChildren` 引用；② 全仓 grep `broadcastLogoutToChildren|SSO_LOGOUT` 仅命中 `packages/shared/src/sso/index.ts`（接收端 + 导出工具），无任何调用方；③ `Portal.vue:309 handleLogout()` 只做 `auth.logout(); router.push('/login')`，不通知子窗口；④ `openService()` 的 `const timer = setInterval(() => … sendAuth(win), 500)`（:301-304）**仅以 `win.closed` 为停止条件**，登出与组件卸载（`onUnmounted` 只清 30s 的模块级 `timer`）都不清它，且 `sendAuth` 在 localStorage 清空后回退到捕获的旧 token（`localStorage.getItem('access_token') || token`，:281）→ 登出后仍每 500ms 向子窗口重发已登出 token；因 SSO_LOGOUT 从未送达，子窗口不会 `markTokenRejected`，注入照旧生效。
+- 归属：cooperation-main（B2，Portal.vue）。依赖 B1 已就绪的接收端与 `broadcastLogoutToChildren`。
+- 联动：与 CM-011（黑名单读侧未实现）叠加，登出后旧 access token 既能在后端继续用，又能被重新注入子窗口。
+
+**T-2【转呈·B1】CM-006 refresh 丢 org_id**：B2 声明"归 B1"、B1 fix-log 未列，代码仍未修（`auth_service.py:192-207`）。
+**T-3【转呈·B1】CM-027 refresh 不校验角色软删**：`auth_service.py:195` JOIN 缺 `r.is_deleted=0`。
+**T-4【转呈·B1】CM-028 rejectedTokens 无上限**：`packages/shared/src/sso/index.ts:25`，建议环形 N=16 或 Map+时间清理。
+**T-5【转呈·B1】CM-029 残余**：降级存储仍无容量上限（`redis_client.py:114-121`）。
+**T-6【本单元 B2】CM-011 读侧黑名单**：`core/dependencies.py get_current_user` 增加 `redis_client.exists("blacklist:{jti}")` 短路 401（写侧 B1 已就绪）。
+**T-7【跨批协调】CM-010 回归**：`public.sp_audit_log` 被 cooperation V3 与 uaca V3 先后 DROP/CREATE，会话变量命名不一致（`@app_ua/@app_url/@app_method/@app_user_role` vs `@app_user_agent/@app_role`，且现体不写 request_url/request_method）。归属：B3(uaca) + B8(基础设施) + 总收口，需统一命名约定与迁移所有权（单一权威重建脚本），再决定本单元应用层是否继续 SET。
+**T-8【本单元】CM-019 残余**：incident 预警补 `dept_name`（或前端按 title/detail 兜底）+ `api/dashboard.ts AlertItem` 声明 `dept_name`。
+**T-9【产品口径】CM-015 / CM-017 / CM-024**：NULL 机构行可见语义、督导合格率分母与空数语义、global_search 的 org/dept 过滤 —— 决策后由本单元实现。
+**T-10【页面/契约决策】CM-025 / CM-026 / CM-030**：扫码 tab 下线或接真实 API、docs/openapi 按 `app_env` 禁用（CM-026 亦可归 B8 部署开关）、删除或补齐 AppSidebar/AppLayout 死导航。
+**T-11【B8 部署】CM-021 / CM-022 残余**：生产启用 Redis（或 auth fail-fast）、`APP_ENV=production` 下强制 `APP_DEBUG=false`。

@@ -72,6 +72,9 @@ docs/*.jpg
 
 # reports（qa-tests 运行时产物，不入库）
 reports/
+# 例外：qa-tests/reports 下的测试报告与审计台账入库（截图证据目录除外）
+!qa-tests/reports/
+qa-tests/reports/screenshots/
 
 # nginx
 nginx/

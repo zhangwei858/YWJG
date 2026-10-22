@@ -33,6 +33,14 @@
 
 ---
 
+## 2026-10-22 16:50 | 配置 | 测试报告与审计台账入库：.gitignore 放行 qa-tests/reports 文档类
+- 原因：`.gitignore` 的 `reports/` 目录级规则把 2026-10-22 全量审计产物（AUDIT-BRIEF/MASTER-SUMMARY/8 单元缺陷清单/3 份 fix-log/8 份 status 台账）连 `audit-2026-10-22/` 目录整体挡在库外，问题记录无法随仓库分发；上一提交仅覆盖了此前已跟踪的 01~05/BUGS/FIX-SUMMARY 报告
+- 改动：`.gitignore` 增 `!qa-tests/reports/` 例外（screenshots 证据目录与 `qa-tests/reports/*.json` 运行期扫描产物两条既有排除保持不动）；`qa-tests/reports/audit-2026-10-22/` 22 个 md 全部入库（含 status/ARGUS.md 总台账与修复优先级队列）
+- 验证：`git check-ignore` 确认 22 个 md 已放行、screenshots 与 *.json 仍命中既有规则；`git status` 无残留未登记的报告文件
+- 未动：业务代码零改动；顶层 `reports/` 目录 ignore 策略不变（两份扫描清单已跟踪）；`qa-tests/reports/*.json` 维持运行期产物定位不入库
+
+---
+
 ## 2026-09-23 10:50 | 重构 | 冗余治理第二批：认证/工具复制簇收敛进共享包（V-4 清零）+ PG 归档 + 对接文档目录合并
 - 原因：冗余治理四步计划的②④。`login.py`×5、`auth_service.py`×4（264 行逐字节相同）、`user_service.py`×4、`schemas/login.py`×4、`audit_service.py`×2 均为跨服务复制粘贴（≈1900 行），昨日 QA 引入的 `public.sys_user` 登录态写点即出自该复制簇（V-4）；前端 `institution/format/encrypt/user` 模块 5-6 份零差异复制；`migration_pg/`（≈1.2 万行已应用的 PG 历史稿）留在服务目录里是噪音，且 `外部对接文档/` 与 `对外对接文档/` 两目录含同名同 md5 规范 xlsx
 - 改动：
