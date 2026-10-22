@@ -4,6 +4,7 @@
 > 每完成一个单元即刻落盘，会话中断后可从本表接续。修复阶段同样每批落盘：状态回写 + `fix-log/` 留证。
 > **复核阶段已全部完成（8/8 单元落盘）。修复阶段进行中：范围经用户确认为"代码可修项全做"，
 > 分支 `fix/audit-2026-1022`，每批一 commit；A0（审计上下文收口）已完成，B3（uaca-pre 收尾）已完成，
+> B1（共享包 10 条未修 + 跨单元转呈 5 条）已完成（含 B1 二轮前端会话簇与 B1e refresh 收敛），
 > 其余按下方队列推进。**
 
 ## 状态词表
@@ -25,15 +26,19 @@
 
 | 单元 | 条数 | 复核通过/已修 | 部分修复 | 未修 | 复核不符 | 未确认 | 延后 | 台账 |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| shared-packages | 36 | 25（含 A0：SHR-017；B3 闭 SHR-012 回归〔原判"复核通过"，live 复验不成立〕、认领 SHR-024↔UACA-020） | — | 11（含 CM-023 转呈 LIKE） | 0 | 0 | 1（SHR-024） | status/shared-packages.md |
-| cooperation-main | 32 | 14（含 A0：CM-010） | — | 5 | 0 | 0 | 13（其他批10/产品3） | status/cooperation-main.md |
+| shared-packages | 36 | 35（A0：SHR-017；B3：闭 SHR-012 回归〔原判"复核通过"，live 复验不成立〕、认领 SHR-024↔UACA-020；**B1 二轮 9 条 + CM-023 转呈 + SHR-003 本地副本 + 异常契约**；B1e：refresh 声明收敛与裸更新定案） | — | 1（SHR-025 归 B7） | 0 | 0 | 0 | status/shared-packages.md |
+| cooperation-main | 32 | 19（含 A0：CM-010；**B1 二轮/B1e 转呈闭口 5 条：CM-006 011 027 028 029**） | — | 4（019 025 026 030） | 0 | 0 | 9（其他批6/产品3） | status/cooperation-main.md |
 | administration | 23 | 19 | — | 2（013 新功能/023 P3） | 0 | 0 | 0（016/018 归产品口径已计入未修列外，见台账） | status/administration.md |
 | uaca-pre | 39 | **35**（B3 新修/闭残留 11 条 + SHR-024↔UACA-020 认领 + V6 权限补种） | 0 | 0 | 0 | 0 | 4（产品2〔016/024剩余〕/迁移1〔034〕/其他批1〔028〕） | status/uaca-pre.md |
 | quota | 30 | 0 | — | 24 | 0 | 2（027/030） | 4（产品3/迁移1） | status/quota.md |
 | bern-drg | 23 | 0 | — | 22 | 0 | 0 | 1（产品） | status/bern-drg.md |
 | data-front | 33 | 1（DF-028 共享层） | — | 30 | 0 | 0 | 2（产品1/迁移1） | status/data-front.md |
 | infra | 31 | 1（INFRA-017） | — | 30 | 0 | 0 | 0 | status/infra.md |
-| **合计** | **247** | **95** | **0** | **124** | **0** | **2** | **25** | |
+| **合计** | **247** | **110** | **0** | **113** | **0** | **2** | **20** | |
+
+> 合计口径：247 = 条数列之和；各状态列相加 = 245，差的 2 条是 administration 的 ADMIN-016/018
+> （复核时按"归产品口径"登记在状态列之外，见该行备注），列-行对齐由 B9 收尾统一订正。
+> 本表由复核快照改为**随修复批滚动**：B1（二轮 + B1e）后 shared 25→35、coop 14→19。
 
 ## 修复阶段优先级队列
 
@@ -45,7 +50,10 @@
 3. **（已完成·B3）uaca-pre 收尾**：5 未修（UACA-005/015/022/027/039）+ 6 部分修复（012/014/024/025/028/035/037 中的 012/014/025/035/037 已闭，024 转延后-产品、028 转延后-其他批）全部处理完毕；`fix-log/uaca-pre-fix.md` 已写（30 项 live 断言全 PASS + 真表重算 + 浏览器真实链路）；SHR-024↔UACA-020 正式认领；V6 补种 `training:question:manage`（ADMIN-008/T-1 转呈）。
    - **B3 期间发现并闭掉一处修复批自引入的回归**：SHR-012（commit `f89188c`）把 auth store 的 token 改为 writable computed 代理 localStorage，但 localStorage 非响应式源、依赖图为空的 computed 永久缓存首次求值 → 门户登录写入 token 后 `isLoggedIn` 仍为 false，守卫把 `/` 弹回 `/login`，**登录成功进不去门户**。修法：新增 `packages/shared/src/auth/token-epoch.ts` 版本号，getter 登记依赖 / setter 与三处绕过 store 的直写点（`request` 静默刷新与清理、`sso` 注入与 clear）bump。已复核通过 24 项中唯一被 live 推翻的一条，教训：**代理非响应式源的 computed 必须有可失效依赖**。
    - **探针数据**：本批 harness 已改为一进即幂等 `pre_clean()` + 写库归因 `qa-probe-cleanup`，回收重算 `sys_user/sys_role/sys_role_permission/audit_log` 残留 0/0/0/0；复核阶段记录的 `qa1022v_*` 属更早会话，仍待清（登记于 uaca-pre.md 风险 2）。
-4. **共享层转呈**：audit_service user_name LIKE 通配符转义（CM-023 转呈）；Portal.vue SSO_LOGOUT 发送侧 + interval 停发（B1 声明归 B2 未兑现）；CM-006/027/028（B1 未兑现，仍未修）。
+4. **（已完成·B1）共享层未修与转呈清零**：本单元复核台账 11 条未修中 10 条已闭（SHR-020/022/023/026/027/029/033/035/036 + CM-023 LIKE 转义），SHR-025 按归属转 B7 data-front；同时闭掉跨单元转呈 5 条——CM-006（refresh 丢 `org_id`）、CM-027（refresh 不校验角色软删）、CM-029 残余（降级键存储容量闸门）、CM-011/028（黑名单读侧随六服务 `dependencies.py` 收敛到共享 guard、rejectedTokens 随 `token-reject.ts` TTL+200 上限）。
+   - 落点：`packages/shared-python/ywjg_common/{security,exceptions,redis_client,migration,sqlbind,database}.py`、`auth/{guard,auth_service,login_router}.py`、`packages/shared/src/{request,auth,sso}/**`；uaca 本地副本 `services/uaca-pre/backend/src/services/auth_service.py:246-269` 与共享件逐字对齐（**双路径 live**：8001 走共享、8002 走本地副本，同一套 27 项断言）。
+   - 证据：单元 **79 passed**（`qa-tests/unit`，含 `test_shared_refresh_claims.py` 9、`test_local_key_store_cap.py` 5）+ node **12 passed**（`shared_session_safety.test.ts`）+ live `b1a_verify.py` 24 / `b1a_pw_verify.py` 15 / `b1b_verify.py` 62 / `b1c_verify.py` 18 / `b1e_verify.py` 27 / `b1e_cm029_verify.py` 10 全 PASS、六 SPA `vue-tsc --noEmit` 全 0；fix-log 见 `fix-log/shared-packages-fix.md`（第二轮 B1 章节）。
+   - **仍未兑现、转 B2**：Portal.vue `SSO_LOGOUT` 发送侧 + 500ms `sendAuth` interval 停发（`services/cooperation-main/frontend/src/views/Portal.vue:301/:309`）——接收端与 `broadcastLogoutToChildren` 已就绪，发送侧属 cooperation-main 本单元。
 5. **B5 quota**：24 未修，含 QUOTA-001（live 仍 500，错因转 1064 LIMIT 绑字符串）、002（$1 共用致 PF014 静默错值——症状掩盖型，最危险）、003 导出契约、004 部门 PUT 500。
 6. **B6 bern-drg**：22 未修，P0 两条：001 anomalies int() 崩溃、002 假 404 真写库（先写后校验）；drg 库六表空，灌数据即爆发。
 7. **B7 data-front**：30 未修，P0 三条原样：DF-001 大写标识符白名单、DF-002 水位漏数、DF-003 导入假成功。

@@ -89,9 +89,15 @@ async def login(req: LoginRequest) -> dict:
         new_count = await db.fetchval(
             "SELECT login_fail_count FROM `public`.`sys_user` WHERE id = $1", row["id"]
         )
+        # SHR-023：对外只回"用户名或密码错误"，不回剩余尝试次数、也不回"账户已锁定"——
+        # 这两句都只在密码错误分支出现，等于告诉攻击者"这个用户名是真实存在的"。
+        # 锁定状态改由第 4 步（密码正确时）提示，锁定事实仍写库并由触发器进审计。
         if (new_count or 0) >= settings.login_max_fail:
-            raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
-        raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_count} 次")
+            logger.warning(
+                "用户 %s 连续密码错误 %s 次，账户已锁定 %s 分钟",
+                row["username"], new_count, settings.login_lock_minutes,
+            )
+        raise AuthError("用户名或密码错误")
 
     # 4. 账户状态/锁定校验（锁定不再回显解锁时间点）
     if row["status"] != 1:
@@ -194,21 +200,29 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("刷新令牌已失效，请重新登录")
 
     # 重新签发 access token
+    # CM-027：角色 LEFT JOIN 带 r.is_deleted = 0（与 login `:54`、guard `:138` 同口径），
+    # 角色被软删后在刷新时就干净拒绝，而不是签出"看似正常"的 token 让后续请求 401
     row = await db.fetchrow(
         """
-        SELECT u.id, u.username, u.status, r.role_code
-        FROM `public`.`sys_user` u JOIN `public`.`sys_role` r ON u.role_id = r.id
+        SELECT u.id, u.username, u.status, u.org_id, r.role_code
+        FROM `public`.`sys_user` u
+        LEFT JOIN `public`.`sys_role` r ON u.role_id = r.id AND r.is_deleted = 0
         WHERE u.id = $1 AND u.is_deleted = 0
         """,
         int(payload["sub"]),
     )
     if row is None:
         raise AuthError("用户不存在")
+    if row["role_code"] is None:
+        raise AuthError("角色已失效，请联系管理员")
     if row["status"] != 1:
         raise AuthError("账户已被禁用")
 
+    # CM-006：刷新必须带上 org_id（数据隔离依据），否则刷新一次就丢机构归属；
+    # epoch 与 RT 世代同源，保证改密/重置后签出的 access token 同样进入吊销链
     access_token, _, access_expire = create_access_token(
-        user_id=row["id"], username=row["username"], role_code=row["role_code"]
+        user_id=row["id"], username=row["username"], role_code=row["role_code"],
+        extra={"org_id": row["org_id"], "epoch": current_epoch},
     )
 
     # 轮换：旧 refresh token 已在上面被原子消费作废，直接签发新的（防止旧 token 被重放）

@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
+from ..sqlbind import LIKE_ESCAPE_SQL, like_contains
 from .deps import configure, dep  # noqa: F401  (configure 供各 shim 统一导入)
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,10 @@ async def list_audit_logs(
     if user_id:
         where.append(f"user_id = ${idx}"); args.append(user_id); idx += 1
     if user_name:
-        where.append(f"user_name LIKE ${idx}"); args.append(f"%{user_name}%"); idx += 1
+        # CM-023：实参里的 %/_ 必须先转义，否则 user_name=% 会匹配全表（过滤条件形同失效）
+        where.append(f"user_name LIKE ${idx}{LIKE_ESCAPE_SQL}")
+        args.append(like_contains(user_name))
+        idx += 1
     if module:
         where.append(f"module = ${idx}"); args.append(module); idx += 1
     if action:

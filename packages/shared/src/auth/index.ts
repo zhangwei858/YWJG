@@ -121,6 +121,15 @@ export function createAuthStore(apiBase: string) {
       }
     }
 
+    /**
+     * SHR-027：会话是否还活着由拦截器判定——它只在刷新被**明确否决**时才清 token，
+     * 网络/5xx/限流一律保留。store 不得替它清：否则一次后端重启就足以把
+     * 已经登录的会话打回登录页。
+     */
+    function sessionAlive(): boolean {
+      return !!localStorage.getItem('access_token') || !!localStorage.getItem('refresh_token')
+    }
+
     async function fetchCurrentUser(): Promise<void> {
       if (!token.value) return
       try {
@@ -129,6 +138,7 @@ export function createAuthStore(apiBase: string) {
         // token 失效：尝试刷新
         const refreshed = await tryRefresh()
         if (!refreshed) {
+          if (sessionAlive()) return // 暂不可用，不是会话死亡：保留登录态
           reset()
           return
         }
@@ -136,6 +146,7 @@ export function createAuthStore(apiBase: string) {
         try {
           user.value = await meApi()
         } catch {
+          if (sessionAlive()) return
           reset()
         }
       }

@@ -24,6 +24,7 @@ from ..database import db
 from ..redis_client import redis_client
 from ..schemas.login import UserInfo
 from ..schemas.user import UserCreate, UserOut, UserUpdate
+from ywjg_common.sqlbind import LIKE_ESCAPE_SQL, like_contains
 
 logger = logging.getLogger(__name__)
 
@@ -189,8 +190,11 @@ async def list_users(
         args.append(view_org_id)
         idx += 1
     if keyword:
-        where.append(f"(u.username LIKE ${idx} OR u.real_name LIKE ${idx})")
-        args.append(f"%{keyword}%")
+        # CM-023 同类：转义关键词里的 %/_，避免 "keyword=%" 变成全表返回
+        where.append(
+            f"(u.username LIKE ${idx}{LIKE_ESCAPE_SQL} OR u.real_name LIKE ${idx}{LIKE_ESCAPE_SQL})"
+        )
+        args.append(like_contains(keyword))
         idx += 1
     if role_id:
         where.append(f"u.role_id = ${idx}")

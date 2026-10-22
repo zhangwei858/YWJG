@@ -173,7 +173,8 @@ python3 qa-tests/schema_check.py
 | Runner 实现 | `packages/shared-python/ywjg_common/migration.py`：`GET_LOCK('ywjg_migration', 60)` 全局串行（会话级锁，断连自动释放）+ SHA-256 校验和防篡改 + baseline 登记模式 |
 | 脚本目录 | 每服务 `db/migration/V1__mysql_baseline.sql`（建表/索引/视图，按 `USE <域库>;` 分段）+ `V2__mysql_routines.sql`（审计触发器 + 例程）；6 服务全部就位；9 张 `drg.t_drg_cn_*` 明细表 DDL 现由 owner bern-drg 的 `V3__mysql_cn_drg_catalog_tables.sql` 承载（quota 的同名 V3 因已应用而原样保留，两份逐字相同、幂等）；PG 原脚本移入 `tools/mysql-migration/archive/migration_pg/` 归档（2026-09-23），不再被 Runner 执行 |
 | 服务接入 | 6 个服务 `main.py` lifespan 启动时执行（建池之前），失败即终止启动 |
-| 已部署环境首次接入 | 环境变量 `MIGRATION_BASELINE=1`（V1 只登记不执行；6 服务各成功启动一次后删除该变量） |
+| 已部署环境首次接入 | 环境变量 `MIGRATION_BASELINE=1`（V1 只登记不执行；6 服务各成功启动一次后删除该变量）。登记前 runner 逐句解析该脚本的 `USE`/`CREATE TABLE|VIEW`，对 information_schema 做**对象存在性自检**，缺任一即 `MigrationError` 拒绝启动——防止对着空库误设 baseline 留下"已登记却没建表"的静默漂移（后续版本因 `version in applied_map` 永久跳过） |
+| 自检豁免 | `MIGRATION_BASELINE_FORCE=1`（或 `migration.run(..., force=True)`）：仅当结构确实由外部工具（DTS/手工 DDL）维护、自检口径覆盖不到时使用，把失败降级为 WARNING 后照常登记；由 `migration.baseline_force_from_env()` 统一解析，6 服务 main.py 已传入 |
 | 共享例程分发 | 9 FUNCTION + 2 PROCEDURE 统一建在 `public`（`fn_set_audit`/`fn_audit_trigger`/`fn_nextval`/`fn_generate_*`/`sp_audit_log`），随各服务 V2 幂等冗余分发——任一服务先启动时触发器依赖均成立；`sp_refresh_mv_quality_trend_monthly` 随 quota V1 落地 |
 | 序列的 MySQL 等价物 | 列默认值类序列并入 `AUTO_INCREMENT`；被函数/DML 显式取值的 5 个落成 `public.ywjg_sequence` 计数表 + `fn_nextval()` |
 | 视图与"物化视图" | 普通视图（`drg.v_drg_mr_wide` 等 2 个）随各自 owner 基线落地；MySQL 无物化视图，`public.mv_quality_trend_monthly` 落成普通表，由 quota 的刷新过程重建，归属仍记 **quota** |

@@ -6,6 +6,7 @@
  * 注入，超时则进入登录页（凭据只存在于用户输入/门户会话中）。
  */
 import { bumpTokenEpoch } from '../auth/token-epoch'
+import { TokenRejectList } from './token-reject'
 
 /** 路由守卫等待门户注入 token 的窗口期（毫秒） */
 export const SSO_WAIT_MS = 2000
@@ -23,11 +24,22 @@ export async function waitForSsoRefresh(): Promise<boolean> {
 }
 
 /** 已被后端否决的 token（/auth/me 401 且 refresh 失败）标记名单（见下） */
-const rejectedTokens = new Set<string>()
+// SHR-035：按 token 自身 exp 到期回收 + 容量上限，长开门户不再单调累积
+const rejectedTokens = new TokenRejectList()
 
 /** 标记某 token 已被后端否决，后续同值 SSO 注入将被忽略 */
 export function markTokenRejected(token: string): void {
-  if (token) rejectedTokens.add(token)
+  rejectedTokens.add(token)
+}
+
+/** 该 token 是否仍在否决期内（顺带清理到期条目） */
+export function isTokenRejected(token: string): boolean {
+  return rejectedTokens.has(token)
+}
+
+/** 否决登记表当前规模（仅供测试与排障观测） */
+export function rejectedTokensSize(): number {
+  return rejectedTokens.size
 }
 
 /** 本应用是否为子服务（由 setupChildGuards 标记），决定 401 兜底去向 */
@@ -108,7 +120,7 @@ export function initSSOLogin(): void {
       const { token, refresh_token, username, real_name } = event.data
       if (token) {
         // 已否决的 token 直接忽略（阻断无效 token 循环注入；门户刷新出新值后自动恢复接收）
-        if (rejectedTokens.has(token)) return
+        if (isTokenRejected(token)) return
         localStorage.setItem('access_token', token)
         if (refresh_token) {
           localStorage.setItem('refresh_token', refresh_token)

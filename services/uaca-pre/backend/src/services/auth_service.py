@@ -131,11 +131,15 @@ async def login(req: LoginRequest) -> dict:
         fail_now = int(state["login_fail_count"] or 0)
         await _audit_login(False, row["id"], row["username"], row["role_code"],
                            f"密码错误（第 {fail_now} 次）")
+        # SHR-023 / UACA-022：失败分支对外只给统一文案。"剩余尝试 N 次"与
+        # "密码错误次数过多，账户已锁定"都只在密码错误时出现，任何一句都等于
+        # 向攻击者确认该用户名真实存在；锁定事实已写库并在第 4 步（密码正确时）提示。
         if state["locked_until"] is not None and state["locked_until"] > _db_now_naive():
-            raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
-        raise AuthError(
-            f"用户名或密码错误，剩余尝试 {settings.login_max_fail - fail_now} 次"
-        )
+            logger.warning(
+                "用户 %s 连续密码错误 %s 次，账户已锁定 %s 分钟",
+                row["username"], fail_now, settings.login_lock_minutes,
+            )
+        raise AuthError("用户名或密码错误")
 
     # 4. 账户状态/锁定校验（密码正确后才给出专属文案；锁定不回显解锁时间点）
     if row["status"] != 1:
@@ -226,7 +230,9 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("令牌类型错误")
 
     jti = payload.get("jti")
-    stored = await redis_client.get(f"{RT_KEY_PREFIX}{jti}")
+    # SHR-003：原子消费（GETDEL 语义）——校验+删除一步完成，同一 RT 并发刷新只有一个
+    # 请求能胜出，其余一律 401（原 GET→DEL 两步存在 TOCTOU 竞态，与共享实现 SHR-003 同源）
+    stored = await redis_client.consume(f"{RT_KEY_PREFIX}{jti}")
     if stored is None:
         raise AuthError("刷新令牌已失效，请重新登录")
 
@@ -237,29 +243,35 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("刷新令牌已失效，请重新登录")
 
     # 重新签发 access token
+    # CM-027：角色 LEFT JOIN 带 r.is_deleted = 0（与 login `:54`、共享 guard `:138` 同口径），
+    # 角色被软删后在刷新时干净拒绝，而不是签出"看似正常"的 token 让后续请求 401
     row = await db.fetchrow(
         """
-        SELECT u.id, u.username, u.status, r.role_code
-        FROM sys_user u JOIN sys_role r ON u.role_id = r.id
+        SELECT u.id, u.username, u.status, u.org_id, r.role_code
+        FROM sys_user u
+        LEFT JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
         WHERE u.id = $1 AND u.is_deleted = 0
         """,
         int(payload["sub"]),
     )
     if row is None:
         raise AuthError("用户不存在")
+    if row["role_code"] is None:
+        raise AuthError("角色已失效，请联系管理员")
     if row["status"] != 1:
         raise AuthError("账户已被禁用")
 
+    # CM-006：刷新必须带上 org_id（数据隔离依据），与 login 侧声明保持一致，
+    # 否则用户刷新一次令牌就丢失机构归属
     access_token, _, access_expire = create_access_token(
         user_id=row["id"], username=row["username"], role_code=row["role_code"],
-        extra={"epoch": current_epoch},
+        extra={"org_id": row["org_id"], "epoch": current_epoch},
     )
 
-    # 轮换：旧 refresh token 立即作废，签发新的（防止旧 token 被重放）
+    # 轮换：旧 refresh token 已在上面被原子消费作废，直接签发新的（防止旧 token 被重放）
     new_refresh_token, new_jti, new_expire = create_refresh_token(
         user_id=row["id"], username=row["username"]
     )
-    await redis_client.delete(f"{RT_KEY_PREFIX}{jti}")
     await redis_client.set(
         f"{RT_KEY_PREFIX}{new_jti}",
         f"{row['id']}:{current_epoch}",
@@ -285,7 +297,8 @@ async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None)
             # 即使令牌无效也视为登出成功
             pass
 
-    # Demo 阶段不强制黑名单 access token（生产环境应加入黑名单直至过期）
+    # SHR-002：Access Token jti 写入黑名单（至多 30 分钟，即 access 最长剩余期），
+    # 六个服务的 get_current_user 均在共享 guard 里消费 blacklist:{jti}
     if access_jti:
         await redis_client.set(f"blacklist:{access_jti}", "1", expire=1800)
 

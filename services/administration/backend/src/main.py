@@ -45,10 +45,12 @@ async def lifespan(app: FastAPI):
     logger.info("=== 启动 %s ===", get_settings().app_name)
     # 结构迁移（自研 runner，见 docs/数据库Schema所有权与变更约定.md）
     # 已部署环境首次接入：设 MIGRATION_BASELINE=1，V1 只登记不重复执行
+    # （登记前有对象存在性自检，空库误设会拒绝启动；豁免用 MIGRATION_BASELINE_FORCE=1）
     await migration.run(
         "administration",
         _MIGRATION_DIR,
         baseline_version=migration.baseline_from_env(),
+        force=migration.baseline_force_from_env(),
     )
     await db.connect()
     await redis_client.connect()

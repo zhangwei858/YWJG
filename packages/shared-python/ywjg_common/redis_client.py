@@ -26,6 +26,12 @@ logger = logging.getLogger(__name__)
 _DEFAULT_FALLBACK_FILE = os.path.join(
     tempfile.gettempdir(), "ywjg-local-key-store.json")
 
+# CM-029：降级存储（无 Redis）的容量闸门。键只增不减会在长期运行的进程里
+# 无上限增长（rt:/blacklist: 每登录、每登出各留一条），过期条目又只在被读到时才删。
+_MEMORY_MAX_KEYS = 5000
+# 吊销记录不参与常规淘汰：淘汰一条 blacklist:{jti} = 把已登出的 access token 放回可用状态。
+_NO_EVICTION_PREFIX = "blacklist:"
+
 
 class RedisClient:
     def __init__(self):
@@ -63,15 +69,34 @@ class RedisClient:
         except Exception as exc:  # 文件损坏/占用不应拖垮认证
             logger.warning("本地降级存储读取失败（忽略）：%s", exc)
 
+    def _prune(self) -> None:
+        """容量闸门（CM-029）：先扫掉过期条目，仍超限再按插入序淘汰最旧的键。
+
+        淘汰顺序按 dict 插入序（≈写入序），黑名单键跳过——吊销记录被提前淘汰
+        等于让已登出的 access token 复活；若只剩黑名单键仍超限，则宁可超容量
+        也保留吊销语义（记 WARN，正常量级不会走到这一步）。
+        """
+        now = time.time()
+        for key in [k for k, (_, e) in self._memory.items() if e and e <= now]:
+            self._memory.pop(key, None)
+        if len(self._memory) <= _MEMORY_MAX_KEYS:
+            return
+        for key in list(self._memory):
+            if len(self._memory) <= _MEMORY_MAX_KEYS:
+                break
+            if key.startswith(_NO_EVICTION_PREFIX):
+                continue
+            self._memory.pop(key, None)
+        if len(self._memory) > _MEMORY_MAX_KEYS:
+            logger.warning("降级存储仅剩黑名单键且超过 %d 条，为保证登出吊销不回退，不予淘汰",
+                           _MEMORY_MAX_KEYS)
+
     def _persist_file(self) -> None:
         """整体重写降级文件（临时文件 + 原子替换，避免读到半截 JSON）。"""
         path = self._fallback_path
         try:
-            now = time.time()
-            clean = {
-                k: [v, e] for k, (v, e) in self._memory.items()
-                if e == 0 or e > now
-            }
+            self._prune()
+            clean = {k: [v, e] for k, (v, e) in self._memory.items()}
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(clean, f, ensure_ascii=False)

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import secrets
 import time
@@ -77,20 +78,36 @@ def get_aes() -> AES256GCM:
 # =====================================================
 # bcrypt 密码哈希
 # =====================================================
+# SHR-029：bcrypt 只消费口令的前 72 字节，超出部分静默丢弃——两个长口令只要前
+# 72 字节相同即等价（攻击面显著缩小），含 NUL 的口令还会直接抛 ValueError。
+# 统一先做 SHA-256 再 base64（定长 44 字节、无 NUL），口令长度对哈希强度不再有意义。
+# 新哈希带 `v2$` 前缀，无此前缀的存量哈希（含 pgcrypto crypt() 生成的 $2a$）按原始
+# 字节校验，随各写路径改密自然升级——校验不改库，避免登录路径产生隐式写入。
+_HASH_PREFIX_V2 = "v2$"
+
+
+def _prehash(plain: str) -> bytes:
+    return base64.b64encode(hashlib.sha256(plain.encode("utf-8")).digest())
+
+
 def hash_password(plain: str) -> str:
-    """生成 bcrypt hash（cost=12）。"""
+    """生成 bcrypt hash（cost=12，SHR-029 预哈希版）。"""
     salt = bcrypt.gensalt(rounds=12)
-    return bcrypt.hashpw(plain.encode("utf-8"), salt).decode("ascii")
+    return _HASH_PREFIX_V2 + bcrypt.hashpw(_prehash(plain), salt).decode("ascii")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
     """校验密码与 bcrypt hash 是否匹配。
 
-    兼容 pgcrypto 的 crypt() 生成的 $2a$ 前缀 hash。
+    兼容两类存量哈希：无 `v2$` 前缀的旧版直接 bcrypt、pgcrypto crypt() 的 $2a$ 前缀。
     """
     if not plain or not hashed:
         return False
     try:
+        if hashed.startswith(_HASH_PREFIX_V2):
+            return bcrypt.checkpw(
+                _prehash(plain), hashed[len(_HASH_PREFIX_V2):].encode("ascii")
+            )
         return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
     except (ValueError, TypeError):
         return False
@@ -99,17 +116,25 @@ def verify_password(plain: str, hashed: str) -> bool:
 # UACA-022：登录接口对"用户名不存在"的分支也必须走一次同成本 bcrypt，
 # 否则响应耗时 ~1.4ms vs ~385ms 可直接枚举有效用户名。
 # 该哈希由 cost=12 随机明文生成，不对应任何账号，仅用于消耗等量时间。
-_DUMMY_PASSWORD_HASH = "$2b$12$eR/n4SylF1EBcZcdXjs96.OuUu7pv3Nwmuyof/JCxAaMFONhnL5p6"
+# 带 v2$ 前缀：与真实校验走同一条预哈希分支，成本与分支完全一致（SHR-029）。
+_DUMMY_PASSWORD_HASH = "v2$$2b$12$.tUXNSGR8GI61HBcamaCcOULprcrjDS/6S3KWrN1CuvHwLBBfwgCW"
 
 
 def burn_password_verify(plain: str) -> None:
     """执行一次与真实校验同成本的 bcrypt 比对，结果丢弃（恒时化用途）。"""
-    bcrypt.checkpw((plain or "").encode("utf-8"), _DUMMY_PASSWORD_HASH.encode("ascii"))
+    verify_password(plain or "", _DUMMY_PASSWORD_HASH)
 
 
 # =====================================================
 # JWT 令牌
 # =====================================================
+# SHR-033：这些声明由令牌工厂自己写入，任何 extra 都不得覆盖——
+# 调用方一旦把 role/type/exp 之类塞进 extra，等于绕过签名去改授权语义
+_CORE_CLAIMS = frozenset(
+    {"sub", "username", "role", "type", "jti", "iat", "exp", "iss", "pwd_expired"}
+)
+
+
 def create_access_token(
     user_id: int,
     username: str,
@@ -121,18 +146,24 @@ def create_access_token(
     jti = uuid.uuid4().hex
     now = int(time.time())
     expire_seconds = settings.jwt_access_expire_minutes * 60
-    payload = {
-        "sub": str(user_id),
-        "username": username,
-        "role": role_code,
-        "type": "access",
-        "jti": jti,
-        "iat": now,
-        "exp": now + expire_seconds,
-        "iss": settings.jwt_issuer,
-    }
+    payload: dict[str, Any] = {}
     if extra:
+        conflicts = sorted(set(extra) & _CORE_CLAIMS)
+        if conflicts:
+            raise ValueError(f"extra 不得覆盖核心 JWT 声明: {', '.join(conflicts)}")
         payload.update(extra)
+    payload.update(
+        {
+            "sub": str(user_id),
+            "username": username,
+            "role": role_code,
+            "type": "access",
+            "jti": jti,
+            "iat": now,
+            "exp": now + expire_seconds,
+            "iss": settings.jwt_issuer,
+        }
+    )
     token = jwt.encode(
         payload, settings.jwt_signing_key, algorithm=settings.jwt_algorithm
     )
