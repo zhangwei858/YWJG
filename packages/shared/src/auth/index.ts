@@ -45,8 +45,16 @@ export function createAuthStore(apiBase: string) {
 
   const loginApi = (data: LoginParams): Promise<LoginResult> =>
     request.post('/auth/login', data) as any
-  const logoutApi = (refreshToken: string): Promise<void> =>
-    request.post('/auth/logout', { refresh_token: refreshToken }) as any
+  const logoutApi = (refreshToken: string, accessToken: string): Promise<void> =>
+    request.post(
+      '/auth/logout',
+      { refresh_token: refreshToken },
+      // 登出请求必须自带 Authorization，不能等拦截器去 localStorage 里捞：
+      // 拦截器跑在微任务里，而调用方（门户登出）为了绕开"已登录访问 /login 被弹回 /"
+      // 会在同一轮事件循环里先清掉本地凭据。捞不到头，后端就解析不出 access jti，
+      // 黑名单写不进去——AT 在剩余有效期内继续可用，登出退化成只清前端。
+      { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} },
+    ) as any
   const refreshApi = (refreshToken: string): Promise<{ access_token: string; refresh_token: string; expires_in: number }> =>
     request.post('/auth/refresh', { refresh_token: refreshToken }) as any
   const meApi = (): Promise<UserInfo> =>
@@ -153,9 +161,12 @@ export function createAuthStore(apiBase: string) {
     }
 
     async function logout(): Promise<void> {
+      // AT 必须先取走并交给 logoutApi 显式带头：调用方可能在我们拿到响应前就 reset()，
+      // 届时 store/localStorage 都空，拦截器再去读就只剩空凭据（RT 在 await 前同步读，不受影响）
+      const accessToken = token.value || ''
       try {
         if (refreshToken.value) {
-          await logoutApi(refreshToken.value)
+          await logoutApi(refreshToken.value, accessToken)
         }
       } finally {
         reset()

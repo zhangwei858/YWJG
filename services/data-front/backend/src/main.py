@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from ywjg_common import migration
 from ywjg_common.audit_context import add_audit_middleware
 from ywjg_common.security_headers import add_security_headers
+from ywjg_common.config import docs_urls
 
 from .api.v1 import router as v1_router
 from .config import get_settings
@@ -71,9 +72,7 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version=get_app_version(),
         description="data-front 数据接入服务 - 连接管理/视图映射/跑批调度/运行监控",
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        **docs_urls(settings.app_env),
         lifespan=lifespan,
     )
 

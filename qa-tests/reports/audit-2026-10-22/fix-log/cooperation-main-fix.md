@@ -85,3 +85,66 @@
 
 ## 测试数据清理
 - institution 中 `TESTFIX*`/`DBGROLE*` 测试行已物理删除；audit_log 中保留 functional 验证痕迹（历史数据不清理）；`user_admin` 锁定状态已复位；预置软删行 TEST01（id=2）为审计阶段遗留，未动。
+
+---
+
+# 第二轮 · B2 收尾（2026-10-22 20:1x 起 · 复核台账 4 条未修 + T-1 发送侧清零）
+
+执行者：修复子代理 · 基线 `fix/audit-2026-1022` @ 7aaf6ab（B1 之后）
+范围：`services/cooperation-main/**` 本单元四项 + 三处**必要越界**（① 文档暴露策略落共享 config，因六服务同病同修；② 登出请求头落共享 auth store，因缺陷在共享层且六 SPA 共用；③ 登录 AT 的 epoch 落共享 auth_service，系 B1 fix-log §四.6 与 UACA-006 明确转呈本批的遗留）
+环境：`.logs/qa/restart-backends.sh` 六后端整树重启（加载本批代码）· MySQL 3308 · vite 门户 3001 + 子应用 3002 · `REDIS_ENABLED=false` 键文件
+
+## 一、逐条修复与证据
+
+### CM-019 【P2】门户读后端不存在的 dept_name ✅（闭第一轮"incident 仍硬编码空串"残余）
+- 文件：`backend/src/services/dashboard_service.py:379-396`（incident 分支 SELECT 加 `d.dept_name`、`LEFT JOIN department d ON ir.dept_id = d.id`，输出 `r["dept_name"] or ""`）、`frontend/src/api/dashboard.ts:64`（`AlertItem` 声明 `dept_name: string`，原以 any 消费）。
+- 验证（live + 真表独立重算，期望值取自 pymysql 直查而非被测代码）：三条 `qa_b2_` 探针不良事件——等级3/dept_id=901 → `SEED_种子科室一`、等级2/dept_id=902 → `SEED_种子科室二`、悬挂 dept_id=999999 → `""`；`GET /dashboard/alerts?alert_type=incident` 返回值与 `LEFT JOIN public.department` 重算逐条相等（B1–B5 共 5 项 PASS，其中 B3 断言"至少一条非空"专用于排除硬编码空串）。
+
+### CM-025 【P3】登录页 APP 扫码死功能 + 公网二维码 ✅
+- 文件：`frontend/src/views/Login.vue`（-53 行）：删除 `login-tabs` 切换、`activeTab/tabs` 状态、`qr-panel/qr-frame/qr-img` 面板与样式，账号密码表单去掉 `v-if="activeTab==='account'"`；对公网 `api.qrserver.com` 的引用一并移除（该 URL 内含院内域名，等于把内部地址交给第三方二维码服务渲染）。
+- 验证：源码闸门 D8（无 `api.qrserver.com`）/D9（qr-panel、login-tabs、activeTab 等实体全部不存在）/D10（`prop="username"` 与 `handleLogin` 仍在，登录入口未被误删）；真实浏览器 P1 走表单登录成功进首页——证明删 tab 没把唯一登录入口一起删掉。
+
+### CM-026 【P3】/docs、/openapi.json 未鉴权暴露 ✅
+- 文件：`packages/shared-python/ywjg_common/config.py:34-46` 新增 `docs_urls(app_env)`（唯一权威：仅 `_DEV_ENVS` 放行，返回可直接 `**` 展开的三个 kwargs；`None` 才是不注册路由，空串会得到 200 的空文档端点，故显式判 `is None`）；六份 `services/*/backend/src/main.py` 的 `FastAPI(...)` 把三行硬编码换成 `**docs_urls(settings.app_env)`。
+- 验证（真起实例，非静态）：以 `APP_ENV=production` 在同仓另端口 :8009 真起 cooperation-main → `/openapi.json` 404、`/docs` 404、`/redoc` 404、`/health` 200、业务路由未鉴权 401（路由仍注册，只是文档没了）；开发实例 8001 `/openapi.json` 仍 200（A1–A6 全 PASS）。单元闸门 `qa-tests/unit/test_shared_token_policy.py` **14 passed**：4 个开发环境放行 / 3 个非开发环境关闭 / 空 APP_ENV 不得当成开发环境 / 六份 `main.py` 仍走共享策略且没被改回硬编码。
+- 残余（环境项，非代码）：`env.conf` 仍 `APP_ENV=development`，开关生效前提是部署侧设为 production → 归 B8（与 CM-022 的 `APP_DEBUG` 同一条部署决策）。
+
+### CM-030 【P3】AppSidebar/AppLayout 死导航 ✅
+- 处置：删除 `frontend/src/components/Layout/{AppSidebar,AppLayout,AppHeader}.vue`（菜单指向 `/physicians`、`/incidents` 等本服务不存在的路由，通配符落 404；门户实际用的是 `Portal.vue` + `LeaderDashboard.vue`，这三个组件全仓零引用）。
+- 验证：闸门 D7（目录现状"已移除"）；`grep -rn "AppSidebar|AppLayout|AppHeader|components/Layout" services/cooperation-main` 无命中；`services/administration/frontend/**` 的同名组件属另一单元、未动；六 SPA `vue-tsc --noEmit` 全 exit=0（若仍有 import 残留会在 cooperation-main 直接报 TS2307）。
+
+### T-1（=SHR-010/011 发送侧）Portal.vue 登出广播 + 500ms 重发停发 ✅
+- 文件：`frontend/src/views/Portal.vue:266-346`。四处改动：
+  1. `serviceWindows` 由响应式容器改为**普通 `Map`**——子窗口与门户跨源（:3001 ↔ :3002），Vue 读写响应式值时会对 `Window` 做 `__v_isRef`/`__v_raw` 探测，读跨源 Window 任意属性即抛 SecurityError，复用与广播整条链路会静默炸掉（本批浏览器实测踩过并已改回）。
+  2. 新增 `serviceTimers: Map<key, intervalId>` + `stopAuthTimer/stopAllAuthTimers`：重发循环可按路停，登出与 `onUnmounted` 都停。
+  3. `sendAuth` 只读 `localStorage` 当前值，**读不到就停表**，不再回退到打开窗口时捕获的旧 token（原 `localStorage.getItem('access_token') || token`）。
+  4. `handleLogout` 顺序：停发 → `broadcastLogoutToChildren` → 清窗口表 → 发吊销 → `auth.reset()` → `router.push('/login')`；`openService` 前校验本地凭据，无 token 直接引导登录。
+- 验证（真实浏览器，Playwright chromium 完整渠道，全链路无 mock）`.logs/qa/b2_portal_sso_verify.py` **15/15 PASS**：登出前 1.6s 内子窗口收到 3 条 `SSO_AUTH`（证明 500ms 循环确在跑）→ 点"退出"后收到 1 条 `SSO_LOGOUT` 且此后 `SSO_AUTH` 为 0 条 → 子窗口 `access_token/refresh_token` 双双清空且观察窗内未被复活 → 登出前那枚 AT 打 8001 `/auth/me` **401「令牌已注销，请重新登录」**（走黑名单，非过期/世代）→ 重新登录后同一子窗口采纳新 token（否决名单不把人永久锁死）→ 全程门户无未捕获异常/控制台错误。复用路径另设 P3b：已开子窗口再点一次卡片，`focus + 重启重发` 不报错且继续补发。
+
+## 二、本批 live 复验推翻并当场闭口的一处共享缺口（新登记）
+
+**登出请求不带 Authorization → 后端写不出 `blacklist:{jti}` → 旧 AT 继续可用。**
+首轮浏览器实测 P9b/P9c 两条 **FAIL**（`status=200 msg=success`），根因不在 Portal 侧：`packages/shared/src/request/index.ts:130-139` 的请求拦截器在**微任务**里才从 `localStorage` 现取 access token，而门户为绕开"已登录访问 /login 被守卫弹回 /"必须在**同一轮同步代码**里先清本地凭据——清在前、发在后，登出请求就带着空头出去，`login_router.py:41-49` 解析不出 access jti，RT 虽被消费、AT 黑名单却没写，登出对旧 AT 形同无效。
+- 修法（落共享层，六个 SPA 同时受益）：`packages/shared/src/auth/index.ts:48-57` `logoutApi` 增第二参并把 `Authorization` 显式写进该请求的 headers（拦截器只在读得到 token 时覆盖，读不到即沿用，两种情况都是当前这枚）；`:163-172` `logout()` 在 `await` 之前同步取走 AT/RT 两枚令牌。
+- 复验：同一 harness 改前 13/15（P9b/P9c FAIL）→ 改后 **15/15**，P9b 401、文案逐字为"令牌已注销，请重新登录"。台账登记见 `status/shared-packages.md` 待修项 12。
+
+## 三、B1 遗留转呈项闭口：登录签发的 AT 也带 epoch（UACA-006 残留）
+
+- 文件：`packages/shared-python/ywjg_common/auth/auth_service.py:123-132`：`login()` 读 `rt-epoch:{uid}` 后随 AT 一起签出（`extra={"org_id","epoch"}`），与 B1e 的 refresh 侧对齐；`epoch` 读取上移到签 AT 之前（原代码在存 RT 时才读，顺序无用）。
+- 为什么此前不动：补齐等于"改密即踢下线"跨全域生效，会打断非 uaca 域门户会话，B1 明确写"需 B2/B9 口径确认"。本批按"代码可修项全做"口径确认执行，并用 live 证明副作用可控（C12）。
+- 验证（12 项 C1–C12 全 PASS）：8001 登录 AT 的 `epoch` 与键文件 `rt-epoch` 逐值相等且同带 `org_id`（C1–C3）→ 管理员 `POST /users/{uid}/reset-password` 后世代自增 0→1（C5）→ **同一 AT 立刻 401**，8001/8002 文案均为"登录凭证已失效（密码已变更），请重新登录"（C6–C8），不再是等 ≤30min 自然过期；旧 RT 同步失效（C9）；新密码重登拿到的 AT 带新 epoch 且可用（C10–C11）；探针改密不牵连管理员会话（C12，epoch 键按 uid 隔离）。
+
+## 四、总验证账
+
+- `.logs/qa/b2_verify.py` **38/38 PASS**（A1–A6 CM-026 / B1–B5 CM-019 / C1–C12 epoch / D1–D10 源码闸门 / E1–E3 收尾）。
+- `.logs/qa/b2_portal_sso_verify.py` **15/15 PASS**（改前 13/15，两条 FAIL 见 §二）。
+- 单元：`qa-tests/unit` **93 passed**（B1 的 79 + 本批 `test_shared_token_policy.py` 14）+ `node --test qa-tests/unit/shared_session_safety.test.ts` **12 passed**。
+- 六个 SPA `vue-tsc --noEmit` 全 exit=0（共享 `auth/index.ts` 签名改动面由 cooperation-main 覆盖真实存在——B1 已做过注入类型错误的负控）。
+- 探针回收：`sys_user / sys_role / admin.t_admin_incident / audit_log(user_name=qa_b2_probe)` 残留 **0/0/0/0**（E2）；临时生产实例 :8009 已退出（E3）。
+
+## 五、未动与遗留
+
+- 未动：`services/administration|bern-drg|data-front|quota|uaca-pre` 五域前端组件（含各自 `components/Layout/*`，同名不同物，属各单元）；`env.conf` 的 `APP_ENV/APP_DEBUG/REDIS_ENABLED`（B8 部署）；`docs/`、`qa-tests/reports/06-mysql-migration-deep-qa-report.md` 等非本批产物；本批无新增迁移，已应用迁移字节与校验和未动。
+- 遗留（产品口径，未单方面改）：CM-015 `_org_where` 的 `OR org_id IS NULL` 语义、CM-017 督导合格率分母与空数 100%、CM-024 `global_search` 缺 org/dept 过滤——三条仍归产品决策后由本单元实现。
+- 遗留（数据一致性）：`sys_user.org_id=1` 悬挂（institution 无 id=1）致 `/auth/me` 的 org 为 null，写侧在 uaca 域，CM-014 的服务侧兜底删除已复核通过。
+- 未收敛的消息刷屏面：`request/index.ts` 5xx 分支未走 `throttledError`（B1 §四.5 已登记，非本批编号项）。

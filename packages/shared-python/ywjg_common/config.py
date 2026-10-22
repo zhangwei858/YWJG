@@ -31,6 +31,21 @@ def is_placeholder_aes_key(key: str) -> bool:
     )
 
 
+def docs_urls(app_env: str) -> dict:
+    """CM-026：FastAPI 交互式文档与 OpenAPI 端点的暴露策略（六服务共用）。
+
+    /docs、/redoc、/openapi.json 默认无鉴权，等于向任何能访问端口的人公开
+    全部接口、参数与数据结构；本系统为院内业务，非开发类环境（含 staging）
+    一律关闭。返回可直接 `**` 展开进 FastAPI(...) 的三个 kwargs。
+    """
+    enabled = app_env in _DEV_ENVS
+    return {
+        "docs_url": "/docs" if enabled else None,
+        "redoc_url": "/redoc" if enabled else None,
+        "openapi_url": "/openapi.json" if enabled else None,
+    }
+
+
 class Settings(BaseSettings):
     # 修复原版 bug：原 app_* 字段无 alias 且 case_sensitive=True，
     # env.conf 的 APP_ENV=production 读不到，生产环境判断永远失效

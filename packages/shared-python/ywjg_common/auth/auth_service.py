@@ -120,12 +120,16 @@ async def login(req: LoginRequest) -> dict:
             row["id"],
         )
 
-    # 6. 生成双令牌（携带 org_id）
+    # 6. 生成双令牌（携带 org_id 与令牌世代 epoch）
+    #    UACA-006 残留：epoch 必须同时打进 access token。此前只有 refresh 侧带，
+    #    guard 的世代校验对登录签发的 AT 整段跳过（payload.get("epoch") is None），
+    #    改密/重置后其他五域的门户会话只能等黑名单兜底或 ≤30min 自然过期
+    epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{row['id']}") or "0"
     access_token, access_jti, access_expire = create_access_token(
         user_id=row["id"],
         username=row["username"],
         role_code=row["role_code"],
-        extra={"org_id": row.get("org_id")},
+        extra={"org_id": row.get("org_id"), "epoch": epoch},
     )
     refresh_token, refresh_jti, refresh_expire = create_refresh_token(
         user_id=row["id"], username=row["username"]
@@ -133,7 +137,6 @@ async def login(req: LoginRequest) -> dict:
 
     # 7. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
     #    epoch 为用户令牌世代：改密/重置密码会 bump（rt-epoch:{uid}），旧 token 随即吊销
-    epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{row['id']}") or "0"
     await redis_client.set(
         f"{RT_KEY_PREFIX}{refresh_jti}",
         f"{row['id']}:{epoch}",
