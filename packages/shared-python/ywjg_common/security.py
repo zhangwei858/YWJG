@@ -96,6 +96,17 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+# UACA-022：登录接口对"用户名不存在"的分支也必须走一次同成本 bcrypt，
+# 否则响应耗时 ~1.4ms vs ~385ms 可直接枚举有效用户名。
+# 该哈希由 cost=12 随机明文生成，不对应任何账号，仅用于消耗等量时间。
+_DUMMY_PASSWORD_HASH = "$2b$12$eR/n4SylF1EBcZcdXjs96.OuUu7pv3Nwmuyof/JCxAaMFONhnL5p6"
+
+
+def burn_password_verify(plain: str) -> None:
+    """执行一次与真实校验同成本的 bcrypt 比对，结果丢弃（恒时化用途）。"""
+    bcrypt.checkpw((plain or "").encode("utf-8"), _DUMMY_PASSWORD_HASH.encode("ascii"))
+
+
 # =====================================================
 # JWT 令牌
 # =====================================================

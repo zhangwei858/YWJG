@@ -53,11 +53,17 @@ async def list_dict_items(dict_code: str) -> list[dict]:
 
 
 async def create_dict_item(req: DictItemCreate, operator_id: int) -> dict:
-    exists = await db.fetchval(
-        "SELECT id FROM dict_item WHERE dict_code = $1 AND dict_value = $2 AND is_deleted = 0",
+    # UACA-005：dict_item 的 UNIQUE(dict_code, dict_value) 不含 is_deleted，
+    # 软删除项同样占位；查重与库约束同口径，避免撞 1062 冒成 500
+    existing = await db.fetchrow(
+        "SELECT id, is_deleted FROM dict_item WHERE dict_code = $1 AND dict_value = $2",
         req.dict_code, req.dict_value,
     )
-    if exists:
+    if existing:
+        if existing["is_deleted"]:
+            raise ConflictError(
+                f"字典项 {req.dict_code}={req.dict_value} 已被历史（已删除）记录占用，不可重复使用"
+            )
         raise ConflictError(f"字典项已存在: {req.dict_code}={req.dict_value}")
 
     async with db.transaction() as conn:
@@ -86,14 +92,19 @@ async def update_dict_item(item_id: int, req: DictItemUpdate, operator_id: int) 
     if not existing:
         raise NotFoundError("字典项不存在")
 
-    # UACA-023：dict_value 可修改，但需保证组内唯一
+    # UACA-023：dict_value 可修改，但需保证组内唯一（与库唯一键同口径，含软删除行）
     new_value = req.dict_value
     if new_value is not None and new_value != existing["dict_value"]:
-        dup = await db.fetchval(
-            "SELECT id FROM dict_item WHERE dict_code = $1 AND dict_value = $2 AND id != $3 AND is_deleted = 0",
+        dup = await db.fetchrow(
+            "SELECT id, is_deleted FROM dict_item "
+            "WHERE dict_code = $1 AND dict_value = $2 AND id != $3",
             existing["dict_code"], new_value, item_id,
         )
         if dup:
+            if dup["is_deleted"]:
+                raise ConflictError(
+                    f"字典值 {new_value} 已被历史（已删除）记录占用，不可重复使用"
+                )
             raise ConflictError(f"字典项已存在: {existing['dict_code']}={new_value}")
 
     async with db.transaction() as conn:

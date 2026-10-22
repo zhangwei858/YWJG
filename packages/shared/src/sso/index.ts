@@ -5,6 +5,7 @@
  * 安全说明：本模块不持有任何登录凭据。无 token 时由路由守卫等待门户
  * 注入，超时则进入登录页（凭据只存在于用户输入/门户会话中）。
  */
+import { bumpTokenEpoch } from '../auth/token-epoch'
 
 /** 路由守卫等待门户注入 token 的窗口期（毫秒） */
 export const SSO_WAIT_MS = 2000
@@ -114,6 +115,8 @@ export function initSSOLogin(): void {
         }
         if (username) localStorage.setItem('sso_username', username)
         if (real_name) localStorage.setItem('sso_real_name', real_name)
+        // 直写 localStorage 后通知版本号：store 的 token 视图才会重算
+        bumpTokenEpoch()
         // 路由守卫的 waitForSsoToken 轮询检测到 token 后自动放行，无需在此跳转
       }
     } else if (event.data && event.data.type === 'SSO_LOGOUT') {
@@ -168,4 +171,5 @@ export function clearSSOToken(): void {
   localStorage.removeItem('refresh_token')
   localStorage.removeItem('sso_username')
   localStorage.removeItem('sso_real_name')
+  bumpTokenEpoch()
 }

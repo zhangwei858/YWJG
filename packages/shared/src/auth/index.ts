@@ -8,6 +8,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { createRequest } from '../request'
+import { bumpTokenEpoch, touchTokenEpoch } from './token-epoch'
 export interface LoginParams {
   username: string
   password: string
@@ -55,18 +56,29 @@ export function createAuthStore(apiBase: string) {
     // SHR-012：token 只保留一个权威来源——localStorage（拦截器静默刷新、SSO 注入
     // 都只写它）。store 内用 computed 代理读写 localStorage，store 值/本地值永远是
     // 同一份：logout 时拿到的一定是轮换后的当前 RT，tryRefresh 也不会重放旧 RT。
+    // 代理必须挂在 tokenEpoch 上：localStorage 不是响应式源，没有依赖的 computed
+    // 会永久缓存首次读到的空值——门户写入 token 后 isLoggedIn 仍为 false，
+    // 守卫把 / 弹回 /login，登录成功也进不去门户。
     const token = computed<string>({
-      get: () => localStorage.getItem('access_token') || '',
+      get: () => {
+        touchTokenEpoch()
+        return localStorage.getItem('access_token') || ''
+      },
       set: (v) => {
         if (v) localStorage.setItem('access_token', v)
         else localStorage.removeItem('access_token')
+        bumpTokenEpoch()
       },
     })
     const refreshToken = computed<string>({
-      get: () => localStorage.getItem('refresh_token') || '',
+      get: () => {
+        touchTokenEpoch()
+        return localStorage.getItem('refresh_token') || ''
+      },
       set: (v) => {
         if (v) localStorage.setItem('refresh_token', v)
         else localStorage.removeItem('refresh_token')
+        bumpTokenEpoch()
       },
     })
     const user = ref<UserInfo | null>(null)

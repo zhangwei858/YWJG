@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from ..security import (
+    burn_password_verify,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -60,21 +61,16 @@ async def login(req: LoginRequest) -> dict:
         req.username,
     )
 
-    # 2. 用户不存在：统一返回"用户名或密码错误"（避免账户枚举）
+    # 2. 用户不存在/已删除：统一返回"用户名或密码错误"（避免账户枚举）。
+    #    UACA-022：该分支必须先烧一次同成本 bcrypt，否则 1.4ms vs 385ms 的耗时差
+    #    本身就是可直接利用的用户名枚举 oracle
     if row is None or row["is_deleted"]:
+        burn_password_verify(req.password)
         raise AuthError("用户名或密码错误")
 
-    # 3. 账户状态校验
-    if row["status"] != 1:
-        raise AuthError("账户已被禁用，请联系管理员")
-
-    # 4. 锁定校验
-    locked_until = row["locked_until"]
-    if locked_until is not None and locked_until > _db_now_naive():
-        raise AuthError(f"账户已锁定，请于 {locked_until.strftime('%H:%M')} 后重试")
-
-    # 5. 密码校验：失败计数原子 +1，达到阈值锁定（与 uaca-pre 同一套 sys_user 锁定策略）
+    # 3. 密码校验：失败计数原子 +1，达到阈值锁定（与 uaca-pre 同一套 sys_user 锁定策略）
     #    SHR-004：先读后写会丢并发计数，必须单条语句原子自增
+    #    UACA-022：状态/锁定判定后置于本步之后，禁用/锁定文案只暴露给已掌握密码者
     settings = get_settings()
     if not verify_password(req.password, row["password_hash"]):
         # 注意 SET 求值自左向右：必须先写 locked_until（读取自增前旧值），再自增计数，
@@ -97,9 +93,18 @@ async def login(req: LoginRequest) -> dict:
             raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
         raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_count} 次")
 
-    # 6. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户）
+    # 4. 账户状态/锁定校验（锁定不再回显解锁时间点）
+    if row["status"] != 1:
+        raise AuthError("账户已被禁用，请联系管理员")
+    locked_until = row["locked_until"]
+    if locked_until is not None and locked_until > _db_now_naive():
+        raise AuthError("账户已锁定，请稍后重试")
+
+    # 5. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户）
     async with db.transaction() as conn:
-        await db.set_user_context(conn, row["id"], row["username"], "auth")
+        # 登录请求无 Bearer token，中间件取不到角色 → 用 DB 查出的 role_code 覆盖
+        await db.set_user_context(conn, row["id"], row["username"], "auth",
+                                  role=row["role_code"])
         await conn.execute(
             """
             UPDATE `public`.`sys_user`
@@ -109,7 +114,7 @@ async def login(req: LoginRequest) -> dict:
             row["id"],
         )
 
-    # 7. 生成双令牌（携带 org_id）
+    # 6. 生成双令牌（携带 org_id）
     access_token, access_jti, access_expire = create_access_token(
         user_id=row["id"],
         username=row["username"],
@@ -120,7 +125,7 @@ async def login(req: LoginRequest) -> dict:
         user_id=row["id"], username=row["username"]
     )
 
-    # 8. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
+    # 7. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
     #    epoch 为用户令牌世代：改密/重置密码会 bump（rt-epoch:{uid}），旧 token 随即吊销
     epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{row['id']}") or "0"
     await redis_client.set(
@@ -129,7 +134,7 @@ async def login(req: LoginRequest) -> dict:
         expire=refresh_expire,
     )
 
-    # 9. 构造用户信息（含 org_id）
+    # 8. 构造用户信息（含 org_id）
     user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构名称
     if row.get("org_id"):

@@ -257,11 +257,18 @@ async def _validate_role_and_dept(role_id: int, dept_id: Optional[int]) -> None:
 async def create_user(req: UserCreate, operator) -> UserOut:
     """UACA-028 顺带修复：创建用户 org_id 缺省继承操作人机构。"""
     _validate_contact_info(req)
-    exists = await db.fetchval(
-        "SELECT id FROM sys_user WHERE username = $1 AND is_deleted = 0",
+    # UACA-005：库侧 uk_sys_user_username_active 只建在 username 上（不含 is_deleted），
+    # 软删除行永久占位。查重必须与库约束同口径，否则同名重建会穿过应用层查重、
+    # 撞 1062 冒成 500
+    existing = await db.fetchrow(
+        "SELECT id, is_deleted FROM sys_user WHERE username = $1",
         req.username,
     )
-    if exists:
+    if existing:
+        if existing["is_deleted"]:
+            raise ConflictError(
+                f"用户名 {req.username} 已被历史（已删除）账号占用，不可重复使用"
+            )
         raise ConflictError(f"用户名已存在: {req.username}")
 
     await _validate_role_and_dept(req.role_id, req.dept_id)

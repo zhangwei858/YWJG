@@ -3,6 +3,7 @@ from typing import Any, Optional
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pymysql.err import IntegrityError
 from pydantic import BaseModel
 import logging
 
@@ -91,6 +92,24 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=422,
             content={"code": 422, "message": "参数校验失败", "data": {"errors": errors}},
         )
+
+    # UACA-005：唯一索引冲突（软删除行仍占位）以往冒泡成 500「服务器内部错误」，
+    # 统一转 409；对外不回显库内表名/索引名，真实异常只进日志
+    @app.exception_handler(IntegrityError)
+    async def _handle_integrity(_: Request, exc: IntegrityError):
+        errno = exc.args[0] if exc.args else None
+        if errno == 1062:
+            logger.warning("唯一约束冲突: %s", exc)
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "code": 409,
+                    "message": "数据已存在，请检查编码/名称等唯一字段（已删除的历史记录仍会占用）",
+                    "data": None,
+                },
+            )
+        logger.exception("数据库完整性约束错误: errno=%s", errno)
+        return JSONResponse(status_code=500, content={"code": 500, "message": "服务器内部错误", "data": None})
 
     @app.exception_handler(Exception)
     async def _handle_unknown(_: Request, exc: Exception):

@@ -59,6 +59,13 @@ fi
 export JWT_PRIVATE_KEY_PATH="$(pwd)/.secrets.local/jwt-private.pem"
 export JWT_PUBLIC_KEY_PATH="$(pwd)/.secrets.local/jwt-public.pem"
 
+# UACA-015：PII 加密密钥（手机号/身份证 AES-256-GCM）——随机 32 字节，只落 gitignore 目录
+if [ ! -s ".secrets.local/aes-key" ]; then
+  echo "[INFO] 生成本地 PII 加密密钥 → .secrets.local/aes-key"
+  openssl rand -base64 24 > .secrets.local/aes-key
+fi
+export ENCRYPTION_KEY_FILE="$(pwd)/.secrets.local/aes-key"
+
 cmd="${1:-start}"
 
 # 从 env.conf 取单个键（只 grep 不 source：口令里有 $ / 反引号时 source 会被 shell 展开）

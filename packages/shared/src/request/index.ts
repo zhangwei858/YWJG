@@ -19,9 +19,38 @@ import {
   redirectToPortalLogin,
   waitForSsoRefresh,
 } from '../sso'
+import { bumpTokenEpoch } from '../auth/token-epoch'
 
 // 401 提示节流：并发请求同时失效时只弹一次
 let last401MsgAt = 0
+
+interface ErrorBody {
+  message?: string
+  detail?: unknown
+}
+
+/**
+ * UACA-021：后端契约统一为 {code,message,data}，但除 uaca 外的服务仍会返回
+ * FastAPI 原生 {detail}，且校验失败时 detail 是对象数组——直接塞给 ElMessage
+ * 会渲染成 [object Object]。此处按类型收敛成可读文案。
+ */
+function extractErrorMsg(data?: ErrorBody): string {
+  if (data?.message) return data.message
+  const detail = data?.detail
+  if (typeof detail === 'string' && detail) return detail
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((item: any) => {
+        const loc = Array.isArray(item?.loc)
+          ? item.loc.filter((x: string) => x !== 'body').join('.')
+          : ''
+        return loc ? `${loc}: ${item?.msg}` : String(item?.msg ?? '')
+      })
+      .filter(Boolean)
+    if (parts.length) return `参数校验失败：${parts.join('；')}`
+  }
+  return '请求失败'
+}
 
 // =====================================================
 // 第一层：静默刷新（单飞锁——并发 401 共享同一次 /auth/refresh）
@@ -50,6 +79,8 @@ function refreshAccessToken(apiBase: string): Promise<string | null> {
         if (body.data.refresh_token) {
           localStorage.setItem('refresh_token', body.data.refresh_token)
         }
+        // 绕过 store setter 的直写必须通知版本号，否则 store 里的 token 视图不更新
+        bumpTokenEpoch()
         return body.data.access_token as string
       }
       return null
@@ -93,10 +124,10 @@ export function createRequest(apiBase: string) {
       }
       return data
     },
-    async (error: AxiosError<{ message?: string; detail?: string }>) => {
+    async (error: AxiosError<ErrorBody>) => {
       if (error.response) {
         const { status, data } = error.response
-        const msg = data?.message || data?.detail || '请求失败'
+        const msg = extractErrorMsg(data)
         const cfg = error.config as (AxiosRequestConfig & { _retried?: boolean }) | undefined
 
         if (status === 401) {
@@ -132,6 +163,7 @@ export function createRequest(apiBase: string) {
             if (failedToken) markTokenRejected(failedToken) // 阻断门户循环灌入死 token（防闪屏）
             localStorage.removeItem('access_token')
             localStorage.removeItem('refresh_token')
+            bumpTokenEpoch()
 
             if (window.opener) {
               // ---- 第三层：门户子窗口救援 ----
@@ -165,6 +197,7 @@ export function createRequest(apiBase: string) {
             }
             localStorage.removeItem('access_token')
             localStorage.removeItem('refresh_token')
+            bumpTokenEpoch()
             if (window.opener) {
               // 门户打开的子窗口：不整页跳转——路由守卫正在等待门户重发 SSO，
               // 只清 token，由守卫决定恢复（重注入）或跳门户登录页
@@ -179,7 +212,8 @@ export function createRequest(apiBase: string) {
             }
           }
         } else if (status === 403) {
-          ElMessage.error('权限不足')
+          // UACA-012：403 有两类——权限不足 / 密码已过期，后端 message 才区分得开
+          ElMessage.error(data?.message || '权限不足')
         } else if (status >= 500) {
           ElMessage.error('服务器异常，请稍后重试')
         } else {

@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from ywjg_common import migration
 from ywjg_common.audit_context import add_audit_middleware
+from ywjg_common.security_headers import add_security_headers
 
 from .api.v1 import router as v1_router
 from .config import get_settings
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
     )
 
     add_audit_middleware(app)
+    add_security_headers(app)
 
     register_exception_handlers(app)
     app.include_router(v1_router)

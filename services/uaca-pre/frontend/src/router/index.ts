@@ -33,6 +33,16 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '角色管理', icon: 'Setting', perm: 'system:role:manage' },
       },
       {
+        /**
+         * UACA-012：密码过期时的强制落地页（共享守卫按 router.hasRoute 识别，
+         * 其它服务未注册该路由即不受影响）。不挂 icon → 不进菜单。
+         */
+        path: 'change-password',
+        name: 'ChangePassword',
+        component: () => import('@/views/ChangePassword.vue'),
+        meta: { title: '修改密码' },
+      },
+      {
         path: 'dicts',
         name: 'DictManagement',
         component: () => import('@/views/DictManagement.vue'),

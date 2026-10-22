@@ -16,6 +16,7 @@ from ywjg_common.audit_context import (
 from ..config import get_settings
 from ..core.exceptions import AuthError, ValidationError
 from ..core.security import (
+    burn_password_verify,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -99,22 +100,18 @@ async def login(req: LoginRequest) -> dict:
         req.username,
     )
 
-    # 2. 用户不存在：统一返回"用户名或密码错误"（避免账户枚举）
+    # 2. 用户不存在/已删除：统一返回"用户名或密码错误"（避免账户枚举）。
+    #    UACA-022：该分支必须先烧一次同成本 bcrypt 再返回，否则 ~1.4ms vs ~385ms
+    #    的耗时差本身就是用户名枚举 oracle；同时补一条 LOGIN_FAIL 审计，
+    #    未在册用户名的爆破尝试也能留痕（user_id=0）
     if row is None or row["is_deleted"]:
+        burn_password_verify(req.password)
+        await _audit_login(False, None, req.username[:64], None, "用户名或密码错误")
         raise AuthError("用户名或密码错误")
 
-    # 3. 账户状态校验
-    if row["status"] != 1:
-        raise AuthError("账户已被禁用，请联系管理员")
-
-    # 4. 锁定校验
-    fail_count = row["login_fail_count"] or 0
-    locked_until = row["locked_until"]
-    if locked_until is not None and locked_until > _db_now_naive():
-        raise AuthError(f"账户已锁定，请于 {locked_until.strftime('%H:%M')} 后重试")
-
-    # 5. 密码校验（UACA-007：失败计数原子自增，先自增后读判定，杜绝读-改-写竞态；
-    #    借用户变量确定阈值判断使用的正是本次自增后的计数，避免提前一次锁定）
+    # 3. 密码校验（UACA-007：失败计数原子自增，先自增后读判定，杜绝读-改-写竞态；
+    #    借用户变量确定阈值判断使用的正是本次自增后的计数，避免提前一次锁定。
+    #    UACA-022：状态/锁定判定后置于本步之后，禁用与锁定文案只暴露给已掌握密码者）
     if not verify_password(req.password, row["password_hash"]):
         settings_ = settings
         await db.execute(
@@ -140,7 +137,16 @@ async def login(req: LoginRequest) -> dict:
             f"用户名或密码错误，剩余尝试 {settings.login_max_fail - fail_now} 次"
         )
 
-    # 6. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户；
+    # 4. 账户状态/锁定校验（密码正确后才给出专属文案；锁定不回显解锁时间点）
+    if row["status"] != 1:
+        await _audit_login(False, row["id"], row["username"], row["role_code"], "账户已禁用")
+        raise AuthError("账户已被禁用，请联系管理员")
+    locked_until = row["locked_until"]
+    if locked_until is not None and locked_until > _db_now_naive():
+        await _audit_login(False, row["id"], row["username"], row["role_code"], "账户已锁定")
+        raise AuthError("账户已锁定，请稍后重试")
+
+    # 5. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户；
     #    心跳类 UPDATE 不再产生全行审计，登录审计由 _audit_login 精简落库）
     async with db.transaction() as conn:
         # 登录请求尚无 Bearer token，中间件取不到角色 → 用 DB 查出的 role_code 覆盖
@@ -155,7 +161,7 @@ async def login(req: LoginRequest) -> dict:
             row["id"],
         )
 
-    # 7. 生成双令牌（携带 org_id 与令牌世代 epoch，UACA-006 吊销链）
+    # 6. 生成双令牌（携带 org_id 与令牌世代 epoch，UACA-006 吊销链）
     epoch = await _current_epoch(row["id"])
     access_token, access_jti, access_expire = create_access_token(
         user_id=row["id"],
@@ -167,7 +173,7 @@ async def login(req: LoginRequest) -> dict:
         user_id=row["id"], username=row["username"]
     )
 
-    # 8. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
+    # 7. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
     #    epoch 为用户令牌世代：改密/重置密码会 bump（rt-epoch:{uid}），旧 token 随即吊销
     await redis_client.set(
         f"{RT_KEY_PREFIX}{refresh_jti}",
@@ -175,7 +181,7 @@ async def login(req: LoginRequest) -> dict:
         expire=refresh_expire,
     )
 
-    # 9. 构造用户信息（含 org_id）
+    # 8. 构造用户信息（含 org_id）
     user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构名称
     if row.get("org_id"):
