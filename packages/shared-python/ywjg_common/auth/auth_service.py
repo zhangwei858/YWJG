@@ -73,27 +73,29 @@ async def login(req: LoginRequest) -> dict:
     if locked_until is not None and locked_until > _db_now_naive():
         raise AuthError(f"账户已锁定，请于 {locked_until.strftime('%H:%M')} 后重试")
 
-    # 5. 密码校验：失败计数 +1，达到阈值锁定（与 uaca-pre 同一套 sys_user 锁定策略）
+    # 5. 密码校验：失败计数原子 +1，达到阈值锁定（与 uaca-pre 同一套 sys_user 锁定策略）
+    #    SHR-004：先读后写会丢并发计数，必须单条语句原子自增
     settings = get_settings()
     if not verify_password(req.password, row["password_hash"]):
-        new_fail = (row["login_fail_count"] or 0) + 1
-        if new_fail >= settings.login_max_fail:
-            await db.execute(
-                f"""
-                UPDATE `public`.`sys_user`
-                SET login_fail_count = $2, locked_until = DATE_ADD(NOW(), INTERVAL {settings.login_lock_minutes} MINUTE)
-                WHERE id = $1
-                """,
-                row["id"],
-                new_fail,
-            )
-            raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
+        # 注意 SET 求值自左向右：必须先写 locked_until（读取自增前旧值），再自增计数，
+        # 否则 IF(login_fail_count + 1 >= N) 读到的是已自增后的新值，提早一次触发锁定
         await db.execute(
-            "UPDATE `public`.`sys_user` SET login_fail_count = $2 WHERE id = $1",
+            f"""
+            UPDATE `public`.`sys_user`
+            SET locked_until = IF(login_fail_count + 1 >= {settings.login_max_fail},
+                                  DATE_ADD(NOW(), INTERVAL {settings.login_lock_minutes} MINUTE), locked_until),
+                login_fail_count = login_fail_count + 1
+            WHERE id = $1
+            """,
             row["id"],
-            new_fail,
         )
-        raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_fail} 次")
+        # 原子自增后回读真实计数（其他并发请求可能已把计数推得更高）
+        new_count = await db.fetchval(
+            "SELECT login_fail_count FROM `public`.`sys_user` WHERE id = $1", row["id"]
+        )
+        if (new_count or 0) >= settings.login_max_fail:
+            raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
+        raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_count} 次")
 
     # 6. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户）
     async with db.transaction() as conn:
@@ -174,7 +176,9 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("令牌类型错误")
 
     jti = payload.get("jti")
-    stored = await redis_client.get(f"{RT_KEY_PREFIX}{jti}")
+    # SHR-003：原子消费（GETDEL 语义）——校验+删除一步完成，
+    # 同一 RT 并发刷新只有一个请求能胜出，其余一律 401（原 GET→DEL 两步存在 TOCTOU 竞态）
+    stored = await redis_client.consume(f"{RT_KEY_PREFIX}{jti}")
     if stored is None:
         raise AuthError("刷新令牌已失效，请重新登录")
 
@@ -202,11 +206,10 @@ async def refresh(refresh_token: str) -> dict:
         user_id=row["id"], username=row["username"], role_code=row["role_code"]
     )
 
-    # 轮换：旧 refresh token 立即作废，签发新的（防止旧 token 被重放）
+    # 轮换：旧 refresh token 已在上面被原子消费作废，直接签发新的（防止旧 token 被重放）
     new_refresh_token, new_jti, new_expire = create_refresh_token(
         user_id=row["id"], username=row["username"]
     )
-    await redis_client.delete(f"{RT_KEY_PREFIX}{jti}")
     await redis_client.set(
         f"{RT_KEY_PREFIX}{new_jti}",
         f"{row['id']}:{current_epoch}",
@@ -233,7 +236,8 @@ async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None)
             # 即使令牌无效也视为登出成功
             pass
 
-    # Demo 阶段不强制黑名单 access token（生产环境应加入黑名单直至过期）
+    # SHR-002：Access Token jti 写入黑名单（至其自然过期）。
+    # 消费点在各服务 get_current_user 查 `blacklist:{jti}`（由对应服务批次接入校验）。
     if access_jti:
         await redis_client.set(f"blacklist:{access_jti}", "1", expire=1800)
 
@@ -275,5 +279,6 @@ async def get_current_user_info(user_id: int) -> dict:
             user_info.org_level = org_row["org_level"]
             user_info.org_type = org_row["org_type"]
             user_info.org_bed_count = org_row["bed_count"]
-            user_info.org_logo_url = org_row["org_logo_url"]
+            # SHR-001：SELECT 列名为 logo_url（原 org_logo_url 取错列名 → 有机构必 500）
+            user_info.org_logo_url = org_row["logo_url"]
     return user_info.model_dump()

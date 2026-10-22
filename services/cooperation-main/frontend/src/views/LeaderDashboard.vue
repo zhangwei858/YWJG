@@ -24,11 +24,15 @@
           <div class="kpi-icon" :style="{ background: card.iconBg, color: card.iconColor }">
             <component :is="card.icon" :size="15" />
           </div>
-          <span v-if="card.trend" class="kpi-trend" :class="card.trendDir">{{ card.trend }}</span>
         </div>
-        <div class="kpi-value">{{ card.value }}<span class="kpi-unit">{{ card.suffix }}</span></div>
+        <div class="kpi-value" :class="{ 'kpi-pending': card.value === null }">
+          <template v-if="card.value !== null">
+            {{ kpiDisplay(card) }}<span class="kpi-unit">{{ card.suffix }}</span>
+          </template>
+          <template v-else>—<span class="kpi-unit">数据建设中</span></template>
+        </div>
         <div class="kpi-label">{{ card.label }}</div>
-        <div v-if="card.progress !== false" class="kpi-bar-wrap">
+        <div v-if="card.progress !== false && card.value !== null" class="kpi-bar-wrap">
           <el-progress :percent="card.percent" :show-text="false" :stroke-width="3"
             :color="card.strokeColor" :track-color="'#f1f5f9'" style="border-radius:99px" />
         </div>
@@ -102,10 +106,10 @@
         <div class="panel-head"><span class="panel-head-line"></span><span class="panel-head-title">待办事项</span></div>
         <div class="todo-list" v-loading="todoLoading" element-loading-background="rgba(248,250,252,0.6)">
           <div v-if="pendingTasks.length === 0" class="empty">暂无待办事项</div>
-          <div v-for="task in pendingTasks" :key="task.id" class="todo-item">
-            <el-tag :type="task.severity" size="small" effect="dark">{{ task.severityLabel }}</el-tag>
+          <div v-for="task in pendingTasks" :key="`${task.task_type}-${task.task_id}`" class="todo-item">
+            <el-tag :type="PRIORITY_TAG[task.priority]?.type ?? 'info'" size="small" effect="dark">{{ PRIORITY_TAG[task.priority]?.label ?? '提醒' }}</el-tag>
             <span class="todo-title">{{ task.title }}</span>
-            <span class="todo-time">{{ task.time }}</span>
+            <span class="todo-time">{{ taskTime(task) }}</span>
           </div>
         </div>
       </div>
@@ -129,7 +133,7 @@
         </div>
         <div class="feed-list" :class="'feed-' + feedLayout">
           <div v-for="a in latestAlerts" :key="a.alert_id" class="feed-item" tabindex="0" :aria-label="`${a.title}，${a.dept_name}，${a.created_at}`">
-            <span class="feed-tri" :style="{ borderLeftColor: a.severity === 'urgent' ? '#ef4444' : a.severity === 'warning' ? '#f59e0b' : '#3b82f6' }"></span>
+            <span class="feed-tri" :style="{ borderLeftColor: a.severity === 'urgent' || a.severity === 'expired' ? '#ef4444' : a.severity === 'warning' ? '#f59e0b' : '#3b82f6' }"></span>
             <div class="feed-body">
               <div class="feed-title">{{ a.title }}</div>
               <div class="feed-meta">{{ a.dept_name || '全院' }} · {{ a.created_at?.slice(0, 16) }}</div>
@@ -160,7 +164,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
-import { getLeaderDashboard, getAlerts, type LeaderDashboard, type CredentialAlerts } from '@/api/dashboard'
+import { getLeaderDashboard, getAlerts, getPendingTasks, type LeaderDashboard, type CredentialAlerts, type PendingTask } from '@/api/dashboard'
 import ChartCard from '@/components/chart/ChartCard.vue'
 import { Warning, TrendCharts, DataAnalysis, DocumentChecked, FirstAidKit, Check } from '@element-plus/icons-vue'
 
@@ -171,27 +175,48 @@ const deptRanking = ref<any[]>([])
 const coreTrendData = ref<any>({ months: [], series: [] })
 
 const statCards = computed(() => [
-  { label:'核心制度执行率', value: Math.round((kpi.value.credential_compliance_rate ?? 0) * 10) / 10, suffix:'%', icon:DocumentChecked,
-    accentClass:'accent-blue', iconBg:'rgba(59,130,246,.08)', iconColor:'#3b82f6', trend:'+'+((kpi.value.credential_compliance_rate ?? 0) > 97 ? '0.5' : '0'), trendDir:'up' as const, progress:true, percent:Math.round(kpi.value.credential_compliance_rate ?? 0), strokeColor:'#3b82f6' },
-  { label:'病历甲级率', value:94.5, suffix:'%', icon:Check,
-    accentClass:'accent-green', iconBg:'rgba(16,185,129,.08)', iconColor:'#10b981', trend:'+1.2%', trendDir:'up' as const, progress:true, percent:94, strokeColor:'#10b981' },
-  { label:'手术安全核查率', value:97.2, suffix:'%', icon:FirstAidKit,
-    accentClass:'accent-amber', iconBg:'rgba(245,158,11,.08)', iconColor:'#f59e0b', trend:'+0.3%', trendDir:'up' as const, progress:true, percent:97, strokeColor:'#f59e0b' },
-  { label:'指标达标率', value:88.6, suffix:'%', icon:TrendCharts,
-    accentClass:'accent-purple', iconBg:'rgba(139,92,246,.08)', iconColor:'#8b5cf6', trend:'-0.8%', trendDir:'down' as const, progress:false },
+  { label:'资质合规率', value: kpi.value.credential_compliance_rate ?? null, suffix:'%', icon:DocumentChecked,
+    accentClass:'accent-blue', iconBg:'rgba(59,130,246,.08)', iconColor:'#3b82f6', progress:true, percent:Math.round(kpi.value.credential_compliance_rate ?? 0), strokeColor:'#3b82f6' },
+  { label:'病历甲级率', value: null, suffix:'', icon:Check,
+    accentClass:'accent-green', iconBg:'rgba(16,185,129,.08)', iconColor:'#10b981', progress:false },
+  { label:'手术安全核查率', value: null, suffix:'', icon:FirstAidKit,
+    accentClass:'accent-amber', iconBg:'rgba(245,158,11,.08)', iconColor:'#f59e0b', progress:false },
+  { label:'指标达标率', value: null, suffix:'', icon:TrendCharts,
+    accentClass:'accent-purple', iconBg:'rgba(139,92,246,.08)', iconColor:'#8b5cf6', progress:false },
   { label:'待处理预警', value: credentialAlerts.value.urgent + credentialAlerts.value.warning, suffix:'条', icon:Warning,
     accentClass:'accent-red', iconBg:'rgba(239,68,68,.08)', iconColor:'#ef4444', progress:false },
-  { label:'不合理用药率', value:3.2, suffix:'%', icon:DataAnalysis,
-    accentClass:'accent-cyan', iconBg:'rgba(6,182,212,.08)', iconColor:'#06b6d4', progress:true, percent:3, strokeColor:'#06b6d4' },
+  { label:'不合理用药率', value: null, suffix:'', icon:DataAnalysis,
+    accentClass:'accent-cyan', iconBg:'rgba(6,182,212,.08)', iconColor:'#06b6d4', progress:false },
 ])
 
-// ===== 待办 =====
-const pendingTasks = ref([
-  { id:1, severity:'danger' as const, severityLabel:'紧急',  title:'资质到期预警：3名医师即将到期', time:'10分钟前' },
-  { id:2, severity:'warning' as const, severityLabel:'警告', title:'督导检查：心血管内科整改复核', time:'1小时前' },
-  { id:3, severity:'info' as const,  severityLabel:'提醒', title:'不良事件：骨科报告需调查',      time:'2小时前' },
-  { id:4, severity:'info' as const,  severityLabel:'提醒', title:'会诊申请：神经内科会诊待审批',  time:'3小时前' },
-])
+// CM-007 / CM-008: 驾驶舱只展示真实接口口径；无对应口径的 KPI 以"—"占位，禁止编造数值
+function kpiDisplay(card: { value: number | null }): string {
+  if (card.value === null || card.value === undefined || Number.isNaN(card.value)) return '—'
+  return (Math.round(card.value * 10) / 10).toString()
+}
+
+// ===== 待办（CM-007：接 /dashboard/pending-tasks 真实接口，不再展示 mock）=====
+const pendingTasks = ref<PendingTask[]>([])
+const PRIORITY_TAG: Record<string, { type: 'danger' | 'warning' | 'info' | 'success'; label: string }> = {
+  urgent: { type: 'danger', label: '紧急' },
+  high: { type: 'danger', label: '紧急' },
+  warning: { type: 'warning', label: '警告' },
+  info: { type: 'info', label: '提醒' },
+}
+function taskTime(t: PendingTask): string {
+  return t.created_at ? t.created_at.slice(0, 16).replace('T', ' ') : ''
+}
+
+async function loadTasks() {
+  try {
+    const res: any = await getPendingTasks({ limit: 8 })
+    pendingTasks.value = Array.isArray(res) ? res : (res?.data ?? [])
+  } catch {
+    pendingTasks.value = []
+  } finally {
+    todoLoading.value = false
+  }
+}
 
 // ===== 最新预警 =====
 const latestAlerts = ref<any[]>([])
@@ -223,7 +248,10 @@ async function loadData() {
     coreTrendData.value = res.core_system_trend
     renderIncidentChart(res.incident_trend || [])
     renderCoreTrendChart(res.core_system_trend)
-  } catch {} finally { loading.value = false; todoLoading.value = false }
+  } catch {} finally {
+    loading.value = false
+    loadTasks()  // CM-007: 待办单独接真实接口
+  }
 }
 
 async function loadAlerts() {
@@ -231,16 +259,14 @@ async function loadAlerts() {
     const res: any = await getAlerts({ limit: 8 })
     latestAlerts.value = (res.data || res) || []
   } catch {
-    latestAlerts.value = [
-      { alert_id:1, alert_type:'credential', title:'医师资质即将到期', detail:'3名医师资质30天内到期', severity:'urgent', dept_name:'心内科', created_at:'2026-08-12T10:00:00Z' },
-      { alert_id:2, alert_type:'quality',    title:'病历质量预警',     detail:'昨日出院病历甲级率低于90%', severity:'warning', dept_name:'骨科', created_at:'2026-08-12T08:30:00Z' },
-      { alert_id:3, alert_type:'drug',       title:'不合理用药提醒',   detail:'抗菌药物使用强度超标', severity:'notice',  dept_name:'呼吸科', created_at:'2026-08-11T16:00:00Z' },
-    ]
+    // CM-007: 接口失败走空态，不再填充 mock 预警
+    latestAlerts.value = []
   }
 }
 
 function renderIncidentChart(trend: Array<{ month:string; count:number; severe_count:number }>) {
-  const months = trend.map((t: any) => t.month) || ['1月','2月','3月','4月','5月','6月']
+  // CM-007: 仅使用真实数据月份，空数据即空轴，不编造月份轴
+  const months = trend.map((t: any) => t.month)
   incidentChartOption.value = {
     tooltip: { trigger: 'axis' },
     legend: { data: ['总数','严重'], right: 12, top: 4, textStyle: { fontSize: 11, color: '#94a3b8' } },
@@ -256,7 +282,8 @@ function renderIncidentChart(trend: Array<{ month:string; count:number; severe_c
 }
 
 function renderCoreTrendChart(data: any) {
-  const months = data?.months || ['1月','2月','3月','4月','5月','6月']
+  // CM-007: 无数据即空轴，不编造月份
+  const months = data?.months || []
   const colors = ['#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4']
   const series = (data?.series || []).map((s:any, i:number) => ({
     name: s.check_type_name, type:'line', data: s.points.map((p:any)=>p.count),
@@ -275,59 +302,32 @@ function renderCoreTrendChart(data: any) {
 }
 
 function renderTrendChart() {
+  // CM-007: "资质合规率/督导合格率"历史趋势无后端口径，展示空态而非硬编码曲线
   trendChartOption.value = {
-    tooltip:{ trigger:'axis' },
-    legend:{ data:['资质合规率','督导合格率'], right:12, top:4, textStyle:{ fontSize:11, color:'#94a3b8' } },
-    grid:{ left:12, right:12, bottom:24, top:36, containLabel:true },
-    xAxis:{ type:'category', data:['1月','2月','3月','4月','5月','6月'], axisLine:{ lineStyle:{ color:'#e2e8f0' } }, axisLabel:{ color:'#94a3b8', fontSize:11 } },
-    yAxis:{ type:'value', splitLine:{ lineStyle:{ color:'#f1f5f9' } }, axisLabel:{ color:'#94a3b8' } },
-    series:[
-      { name:'资质合规率', type:'line', smooth:true, data:[96.2,96.8,97.1,97.5,97.3,97.8], itemStyle:{ color:'#3b82f6' }, lineStyle:{ width:2 }, areaStyle:{ color:'rgba(59,130,246,.06)' } },
-      { name:'督导合格率', type:'line', smooth:true, data:[91.5,92.3,93.0,93.8,94.0,94.2], itemStyle:{ color:'#8b5cf6' }, lineStyle:{ width:2 }, areaStyle:{ color:'rgba(139,92,246,.06)' } },
-    ],
+    title: {
+      text: '数据建设中\n（历史趋势口径暂未接入）',
+      left: 'center', top: 'middle',
+      textStyle: { color: '#94a3b8', fontSize: 13, fontWeight: 500, lineHeight: 22 },
+    },
   }
   trendLoaded.value = true
 }
 
-function initPieCharts() {
-  const pieCommon = { tooltip:{ trigger:'item', formatter:'{b}: {c} ({d}%)' }, legend:{ bottom:4, textStyle:{ fontSize:11, color:'#94a3b8' } }, itemStyle:{ borderRadius:5, borderColor:'#fff', borderWidth:2 } }
+// 占位空态：对应指标暂无后端口径（CM-007：禁止编造数据）
+function noDataOption() {
+  return {
+    title: {
+      text: '数据建设中\n（指标口径暂未接入）',
+      left: 'center', top: 'middle',
+      textStyle: { color: '#94a3b8', fontSize: 13, fontWeight: 500, lineHeight: 22 },
+    },
+  }
+}
 
-  coreSystemPieOption.value = {
-    ...pieCommon,
-    series:[{ type:'pie', radius:['40%','66%'], center:['50%','48%'],
-      label:{ show:false }, emphasis:{ label:{ show:true, fontSize:13, fontWeight:'bold' } },
-      data:[
-        { name:'执行中', value:78, itemStyle:{ color:'#10b981' } },
-        { name:'待落实', value:15, itemStyle:{ color:'#f59e0b' } },
-        { name:'不合规', value:7,  itemStyle:{ color:'#ef4444' } },
-      ],
-    }],
-  }
-  safetyCheckPieOption.value = {
-    ...pieCommon,
-    series:[{ type:'pie', radius:['40%','66%'], center:['50%','48%'],
-      label:{ show:false },
-      data:[
-        { name:'已核查', value:94, itemStyle:{ color:'#10b981' } },
-        { name:'未完成', value:6,  itemStyle:{ color:'#ef4444' } },
-      ],
-    }],
-  }
-  recordGradeBarOption.value = {
-    tooltip:{ trigger:'axis', axisPointer:{ type:'shadow' } },
-    grid:{ left:12, right:12, bottom:24, top:12, containLabel:true },
-    xAxis:{ type:'category', data:['甲级','乙级','丙级'], axisLabel:{ color:'#94a3b8' } },
-    yAxis:{ type:'value', splitLine:{ lineStyle:{ color:'#f1f5f9' } }, axisLabel:{ color:'#94a3b8' } },
-    series:[{
-      type:'bar', barWidth:'42%',
-      data:[
-        { value:856, itemStyle:{ color:{ type:'linear', x:0,y:0,x2:0,y2:1, colorStops:[{offset:0,color:'#34d399'},{offset:1,color:'#10b981'}] }, borderRadius:[4,4,0,0] }},
-        { value:112, itemStyle:{ color:{ type:'linear', x:0,y:0,x2:0,y2:1, colorStops:[{offset:0,color:'#fbbf24'},{offset:1,color:'#f59e0b'}] }, borderRadius:[4,4,0,0] }},
-        { value:18,  itemStyle:{ color:{ type:'linear', x:0,y:0,x2:0,y2:1, colorStops:[{offset:0,color:'#f87171'},{offset:1,color:'#ef4444'}] }, borderRadius:[4,4,0,0] }},
-      ],
-      label:{ show:true, position:'top', formatter:'{c}', fontSize:11, color:'#94a3b8' },
-    }],
-  }
+function initPieCharts() {
+  coreSystemPieOption.value = noDataOption()
+  safetyCheckPieOption.value = noDataOption()
+  recordGradeBarOption.value = noDataOption()
 }
 
 function updateTime() {

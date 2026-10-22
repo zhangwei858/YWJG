@@ -81,7 +81,8 @@
           <template #default="{ row }">
             <el-button size="small" type="primary" link @click="viewDetail(row)">详情</el-button>
             <el-button v-if="row.status === 0" size="small" type="warning" link @click="openInvestigate(row)">调查</el-button>
-            <el-button v-if="row.status === 1" size="small" type="success" link @click="openRectify(row)">整改</el-button>
+            <el-button v-if="row.status === 1" size="small" type="success" link @click="onDispatch(row)">派发整改</el-button>
+            <el-button v-if="row.status === 2" size="small" type="success" link @click="openRectify(row)">提交整改</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -197,13 +198,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, type FormInstance } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import {
   getIncidents,
   reportIncident,
   getIncident,
   investigateIncident,
+  dispatchIncident,
   rectifyIncident,
   getIncidentStatistics,
   type Incident,
@@ -382,6 +384,17 @@ function openRectify(row: Incident) {
   rectifyDialog.incidentId = row.id
   rectifyDialog.form = { rectification_plan: '' }
   rectifyDialog.visible = true
+}
+
+// 派发整改：调查中(1) → 待整改(2)
+async function onDispatch(row: Incident) {
+  try {
+    await ElMessageBox.confirm('确认将该事件派发整改？派发后责任科室进入待整改状态。', '提示', { type: 'info' })
+    await dispatchIncident(row.id, {})
+    ElMessage.success('整改已派发')
+    loadList()
+    loadStatistics()
+  } catch { /* 用户取消 */ }
 }
 async function submitRectify() {
   if (!rectifyDialog.form.rectification_plan) {

@@ -150,13 +150,18 @@ def create_refresh_token(user_id: int, username: str) -> tuple[str, str, int]:
 
 
 def decode_token(token: str) -> dict[str, Any]:
-    """解码并验证 JWT。验证失败抛 jwt.PyJWTError。"""
+    """解码并验证 JWT。验证失败抛 jwt.PyJWTError。
+
+    SHR-015：PyJWT 默认"有 exp 才校验"，缺失即跳过——未传 require 时任何
+    内部组件/泄漏密钥可签出永不过期的 token。这里强制要求全部核心声明存在。
+    """
     settings = get_settings()
     return jwt.decode(
         token,
         settings.jwt_verify_key,
         algorithms=[settings.jwt_algorithm],
         issuer=settings.jwt_issuer,
+        options={"require": ["exp", "iat", "sub", "type", "jti"]},
     )
 
 

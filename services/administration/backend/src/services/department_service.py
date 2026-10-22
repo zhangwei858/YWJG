@@ -75,6 +75,22 @@ async def update_department(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "department")
+        # 环防（ADMIN-021）：新父科室不能是当前科室的后代，沿 parent 链上溯校验
+        if req.parent_id is not None and req.parent_id != 0:
+            cursor = req.parent_id
+            seen: set[int] = set()
+            while cursor is not None and cursor > 0:
+                if cursor in seen:
+                    break  # 库内已有环，止于重复点
+                seen.add(cursor)
+                if cursor == dept_id:
+                    raise ValidationError(
+                        "不能将科室移动到其子科室之下：会形成循环引用（环上科室将从树中消失）"
+                    )
+                cursor = await conn.fetchval(
+                    "SELECT parent_id FROM `public`.`department` WHERE id = $1 AND is_deleted = 0",
+                    cursor,
+                )
         result = await conn.execute(
             sql.DEPARTMENT_UPDATE,
             dept_id, req.dept_name, req.parent_id, req.category,

@@ -174,6 +174,10 @@ export function investigateIncident(incidentId: number, data: {
   return request.post(`/incidents/${incidentId}/investigate`, data)
 }
 
+export function dispatchIncident(incidentId: number, data: { rectification_plan?: string }) {
+  return request.post(`/incidents/${incidentId}/dispatch`, data)
+}
+
 export function rectifyIncident(incidentId: number, data: { rectification_plan: string }) {
   return request.post(`/incidents/${incidentId}/rectify`, data)
 }

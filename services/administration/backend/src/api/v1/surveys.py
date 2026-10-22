@@ -56,6 +56,16 @@ async def get_survey(
     return success(result)
 
 
+@router.post("/{survey_id}/publish")
+async def publish_survey(
+    survey_id: int,
+    user: CurrentUser = Depends(require_permission("survey:create")),
+):
+    """发布问卷（草稿 → 进行中），发布后答卷方可提交。"""
+    result = await survey_service.publish_survey(survey_id, user.user_id)
+    return success(result, "问卷已发布")
+
+
 @router.delete("/{survey_id}")
 async def delete_survey(
     survey_id: int,

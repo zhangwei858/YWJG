@@ -47,7 +47,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { listRoles, getRole, updateRolePermissions, type Role } from '@/api/role'
+import { listRoles, getRole, updateRolePermissions, listPermissions, type Role } from '@/api/role'
 
 const loading = ref(false)
 const tableData = ref<Role[]>([])
@@ -76,8 +76,14 @@ async function loadData() {
 async function handleEditPerms(role: Role) {
   currentRole.value = role
   const detail = await getRole(role.id)
-  allPerms.value = detail.permissions
-  selectedPerms.value = detail.permissions.map((p: any) => p.perm_code)
+  // UACA-025：穿梭框左侧使用全量权限清单，右侧默认值来自角色已分配权限
+  try {
+    const all = await listPermissions()
+    allPerms.value = all || []
+  } catch {
+    allPerms.value = detail.permissions || []
+  }
+  selectedPerms.value = (detail.permissions || []).map((p: any) => p.perm_code)
   permDialog.value = true
 }
 

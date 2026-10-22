@@ -11,6 +11,7 @@ from typing import Any, Optional
 from ..core.exceptions import NotFoundError, ValidationError
 from ..database import db
 from ..schemas.quality import (
+    IncidentDispatch,
     IncidentInvestigate,
     IncidentQuery,
     IncidentRectify,
@@ -213,6 +214,32 @@ async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int) 
     return {"incident_id": incident_id, "status": 1, "status_name": "调查中"}
 
 
+async def dispatch(incident_id: int, req: IncidentDispatch, user_id: int) -> dict:
+    """派发整改：调查中(1) → 待整改(2)（ADMIN-014：避免 1 直达 3，状态 2 从此可达）。"""
+    incident = await db.fetchrow(
+        "SELECT id, status FROM t_admin_incident WHERE id = $1 AND is_deleted = 0",
+        incident_id,
+    )
+    if not incident:
+        raise NotFoundError("事件不存在")
+    if incident["status"] != 1:
+        raise ValidationError("仅调查中的事件可以派发整改")
+
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "incident")
+        await conn.execute(
+            """
+            UPDATE t_admin_incident
+            SET status = 2, rectification_plan = COALESCE($2, rectification_plan),
+                updated_by = $3, updated_at = NOW()
+            WHERE id = $1
+            """,
+            incident_id, req.rectification_plan, user_id,
+        )
+    logger.info("不良事件派发整改: id=%s operator=%s", incident_id, user_id)
+    return {"incident_id": incident_id, "status": 2, "status_name": "待整改"}
+
+
 async def rectify(incident_id: int, req: IncidentRectify, user_id: int) -> dict:
     """提交整改。"""
     incident = await db.fetchrow(
@@ -221,8 +248,9 @@ async def rectify(incident_id: int, req: IncidentRectify, user_id: int) -> dict:
     )
     if not incident:
         raise NotFoundError("事件不存在")
-    if incident["status"] not in (1, 2):
-        raise ValidationError("该事件状态不允许提交整改")
+    # 状态机（ADMIN-014）：只有"待整改(2)"才能提交整改完结
+    if incident["status"] != 2:
+        raise ValidationError("该事件状态不允许提交整改（需先派发整改进入待整改状态）")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "incident")

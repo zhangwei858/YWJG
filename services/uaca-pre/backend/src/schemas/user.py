@@ -20,6 +20,7 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8, max_length=64)
     id_card: Optional[str] = Field(None, max_length=18)
+    org_id: Optional[int] = Field(None, description="所属机构ID，缺省继承操作人机构")
 
 
 class UserUpdate(BaseModel):
@@ -32,7 +33,7 @@ class UserUpdate(BaseModel):
 
 
 class UserStatusChange(BaseModel):
-    status: int = Field(..., ge=0, le=2, description="1=启用 0=禁用 2=锁定")
+    status: int = Field(..., ge=0, le=1, description="1=启用 0=禁用（锁定由系统按失败次数自动管理）")
 
 
 class UserOut(BaseModel):

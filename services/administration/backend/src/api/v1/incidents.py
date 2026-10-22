@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
 from ...schemas.quality import (
+    IncidentDispatch,
     IncidentInvestigate,
     IncidentQuery,
     IncidentRectify,
@@ -91,12 +92,23 @@ async def investigate(
     return success(result, "调查已启动")
 
 
+@router.post("/{incident_id}/dispatch")
+async def dispatch(
+    incident_id: int,
+    req: IncidentDispatch,
+    user: CurrentUser = Depends(require_permission("incident:investigate")),
+):
+    """派发整改：调查中(1) → 待整改(2)。只有待整改状态才能提交整改完结。"""
+    result = await incident_service.dispatch(incident_id, req, user.user_id)
+    return success(result, "整改已派发")
+
+
 @router.post("/{incident_id}/rectify")
 async def rectify(
     incident_id: int,
     req: IncidentRectify,
     user: CurrentUser = Depends(require_permission("incident:rectify")),
 ):
-    """提交整改。"""
+    """提交整改（仅待整改状态；状态机 ADMIN-014）。"""
     result = await incident_service.rectify(incident_id, req, user.user_id)
     return success(result, "整改已提交")

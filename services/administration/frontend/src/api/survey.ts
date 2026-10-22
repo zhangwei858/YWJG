@@ -108,6 +108,11 @@ export function deleteSurvey(id: number) {
   return request.delete(`/surveys/${id}`)
 }
 
+/** 发布问卷（草稿 → 进行中） */
+export function publishSurvey(id: number) {
+  return request.post<{ survey_id: number; status: number; status_name: string }>(`/surveys/${id}/publish`)
+}
+
 /** 提交答卷 */
 export function submitResponse(surveyId: number, data: SubmitAnswerData) {
   return request.post(`/surveys/${surveyId}/submit`, data)

@@ -30,6 +30,7 @@ STATUS_MAP = {0: "未开始", 1: "进行中", 2: "已结束"}
 async def create_course(req: CourseCreate, user_id: int) -> dict:
     """创建课程。"""
     async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_train_course")
         new_id = await conn.insert(
             sql.COURSE_INSERT,
             req.course_code, req.course_name, req.course_type, req.description,
@@ -77,6 +78,7 @@ async def update_course(course_id: int, req: CourseUpdate, user_id: int) -> dict
         raise NotFoundError("课程不存在")
 
     async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_train_course")
         await conn.execute(
             sql.COURSE_UPDATE,
             course_id,
@@ -112,7 +114,9 @@ async def delete_course(course_id: int, user_id: int) -> dict:
     if enrollment_count > 0:
         raise ValidationError("该课程有学员报名，无法删除")
 
-    await db.execute(sql.COURSE_DELETE, course_id)
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_train_course")
+        await conn.execute(sql.COURSE_DELETE, course_id)
     logger.info("删除课程: id=%s operator=%s", course_id, user_id)
     return {"id": course_id, "message": "课程已删除"}
 
@@ -120,7 +124,7 @@ async def delete_course(course_id: int, user_id: int) -> dict:
 # =====================================================
 # 题库管理
 # =====================================================
-async def create_question(req: QuestionCreate, course_id: int) -> dict:
+async def create_question(req: QuestionCreate, course_id: int, user_id: int | None = None) -> dict:
     """添加题目到课程。"""
     # 检查课程是否存在
     course = await db.fetchrow(sql.COURSE_GET, course_id)
@@ -128,6 +132,7 @@ async def create_question(req: QuestionCreate, course_id: int) -> dict:
         raise NotFoundError("课程不存在")
 
     async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_train_q")
         new_id = await conn.insert(
             sql.QUESTION_INSERT,
             course_id, req.question_text, req.question_type,
@@ -139,13 +144,14 @@ async def create_question(req: QuestionCreate, course_id: int) -> dict:
     return _format_question(row)
 
 
-async def list_questions(course_id: int, page: int = 1, page_size: int = 50) -> dict:
-    """查询课程题目列表。"""
+async def list_questions(course_id: int, page: int = 1, page_size: int = 50,
+                         include_answer: bool = True) -> dict:
+    """查询课程题目列表（include_answer=False 时剥离答案与解析，防题库泄露 ADMIN-008）。"""
     offset = (page - 1) * page_size
     total = await db.fetchval(sql.QUESTION_COUNT_BY_COURSE, course_id)
     rows = await db.fetch(sql.QUESTION_LIST_BY_COURSE, course_id, page_size, offset)
 
-    items = [_format_question(r) for r in rows]
+    items = [_format_question(r, include_answer=include_answer) for r in rows]
     return {
         "items": items,
         "total": total,
@@ -154,21 +160,22 @@ async def list_questions(course_id: int, page: int = 1, page_size: int = 50) -> 
     }
 
 
-async def get_question(question_id: int) -> dict:
-    """题目详情。"""
+async def get_question(question_id: int, include_answer: bool = True) -> dict:
+    """题目详情（include_answer=False 时剥离答案与解析，防题库泄露 ADMIN-008）。"""
     row = await db.fetchrow(sql.QUESTION_GET, question_id)
     if not row:
         raise NotFoundError("题目不存在")
-    return _format_question(row)
+    return _format_question(row, include_answer=include_answer)
 
 
-async def update_question(question_id: int, req: QuestionUpdate) -> dict:
+async def update_question(question_id: int, req: QuestionUpdate, user_id: int | None = None) -> dict:
     """更新题目。"""
     existing = await db.fetchrow(sql.QUESTION_GET, question_id)
     if not existing:
         raise NotFoundError("题目不存在")
 
     async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "t_admin_train_q")
         await conn.execute(
             sql.QUESTION_UPDATE,
             question_id,
@@ -188,33 +195,54 @@ async def update_question(question_id: int, req: QuestionUpdate) -> dict:
     return _format_question(row)
 
 
-async def delete_question(question_id: int) -> dict:
+async def delete_question(question_id: int, user_id: int | None = None) -> dict:
     """删除题目。"""
     existing = await db.fetchrow(sql.QUESTION_GET, question_id)
     if not existing:
         raise NotFoundError("题目不存在")
 
-    await db.execute(sql.QUESTION_DELETE, question_id)
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id or 0, None, "t_admin_train_q")
+        await conn.execute(sql.QUESTION_DELETE, question_id)
     logger.info("删除题目: id=%s", question_id)
     return {"id": question_id, "message": "题目已删除"}
+
+
+async def get_user_physician(user_id: int) -> int:
+    """按登录用户解析医师档案 id（sys_user.physician_id）。"""
+    physician_id = await db.fetchval(
+        "SELECT physician_id FROM `public`.`sys_user` WHERE id = $1 AND is_deleted = 0",
+        user_id,
+    )
+    return _resolve_physician_id(user_id, physician_id)
 
 
 # =====================================================
 # 考试报名
 # =====================================================
-async def enroll_course(course_id: int, physician_id: int) -> dict:
+async def enroll_course(course_id: int, physician_id: int, user_id: int | None = None) -> dict:
     """报名课程。"""
     # 检查课程是否存在
     course = await db.fetchrow(sql.COURSE_GET, course_id)
     if not course:
         raise NotFoundError("课程不存在")
 
+    # 检查医师是否存在（吞错报名会造成幽灵报名，后续 start/submit 必 404）
+    physician = await db.fetchrow(
+        "SELECT id, name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
+        physician_id,
+    )
+    if not physician:
+        raise ValidationError("医师不存在，无法报名")
+
     # 检查是否已报名
     existing = await db.fetchrow(sql.ENROLLMENT_GET, course_id, physician_id)
     if existing:
         return {"enrollment_id": existing["id"], "message": "已报名"}
 
-    new_id = await db.insert(sql.ENROLLMENT_INSERT, course_id, physician_id)
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id or 0, None, "t_admin_train_enroll")
+        new_id = await conn.insert(sql.ENROLLMENT_INSERT, course_id, physician_id)
     if new_id:
         logger.info("报名课程: enrollment_id=%s course_id=%s physician_id=%s", new_id, course_id, physician_id)
         return {"enrollment_id": new_id, "message": "报名成功"}
@@ -224,6 +252,18 @@ async def enroll_course(course_id: int, physician_id: int) -> dict:
 # =====================================================
 # 考试管理
 # =====================================================
+def _resolve_physician_id(user_id: int, user_physician_id: int | None) -> int:
+    """考试链路的医师身份来源：登录用户 sys_user.physician_id（与报名的 t_admin_physician.id 同一主键空间）。
+
+    ADMIN-009：此前 start/submit 直接拿 sys_user.id 充当 physician_id，报名后考试必 404。
+    """
+    if not user_physician_id:
+        raise ValidationError(
+            "当前账号未关联医师档案，无法参加考试；请先在医师档案中关联账号（sys_user.physician_id）"
+        )
+    return user_physician_id
+
+
 async def start_exam(enrollment_id: int, physician_id: int) -> dict:
     """开始考试，返回题目。"""
     # 检查报名记录
@@ -265,7 +305,8 @@ async def start_exam(enrollment_id: int, physician_id: int) -> dict:
     }
 
 
-async def submit_exam(enrollment_id: int, physician_id: int, req: ExamSubmit) -> dict:
+async def submit_exam(enrollment_id: int, physician_id: int, req: ExamSubmit,
+                      operator_id: int | None = None) -> dict:
     """提交答卷，自动判分。"""
     # 获取报名记录和课程
     enrollment = await db.fetchrow(
@@ -274,6 +315,14 @@ async def submit_exam(enrollment_id: int, physician_id: int, req: ExamSubmit) ->
     )
     if not enrollment:
         raise NotFoundError("报名记录不存在")
+
+    # 防重复刷分（ADMIN-010）：已通过即锁定；未及格允许重考
+    passed_row = await db.fetchrow(
+        "SELECT id FROM t_admin_train_exam WHERE enrollment_id = $1 AND passed = 1 AND is_deleted = 0 LIMIT 1",
+        enrollment_id,
+    )
+    if passed_row:
+        raise ValidationError("该课程考试已通过，不能重复交卷")
 
     # 获取所有题目和答案
     questions = await db.fetch(sql.QUESTION_LIST_BY_COURSE, enrollment["course_id"], 100, 0)
@@ -296,10 +345,12 @@ async def submit_exam(enrollment_id: int, physician_id: int, req: ExamSubmit) ->
 
     # 保存成绩
     now = datetime.now()
-    exam_id = await db.insert(
-        sql.EXAM_INSERT,
-        enrollment_id, score, passed, now, 0,
-    )
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, operator_id or physician_id, None, "t_admin_train_exam")
+        exam_id = await conn.insert(
+            sql.EXAM_INSERT,
+            enrollment_id, score, passed, now, 0,
+        )
 
     logger.info("提交考试: exam_id=%s enrollment_id=%s score=%d passed=%d", exam_id, enrollment_id, score, passed)
     return {
@@ -400,8 +451,9 @@ def _format_course_brief(row) -> dict:
     }
 
 
-def _format_question(row) -> dict:
-    return {
+def _format_question(row, include_answer: bool = True) -> dict:
+    """格式化题目；include_answer=False 时剥离 correct_answer/explanation（ADMIN-008）。"""
+    data = {
         "id": row["id"],
         "course_id": row["course_id"],
         "question_text": row["question_text"],
@@ -411,9 +463,11 @@ def _format_question(row) -> dict:
         "option_b": row["option_b"] or "",
         "option_c": row["option_c"] or "",
         "option_d": row["option_d"] or "",
-        "correct_answer": row["correct_answer"],
-        "explanation": row["explanation"] or "",
         "difficulty": row["difficulty"],
         "sort_order": row["sort_order"],
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
     }
+    if include_answer:
+        data["correct_answer"] = row["correct_answer"]
+        data["explanation"] = row["explanation"] or ""
+    return data

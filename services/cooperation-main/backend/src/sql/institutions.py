@@ -9,7 +9,7 @@ SELECT i.id, i.org_code, i.org_name, i.org_level, i.org_type,
        COUNT(DISTINCT CASE WHEN u.is_deleted = 0 THEN u.id END) AS user_count
 FROM institution i
 LEFT JOIN sys_user u ON u.org_id = i.id AND u.is_deleted = 0
-WHERE i.is_deleted = 0
+WHERE i.is_deleted = 0 AND i.status = 1
 GROUP BY i.id
 ORDER BY i.id
 """
@@ -23,7 +23,8 @@ WHERE id = $1 AND is_deleted = 0
 """
 
 INSTITUTION_EXISTS_BY_CODE = """
-SELECT id FROM institution WHERE org_code = $1 AND is_deleted = 0
+-- CM-005: 库级 UNIQUE 不区分 is_deleted，唯一性校验须含软删除行
+SELECT id, is_deleted FROM institution WHERE org_code = $1
 """
 
 INSTITUTION_INSERT = """

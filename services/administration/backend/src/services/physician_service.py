@@ -154,6 +154,17 @@ async def get_physician_detail(physician_id: int) -> PhysicianDetail:
         for r in edu_rows
     ]
 
+    # 今年职称变更次数（ADMIN-022：此前硬编码 0；口径与列表 SQL 一致）
+    title_change_count = await db.fetchval(
+        """
+        SELECT COUNT(*) FROM t_admin_phys_title_log
+        WHERE physician_id = $1
+          AND YEAR(created_at) = YEAR(CURRENT_DATE)
+          AND is_deleted = 0
+        """,
+        physician_id,
+    )
+
     return PhysicianDetail(
         id=row["id"],
         physician_code=row["physician_code"],
@@ -179,7 +190,7 @@ async def get_physician_detail(physician_id: int) -> PhysicianDetail:
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         education=education,
-        title_change_count_this_year=0,
+        title_change_count_this_year=title_change_count or 0,
     )
 
 
@@ -233,7 +244,7 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
             req.hire_date,
             operator_id,  # created_by
             operator_id,  # updated_by（创建时与 created_by 一致）
-            operator_id,  # org_id（使用操作者的机构）
+            org_id,  # 归属创建人所在机构（ADMIN-002：此前误传 operator_id，把 user_id 写进了 org_id）
         )
         # 写入教育经历
         if req.education:
@@ -251,7 +262,7 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
                 )
 
     logger.info(
-        "医师创建: id=%s code=%s operator=%s", physician_id, code, operator_id
+        "医师创建: id=%s code=%s operator=%s org=%s", physician_id, code, operator_id, org_id
     )
     return await get_physician_detail(physician_id)
 
@@ -321,6 +332,17 @@ async def update_physician(
 async def change_physician_status(
     physician_id: int, req: PhysicianStatusChange, operator_id: int
 ) -> None:
+    # 状态机校验（ADMIN-012）：此前唯一禁转（离职→在职）在存储过程内 SIGNAL 穿透成 500；
+    # 先在服务层给出 422 业务提示，再调用函数执行落库。
+    row = await db.fetchrow(
+        "SELECT id, status FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
+        physician_id,
+    )
+    if not row:
+        raise NotFoundError("医师不存在")
+    if row["status"] == 2 and req.new_status == 1:
+        raise ValidationError("离职医师不可直接变更为在职，请先通过复职流程办理")
+
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         result = await conn.fetchval(
@@ -332,6 +354,15 @@ async def change_physician_status(
         )
     if not result:
         raise ValidationError("状态变更失败")
+
+    # 离职联动：批量吊销该医师全部有效资质（与 credential_service.revoke 口径一致 status 1→3）
+    if req.new_status == 2:
+        from . import credential_service
+        affected = await credential_service.batch_revoke_by_physician(
+            physician_id, req.reason or "医师离职，资质自动吊销", operator_id
+        )
+        logger.info("医师离职资质吊销_link: physician_id=%s revoked=%s", physician_id, affected)
+
     logger.info(
         "医师状态变更: id=%s new_status=%s operator=%s",
         physician_id, req.new_status, operator_id,

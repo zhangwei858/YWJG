@@ -62,6 +62,13 @@
             <el-button size="small" link @click="viewStatistics(row.id)">统计</el-button>
             <el-button size="small" link @click="viewDetail(row.id)">详情</el-button>
             <el-button
+              v-if="row.status === 0"
+              size="small"
+              type="success"
+              link
+              @click="onPublish(row.id)"
+            >发布</el-button>
+            <el-button
               v-if="row.status !== 1"
               size="small"
               type="danger"
@@ -313,6 +320,7 @@ import {
   getSurvey,
   getSurveyStatistics,
   getSurveys,
+  publishSurvey,
   type SurveyCreateData,
   type SurveyItem,
   type SurveyStatistics,
@@ -355,6 +363,15 @@ async function onDelete(id: number) {
     await ElMessageBox.confirm('确认删除该问卷？删除后不可恢复。', '提示', { type: 'warning' })
     await deleteSurvey(id)
     ElMessage.success('删除成功')
+    loadList()
+  } catch { /* 用户取消 */ }
+}
+
+async function onPublish(id: number) {
+  try {
+    await ElMessageBox.confirm('确认发布该问卷？发布后答卷端即可提交。', '提示', { type: 'info' })
+    await publishSurvey(id)
+    ElMessage.success('问卷已发布')
     loadList()
   } catch { /* 用户取消 */ }
 }

@@ -20,6 +20,19 @@
 
 ---
 
+## 2026-10-22 16:10 | 修复 | 深度审计修复落地：B1 共享包 + B2 cooperation-main + B3 uaca-pre + B4 administration（247 条审计中的前四批）
+- 原因：2026-10-22 全量代码审计（基线 master@50eca8b）报出 247 缺陷（P0 25/P1 76/P2 97/P3 49），按 MASTER-SUMMARY 批次计划 B1-B8 推进。本条登记 B1/B2/B3/B4 四批已落地改动：跨单元同根因 R1-R7（/auth/me org_logo_url 500、审计 password_hash/PII 泄漏、end_date 当天漏查、登出黑名单/refresh 竞态、登录失败计数非原子、SSO postMessage 无 origin 校验、权限点未播种）及各服务专属 P0/P1
+- 改动：
+  - **B1 共享包**：`packages/shared-python/ywjg_common/auth/`（auth_service/login_router/audit_service 脱敏与日期界）、`config.py`/`security.py`（密钥与路径收紧、ENCRYPTION_KEY 强度闸）、`database.py`（连接与审计上下文）、`redis_client.py`/`sqlbind.py`/`migration.py`；`packages/shared/src/auth`、`sso`（登出广播与 origin 校验）；fix-log：`fix-log/shared-packages-fix.md`
+  - **B2 cooperation-main**：dashboard `/overview?dept_id` 500、关键词 LIKE 通配符转义（`dashboard_service.py`）、机构接口与导出、`Portal.vue`/`LeaderDashboard.vue` 前端配套、`exceptions.py`；新增 `V3__audit_request_context.sql`（会话上下文列）；fix-log：`fix-log/cooperation-main-fix.md`
+  - **B3 uaca-pre**：多机构隔离、update_user 幽灵 404、软删/重置密码、权限点播种 `V4__seed_platform_permissions.sql`（111 码）、审计改造 `V3__audit_mask_and_role_perm_audit.sql` + 新模块 `core/audit_context.py`（IP/UA/role 会话变量）、登录精简审计直写（UACA-020，登记为约定 2.4 U-1 例外）、前端 AuditLogs/RoleList/router/Home；改动 26 文件，fix-log 补记于本条（工作区半途中断未及出日志，已由 status/uaca-pre.md 逐条台账复核：已修 26/部分 6）
+  - **B4 administration**：MDT 审批状态死锁、投诉转办主表不动、问卷无发布接口、医师创建 org_id 错位、导出越权、值班/credential/new_tech/incident 等 30 文件 + `V4__fix_org_isolation_and_new_tech.sql`、`V5__fix_new_tech_seq_seed.sql`；fix-log：`fix-log/administration-fix.md`
+  - **闸口与文档**：`qa-tests/schema_check.py` 新增 TRIGGER_ONLY_KNOWN 例外通道（登记 U-1）；`docs/数据库Schema所有权与变更约定.md` 2.4 增 U-1 行；`reports/unauth-scan.json` 清零、`reports/get-endpoint-scan.json` 164 端点 0 5xx（physicians/export "非 JSON" 实为 xlsx 二进制，判 scanner 误报）；`docs/研发团队技术规范-Wiki.md` 新增；`外部对接文档/` 三个 xlsx 删除（内容已归档至 `资料库/`，含 HQMS 单病种、病种术式公式、DRG2.0vs3.0 查询工具）
+- 验证：`pytest qa-tests/api qa-tests/backend` → **44 passed / 1 failed**（失败项 test_dimensions d06 为 HEAD 既有 root 口令用例，非本次引入）；6 后端 `/docs` 实测全 200；`schema_check.py` → ERROR=0 KNOWN-VIOLATION=5 WARN=0 退出码 0；B1/B2/B4 逐条 fix-log 复核 + 本轮 8 单元只读台账（GET/SELECT 实测）确认已修项成立、未修项如实登记（详见 `qa-tests/reports/audit-2026-10-22/status/ARGUS.md`）
+- 未动：B5 quota / B6 bern-drg / B7 data-front / B8 infra 工作区零改动（24+22+30+30 条未修项全部登记在各自 status 台账）；任何已应用迁移的字节与校验和未触碰（V3/V4/V5 均为新增版本）；复核阶段业务代码零修改；已知遗留未在本次处理——CM-010（B3 重建 sp_audit_log 覆盖 B2 的 request_url/method 写入，回归项，ARGUS 优先级①）、`database.py` `_CTX_VARS` 未重置 @app_ip/@app_user_agent/@app_role（连接池串用风险，ARGUS 优先级①）、B1 未兑现转呈 4 项（audit_service LIKE 转义、Portal SSO_LOGOUT 发送侧等，ARGUS 优先级③）
+
+---
+
 ## 2026-09-23 10:50 | 重构 | 冗余治理第二批：认证/工具复制簇收敛进共享包（V-4 清零）+ PG 归档 + 对接文档目录合并
 - 原因：冗余治理四步计划的②④。`login.py`×5、`auth_service.py`×4（264 行逐字节相同）、`user_service.py`×4、`schemas/login.py`×4、`audit_service.py`×2 均为跨服务复制粘贴（≈1900 行），昨日 QA 引入的 `public.sys_user` 登录态写点即出自该复制簇（V-4）；前端 `institution/format/encrypt/user` 模块 5-6 份零差异复制；`migration_pg/`（≈1.2 万行已应用的 PG 历史稿）留在服务目录里是噪音，且 `外部对接文档/` 与 `对外对接文档/` 两目录含同名同 md5 规范 xlsx
 - 改动：

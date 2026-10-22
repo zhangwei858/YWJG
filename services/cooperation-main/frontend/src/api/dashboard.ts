@@ -60,7 +60,7 @@ export interface AlertItem {
   alert_id: number
   title: string
   detail: string
-  severity: string  // urgent | warning | notice
+  severity: string  // expired | urgent | warning | notice
   link: string
   created_at: string | null
 }

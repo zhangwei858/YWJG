@@ -1,10 +1,17 @@
-"""认证 API：登录、登出、刷新、当前用户。"""
+"""认证 API：登录、登出、刷新、当前用户。
+
+UACA-006：logout 同步吊销当前 access token（从 Authorization 头解析 jti 写黑名单，
+get_current_user 消费黑名单），不再只吊销 refresh token。
+"""
 from __future__ import annotations
 
-from fastapi import APIRouter
+import jwt
+
+from fastapi import APIRouter, Header
 
 from ...core.dependencies import CurrentUserDep
 from ...core.exceptions import success
+from ...core.security import decode_token
 from ...schemas.login import LoginRequest, RefreshRequest
 from ...services import auth_service
 
@@ -24,9 +31,17 @@ async def refresh(req: RefreshRequest):
 
 
 @router.post("/logout")
-async def logout(req: RefreshRequest):
-    """登出（吊销 Refresh Token）。"""
-    await auth_service.logout(req.refresh_token)
+async def logout(req: RefreshRequest, authorization: str | None = Header(default=None)):
+    """登出：吊销 Refresh Token；若携带 Bearer，将当前 access token jti 一并加入黑名单。"""
+    access_jti = None
+    if authorization and authorization.lower().startswith("bearer "):
+        try:
+            payload = decode_token(authorization[7:].strip())
+            if payload.get("type") == "access":
+                access_jti = payload.get("jti")
+        except jwt.PyJWTError:
+            pass  # 无效 token 无需黑名单（校验侧本就拒绝）
+    await auth_service.logout(req.refresh_token, access_jti=access_jti)
     return success(None, "已登出")
 
 

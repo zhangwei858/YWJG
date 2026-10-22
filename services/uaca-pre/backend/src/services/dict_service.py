@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
+from ..core.audit_context import apply_audit_session
 from ..core.exceptions import ConflictError, NotFoundError
 from ..database import db
 from ..schemas.system_management import DictItemCreate, DictItemUpdate
@@ -62,6 +63,7 @@ async def create_dict_item(req: DictItemCreate, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
+        await apply_audit_session(conn)
         new_id = await conn.insert(
             """
             INSERT INTO dict_item (dict_code, dict_value, dict_label, parent_code, sort_order, remark)
@@ -86,20 +88,32 @@ async def update_dict_item(item_id: int, req: DictItemUpdate, operator_id: int) 
     if not existing:
         raise NotFoundError("字典项不存在")
 
+    # UACA-023：dict_value 可修改，但需保证组内唯一
+    new_value = req.dict_value
+    if new_value is not None and new_value != existing["dict_value"]:
+        dup = await db.fetchval(
+            "SELECT id FROM dict_item WHERE dict_code = $1 AND dict_value = $2 AND id != $3 AND is_deleted = 0",
+            existing["dict_code"], new_value, item_id,
+        )
+        if dup:
+            raise ConflictError(f"字典项已存在: {existing['dict_code']}={new_value}")
+
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
+        await apply_audit_session(conn)
         await conn.execute(
             """
             UPDATE dict_item
             SET dict_label = COALESCE($1, dict_label),
-                parent_code = COALESCE($2, parent_code),
-                sort_order = COALESCE($3, sort_order),
-                remark = COALESCE($4, remark),
-                is_active = COALESCE($5, is_active),
+                dict_value = COALESCE($2, dict_value),
+                parent_code = COALESCE($3, parent_code),
+                sort_order = COALESCE($4, sort_order),
+                remark = COALESCE($5, remark),
+                is_active = COALESCE($6, is_active),
                 updated_at = NOW()
-            WHERE id = $6 AND is_deleted = 0
+            WHERE id = $7 AND is_deleted = 0
             """,
-            req.dict_label, req.parent_code, req.sort_order,
+            req.dict_label, new_value, req.parent_code, req.sort_order,
             req.remark, req.is_active, item_id,
         )
     logger.info("字典项更新: id=%s", item_id)
@@ -116,6 +130,7 @@ async def delete_dict_item(item_id: int, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "dict_item")
+        await apply_audit_session(conn)
         # dict_item 没有 updated_by 列：操作人由审计上下文 @app_user_id 记录
         await conn.execute(
             "UPDATE dict_item SET is_deleted = 1, updated_at = NOW() WHERE id = $1",

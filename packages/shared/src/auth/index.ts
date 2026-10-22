@@ -8,7 +8,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { createRequest } from '../request'
-
 export interface LoginParams {
   username: string
   password: string
@@ -53,8 +52,23 @@ export function createAuthStore(apiBase: string) {
     request.get('/auth/me') as any
 
   return defineStore('auth', () => {
-    const token = ref<string>(localStorage.getItem('access_token') || '')
-    const refreshToken = ref<string>(localStorage.getItem('refresh_token') || '')
+    // SHR-012：token 只保留一个权威来源——localStorage（拦截器静默刷新、SSO 注入
+    // 都只写它）。store 内用 computed 代理读写 localStorage，store 值/本地值永远是
+    // 同一份：logout 时拿到的一定是轮换后的当前 RT，tryRefresh 也不会重放旧 RT。
+    const token = computed<string>({
+      get: () => localStorage.getItem('access_token') || '',
+      set: (v) => {
+        if (v) localStorage.setItem('access_token', v)
+        else localStorage.removeItem('access_token')
+      },
+    })
+    const refreshToken = computed<string>({
+      get: () => localStorage.getItem('refresh_token') || '',
+      set: (v) => {
+        if (v) localStorage.setItem('refresh_token', v)
+        else localStorage.removeItem('refresh_token')
+      },
+    })
     const user = ref<UserInfo | null>(null)
     const refreshing = ref(false)
 
@@ -72,22 +86,21 @@ export function createAuthStore(apiBase: string) {
       token.value = result.access_token
       refreshToken.value = result.refresh_token
       user.value = result.user
-      localStorage.setItem('access_token', result.access_token)
-      localStorage.setItem('refresh_token', result.refresh_token)
     }
 
     /** 用 refresh_token 刷新 access_token（后端轮换：保存新 refresh_token） */
     async function tryRefresh(): Promise<boolean> {
-      if (!refreshToken.value || refreshing.value) return false
+      // SHR-012：刷新前先读 localStorage 的当前 RT——发生过静默刷新后
+      // store 里旧值已被轮换，重放它必 401 且会把用户误登出
+      const currentRt = localStorage.getItem('refresh_token')
+      if (!currentRt || refreshing.value) return false
       refreshing.value = true
       try {
-        const result = await refreshApi(refreshToken.value)
+        const result = await refreshApi(currentRt)
         token.value = result.access_token
         if (result.refresh_token) {
           refreshToken.value = result.refresh_token
-          localStorage.setItem('refresh_token', result.refresh_token)
         }
-        localStorage.setItem('access_token', result.access_token)
         return true
       } catch {
         return false
@@ -130,8 +143,6 @@ export function createAuthStore(apiBase: string) {
       token.value = ''
       refreshToken.value = ''
       user.value = null
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('refresh_token')
     }
 
     return {

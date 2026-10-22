@@ -23,10 +23,10 @@
           <el-icon><User /></el-icon>
           <span>医务人员与机构</span>
         </template>
-        <el-menu-item index="/physicians" v-if="auth.hasPerm('physician:read')">医师档案</el-menu-item>
+        <el-menu-item index="/physicians" v-if="auth.hasPerm('t_admin_physician:read')">医师档案</el-menu-item>
         <el-menu-item index="/departments" v-if="auth.hasPerm('department:read')">科室管理</el-menu-item>
         <el-menu-item index="/credentials" v-if="auth.hasPerm('credential:read')">资质授权</el-menu-item>
-        <el-menu-item index="/committees" v-if="auth.hasPerm('committee:read')">委员会管理</el-menu-item>
+        <el-menu-item index="/committees" v-if="auth.hasPerm('t_admin_committee:read')">委员会管理</el-menu-item>
       </el-sub-menu>
 
       <!-- 2. 医疗质量与安全 -->
@@ -40,7 +40,7 @@
         <el-menu-item index="/mdt" v-if="auth.hasPerm('mdt:read')">MDT会诊</el-menu-item>
         <el-menu-item index="/new-tech" v-if="auth.hasPerm('new_tech:read')">新技术准入</el-menu-item>
         <el-menu-item index="/incidents" v-if="auth.hasPerm('incident:read')">不良事件</el-menu-item>
-        <el-menu-item index="/complaints" v-if="auth.hasPerm('complaint:read')">医疗纠纷</el-menu-item>
+        <el-menu-item index="/complaints" v-if="auth.hasPerm('t_admin_complaint:read')">医疗纠纷</el-menu-item>
       </el-sub-menu>
 
       <!-- 3. 风险风控预警 -->
@@ -72,8 +72,8 @@
           <el-icon><Notebook /></el-icon>
           <span>院务与日常办公</span>
         </template>
-        <el-menu-item index="/schedules" v-if="auth.hasPerm('schedule:read')">排班管理</el-menu-item>
-        <el-menu-item index="/notices" v-if="auth.hasPerm('notice:read')">通知公告</el-menu-item>
+        <el-menu-item index="/schedules" v-if="auth.hasPerm('t_admin_schedule:read')">排班管理</el-menu-item>
+        <el-menu-item index="/notices" v-if="auth.hasPerm('t_admin_notice:read')">通知公告</el-menu-item>
         <el-menu-item index="/policies" v-if="auth.hasPerm('policy:read')">制度体系</el-menu-item>
         <el-menu-item index="/surveys" v-if="auth.hasPerm('survey:read')">满意度调查</el-menu-item>
       </el-sub-menu>
@@ -86,7 +86,7 @@
         </template>
         <el-menu-item index="/med-admin" v-if="auth.hasPerm('med_admin:read')">医务管理</el-menu-item>
         <el-menu-item index="/supervisions" v-if="auth.hasPerm('supervision:read')">督导检查</el-menu-item>
-        <el-menu-item index="/consultations" v-if="auth.hasPerm('consultation:read')">会诊管理</el-menu-item>
+        <el-menu-item index="/consultations" v-if="auth.hasPerm('t_admin_consult:read')">会诊管理</el-menu-item>
         <el-menu-item index="/surgery-reports" v-if="auth.hasPerm('surgery:read')">重大手术</el-menu-item>
         <el-menu-item index="/core-systems" v-if="auth.hasPerm('core_system:read')">核心制度</el-menu-item>
       </el-sub-menu>

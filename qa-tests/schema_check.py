@@ -90,6 +90,14 @@ KNOWN_VIOLATIONS = {
 # 仅触发器可写的对象（任何服务的直接 DML 都违规）
 TRIGGER_ONLY = {"audit_log"}
 
+# TRIGGER_ONLY 已登记例外：{(服务, 仓库相对文件路径): 说明}
+# 登录失败（含账号不存在）无 sys_user 行变更，触发器无法落审计；
+# UACA-020 由 uaca-pre auth_service._audit_login 写精简 INSERT（不含全行 JSON，敏感列查询侧脱敏）
+TRIGGER_ONLY_KNOWN = {
+    ("uaca-pre", "services/uaca-pre/backend/src/services/auth_service.py"):
+        "UACA-020 登录成功/失败精简审计写点（触发器覆盖不到账号不存在的失败登录）",
+}
+
 # ---------------------------------------------------------------- 扫描引擎
 RE_WRITE_LINE = re.compile(
     r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(`?[a-z_][a-z0-9_]*`?(?:\.`?[a-z_][a-z0-9_]*`?)?)",
@@ -195,7 +203,11 @@ def main() -> int:
                         continue
                     obj = f"{sch}.{tbl}"
                     if tbl in TRIGGER_ONLY:
-                        errors.append(f"[ERROR] {svc} -> {obj} : 直接 DML（仅允许触发器写入） @ {loc}")
+                        tk = (svc, str(f.relative_to(ROOT)).replace("\\", "/"))
+                        if tk in TRIGGER_ONLY_KNOWN:
+                            knowns.append(f"[KNOWN-VIOLATION] {svc} -> {obj} : 直接 DML（已登记例外） @ {loc} — {TRIGGER_ONLY_KNOWN[tk]}")
+                        else:
+                            errors.append(f"[ERROR] {svc} -> {obj} : 直接 DML（仅允许触发器写入） @ {loc}")
                     elif owner != svc:
                         msg = f"[KNOWN-VIOLATION] {svc} -> {obj} : 写操作，owner={owner} @ {loc} — {KNOWN_VIOLATIONS.get((svc, obj), '')}" \
                             if (svc, obj) in KNOWN_VIOLATIONS else \

@@ -66,8 +66,15 @@ async def get_overview(req: DashboardOverviewQuery, user_id: int, role_code: str
     owhere, oargs = _org_where("c", org_id, idx)
     args.extend(oargs)
     idx += len(oargs)
-    dept_cond = f" AND c.dept_id = ${idx}" if req.dept_id else ""
+    # CM-004: t_admin_credential 无 dept_id 列，科室口径经医师表落实
+    dept_cond = ""
     if req.dept_id:
+        dept_cond = f"""
+          AND EXISTS (
+            SELECT 1 FROM `admin`.t_admin_physician dp
+            WHERE dp.id = c.physician_id AND dp.dept_id = ${idx} AND dp.is_deleted = 0
+          )
+        """
         args.append(req.dept_id)
         idx += 1
     pending_approvals = await db.fetchval(
@@ -163,9 +170,11 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
     limit = req.limit
     tasks: list[dict] = []
 
-    # 资质审批待办（仅管理员和医务专员）
+    # 资质审批待办（仅管理员和医务专员；CM-018：status 参数落到 SQL 过滤）
     if role_code in ("admin", "med_admin") and (not req.task_type or req.task_type == "approval"):
         owhere, oargs = _org_where("c", org_id, 1)
+        final_args = list(oargs) + ([req.status] if req.status is not None else [])
+        st_cond = f"c.status = ${len(oargs) + 1}" if req.status is not None else "c.status = 0"
         rows = await db.fetch(
             f"""
             SELECT c.id, c.physician_id, p.name, p.physician_code,
@@ -174,11 +183,11 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
             FROM `admin`.t_admin_credential c
             LEFT JOIN `admin`.t_admin_physician p ON c.physician_id = p.id
             LEFT JOIN `admin`.t_admin_cred_type ct ON c.credential_type = ct.type_code
-            WHERE c.status = 0 AND c.is_deleted = 0{owhere}
+            WHERE {st_cond} AND c.is_deleted = 0{owhere}
             ORDER BY c.apply_date ASC
-            LIMIT ${len(oargs) + 1}
+            LIMIT ${len(final_args) + 1}
             """,
-            *oargs, limit,
+            *final_args, limit,
         )
         for r in rows:
             tasks.append({
@@ -190,9 +199,11 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
                 "priority": "high",
             })
 
-    # 督导整改待办
+    # 督导整改待办（CM-018：status 参数显式传入时覆盖默认"整改中"档位）
     if role_code in ("admin", "med_admin") and (not req.task_type or req.task_type == "supervision"):
         swhere, sargs = _org_where("sr", org_id, 1)
+        final_args = list(sargs) + ([req.status] if req.status is not None else [])
+        st_cond = f"sr.status = ${len(sargs) + 1}" if req.status is not None else "sr.status = 2"
         rows = await db.fetch(
             f"""
             SELECT sr.id, sr.plan_id, sp.plan_name, p.name,
@@ -202,11 +213,11 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
             FROM `admin`.t_admin_superv_rec sr
             LEFT JOIN `admin`.t_admin_superv_plan sp ON sr.plan_id = sp.id
             LEFT JOIN `admin`.t_admin_physician p ON sr.physician_id = p.id
-            WHERE sr.status = 2 AND sr.is_deleted = 0{swhere}
+            WHERE {st_cond} AND sr.is_deleted = 0{swhere}
             ORDER BY (sr.rectification_deadline IS NULL), sr.rectification_deadline ASC
-            LIMIT ${len(sargs) + 1}
+            LIMIT ${len(final_args) + 1}
             """,
-            *sargs, limit,
+            *final_args, limit,
         )
         for r in rows:
             tasks.append({
@@ -218,18 +229,20 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
                 "priority": "urgent" if r["is_overdue"] else "warning",
             })
 
-    # 不良事件处理待办
+    # 不良事件处理待办（CM-018：status 显式传入时收窄到指定状态）
     if role_code in ("admin", "med_admin") and (not req.task_type or req.task_type == "incident"):
         iwhere, iargs = _org_where("ir", org_id, 1)
+        final_args = list(iargs) + ([req.status] if req.status is not None else [])
+        st_cond = "ir.status IN (0, 1)" if req.status is None else f"ir.status = ${len(iargs) + 1}"
         rows = await db.fetch(
             f"""
             SELECT id, report_no, incident_type, incident_level, occur_time, created_at
             FROM `admin`.t_admin_incident ir
-            WHERE ir.status IN (0, 1) AND ir.is_deleted = 0{iwhere}
+            WHERE {st_cond} AND ir.is_deleted = 0{iwhere}
             ORDER BY ir.incident_level DESC, ir.created_at ASC
-            LIMIT ${len(iargs) + 1}
+            LIMIT ${len(final_args) + 1}
             """,
-            *iargs, limit,
+            *final_args, limit,
         )
         for r in rows:
             tasks.append({
@@ -241,18 +254,19 @@ async def list_pending_tasks(req: PendingTaskQuery, user_id: int, role_code: str
                 "priority": "urgent" if r["incident_level"] >= 3 else "warning",
             })
 
-    # 我的资质申请待办（医师角色）
+    # 我的资质申请待办（医师角色；CM-018：status 显式传入时按状态过滤）
     if role_code == "physician" and (not req.task_type or req.task_type == "credential"):
+        st_cond = "AND c.status = $2" if req.status is not None else ""
         rows = await db.fetch(
-            """
+            f"""
             SELECT c.id, ct.type_name, c.apply_date, c.status, c.status AS status_code
             FROM `admin`.t_admin_credential c
             LEFT JOIN `admin`.t_admin_cred_type ct ON c.credential_type = ct.type_code
-            WHERE c.created_by = $1 AND c.is_deleted = 0
+            WHERE c.created_by = $1 AND c.is_deleted = 0 {st_cond}
             ORDER BY c.apply_date DESC
-            LIMIT $2
+            LIMIT ${2 + (1 if req.status is not None else 0)}
             """,
-            user_id, limit,
+            *( [user_id] + ([req.status] if req.status is not None else []) ), limit,
         )
         status_map = {0: "审批中", 1: "已通过", 2: "已拒绝", 3: "已撤销"}
         for r in rows:
@@ -276,13 +290,19 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
     limit = req.limit
     alerts: list[dict] = []
 
-    # 资质过期预警
+    # 资质过期预警（CM-016：severity 过滤下推 SQL，避免 LIMIT 截断后再过滤丢结果）
     if not req.alert_type or req.alert_type == "credential":
         owhere, oargs = _org_where("c", org_id, 1)
+        severity_filter = ""
+        if req.severity:
+            # 过滤条件与下方 SELECT 的 severity 分档表达式保持一致；占位符在 org 参数之后
+            oargs.append(req.severity)
+            severity_filter = f" AND (CASE WHEN c.expiry_date < CURRENT_DATE THEN 'expired' WHEN c.expiry_date <= CURRENT_DATE + INTERVAL 7 DAY THEN 'urgent' WHEN c.expiry_date <= CURRENT_DATE + INTERVAL 30 DAY THEN 'warning' ELSE 'notice' END) = ${len(oargs)}"
         rows = await db.fetch(
             f"""
             SELECT c.id, c.physician_id, p.name, p.physician_code,
                    ct.type_name AS credential_type_name,
+                   d.dept_name,
                    c.expiry_date,
                    CASE
                        WHEN c.expiry_date < CURRENT_DATE THEN 'expired'
@@ -293,38 +313,38 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
             FROM `admin`.t_admin_credential c
             LEFT JOIN `admin`.t_admin_physician p ON c.physician_id = p.id
             LEFT JOIN `admin`.t_admin_cred_type ct ON c.credential_type = ct.type_code
+            LEFT JOIN department d ON p.dept_id = d.id
             WHERE c.status = 1 AND c.is_deleted = 0
               AND c.expiry_date IS NOT NULL
-              AND c.expiry_date <= CURRENT_DATE + INTERVAL 90 DAY{owhere}
+              AND c.expiry_date <= CURRENT_DATE + INTERVAL 90 DAY{owhere}{severity_filter}
             ORDER BY c.expiry_date ASC
             LIMIT ${len(oargs) + 1}
             """,
             *oargs, limit,
         )
         for r in rows:
-            severity = r["severity"]
-            if req.severity and severity != req.severity:
-                continue
             alerts.append({
                 "alert_type": "credential",
                 "alert_id": r["id"],
                 "title": f"{r['name'] or ''} - {r['credential_type_name'] or '资质'} 即将到期",
                 "detail": f"到期日: {r['expiry_date'].isoformat() if r['expiry_date'] else '未知'}",
-                "severity": severity,
+                "severity": r["severity"],
+                "dept_name": r["dept_name"] or "",
                 "link": "/credentials/expiry",
                 "created_at": r["expiry_date"].isoformat() if r["expiry_date"] else None,
             })
 
-    # 督导逾期预警
-    if not req.alert_type or req.alert_type == "supervision":
+    # 督导逾期预警（severity 恒为 urgent；CM-016：其他档位时跳过该来源）
+    if (not req.alert_type or req.alert_type == "supervision") and (not req.severity or req.severity == "urgent"):
         swhere, sargs = _org_where("sr", org_id, 1)
         rows = await db.fetch(
             f"""
-            SELECT sr.id, sp.plan_name, p.name,
+            SELECT sr.id, sp.plan_name, p.name, d.dept_name,
                    sr.rectification_deadline, sr.check_date
             FROM `admin`.t_admin_superv_rec sr
             LEFT JOIN `admin`.t_admin_superv_plan sp ON sr.plan_id = sp.id
             LEFT JOIN `admin`.t_admin_physician p ON sr.physician_id = p.id
+            LEFT JOIN department d ON p.dept_id = d.id
             WHERE sr.status = 2 AND sr.is_deleted = 0
               AND sr.rectification_deadline IS NOT NULL
               AND sr.rectification_deadline < CURRENT_DATE{swhere}
@@ -340,35 +360,43 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
                 "title": f"{r['plan_name'] or '督导'} - {r['name'] or ''} 整改逾期",
                 "detail": f"截止日: {r['rectification_deadline'].isoformat() if r['rectification_deadline'] else ''}",
                 "severity": "urgent",
+                "dept_name": r["dept_name"] or "",
                 "link": "/supervisions",
                 "created_at": r["rectification_deadline"].isoformat() if r["rectification_deadline"] else None,
             })
 
-    # 不良事件等级预警
+    # 不良事件等级预警（CM-016：等级分档下推 SQL）
     if not req.alert_type or req.alert_type == "incident":
-        iwhere, iargs = _org_where("ir", org_id, 1)
-        rows = await db.fetch(
-            f"""
-            SELECT id, report_no, incident_type, incident_level, occur_time, created_at
-            FROM `admin`.t_admin_incident ir
-            WHERE ir.status IN (0, 1) AND ir.is_deleted = 0 AND ir.incident_level >= 2{iwhere}
-            ORDER BY ir.incident_level DESC, ir.created_at DESC
-            LIMIT ${len(iargs) + 1}
-            """,
-            *iargs, limit,
-        )
-        for r in rows:
-            alerts.append({
-                "alert_type": "incident",
-                "alert_id": r["id"],
-                "title": f"不良事件 {r['report_no']} (等级{r['incident_level']}) 待处理",
-                "detail": f"发生时间: {r['occur_time'].isoformat() if r['occur_time'] else ''}",
-                "severity": "urgent" if r["incident_level"] >= 3 else "warning",
-                "link": "/incidents",
-                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-            })
+        if req.severity in ("urgent", "warning", None):
+            iwhere, iargs = _org_where("ir", org_id, 1)
+            level_filter = ""
+            if req.severity:
+                # urgent 档为等级>=3，warning 档为等级<3
+                iargs.append(1 if req.severity == "urgent" else 0)
+                level_filter = f" AND (ir.incident_level >= 3) = ${len(iargs)}"
+            rows = await db.fetch(
+                f"""
+                SELECT id, report_no, incident_type, incident_level, occur_time, created_at
+                FROM `admin`.t_admin_incident ir
+                WHERE ir.status IN (0, 1) AND ir.is_deleted = 0 AND ir.incident_level >= 2{iwhere}{level_filter}
+                ORDER BY ir.incident_level DESC, ir.created_at DESC
+                LIMIT ${len(iargs) + 1}
+                """,
+                *iargs, limit,
+            )
+            for r in rows:
+                alerts.append({
+                    "alert_type": "incident",
+                    "alert_id": r["id"],
+                    "title": f"不良事件 {r['report_no']} (等级{r['incident_level']}) 待处理",
+                    "detail": f"发生时间: {r['occur_time'].isoformat() if r['occur_time'] else ''}",
+                    "severity": "urgent" if r["incident_level"] >= 3 else "warning",
+                    "dept_name": "",
+                    "link": "/incidents",
+                    "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+                })
 
-    severity_order = {"urgent": 0, "warning": 1, "notice": 2}
+    severity_order = {"expired": 0, "urgent": 1, "warning": 2, "notice": 3}
     alerts.sort(key=lambda a: (severity_order.get(a["severity"], 99), a.get("created_at") or ""))
     return alerts[:limit]
 
@@ -397,7 +425,9 @@ async def get_quick_actions(role_code: str, permissions: list[str]) -> list[dict
 
 async def global_search(req: GlobalSearchQuery) -> dict:
     """全局搜索：医师/科室/制度文档。"""
-    keyword = f"%{req.keyword}%"
+    # CM-023: 转义 LIKE 通配符（% _ \），避免 % / _ 被当作通配符放大可见范围
+    escaped = req.keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    keyword = f"%{escaped}%"
     limit = req.limit
     results: dict[str, list[dict]] = {
         "physicians": [],

@@ -82,6 +82,11 @@ class IncidentRectify(BaseModel):
     rectification_plan: str = Field(..., description="整改方案")
 
 
+class IncidentDispatch(BaseModel):
+    """派发整改：调查中 → 待整改。"""
+    rectification_plan: str | None = Field(None, description="整改要求（可先下发要求，后续 rectify 提交完整方案）")
+
+
 class IncidentQuery(BaseModel):
     """不良事件查询。"""
     page: int = Field(1, ge=1)

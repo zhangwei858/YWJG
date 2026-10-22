@@ -75,6 +75,21 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # UACA-018：把客户端 IP / User-Agent 存入 contextvars，
+    # 写库时由 core.audit_context.apply_audit_session 落入审计会话变量
+    from .core.audit_context import client_ip_of, set_request_context
+
+    @app.middleware("http")
+    async def _audit_request_middleware(request: Request, call_next):
+        try:
+            set_request_context(
+                client_ip_of(request),
+                (request.headers.get("user-agent") or "")[:256],
+            )
+        except Exception:  # 审计上下文失败不影响请求
+            pass
+        return await call_next(request)
+
     register_exception_handlers(app)
     app.include_router(v1_router)
 

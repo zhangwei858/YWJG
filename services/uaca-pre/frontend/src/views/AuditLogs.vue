@@ -28,7 +28,8 @@
         </el-form-item>
         <el-form-item label="时间">
           <el-date-picker v-model="filter.date_range" type="daterange" range-separator="至"
-            start-placeholder="开始" end-placeholder="结束" size="small" style="width: 240px" />
+            start-placeholder="开始" end-placeholder="结束" size="small" style="width: 240px"
+            value-format="YYYY-MM-DD" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="loadLogs">查询</el-button>

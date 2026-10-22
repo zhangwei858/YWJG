@@ -10,17 +10,29 @@
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import json
 import logging
 from contextlib import asynccontextmanager
 from typing import Any, Optional, Sequence
 
 import aiomysql
+from pymysql.constants import CLIENT
 
 from .config import get_settings
 from .sqlbind import bind
 
 logger = logging.getLogger(__name__)
+
+
+class PoolTimeoutError(RuntimeError):
+    """SHR-006：连接池在设定超时内未等到可用连接（泄漏/自锁时自愈，调用方可转 503）。"""
+
+
+# SHR-006：记录当前任务的事务 Session（contextvars 随任务传播；事务内嵌套 db.* 复用该连接）
+_tx_conn: contextvars.ContextVar[Optional["Session"]] = contextvars.ContextVar(
+    "ywjg_tx_conn", default=None)
 
 # MySQL 无事务级 GUC，会话变量必须显式复位；触发器里用 IFNULL(@app_user_id,'0') 兜底
 _CTX_VARS = ("@app_user_id", "@app_user_name", "@app_module")
@@ -55,7 +67,10 @@ def connect_kwargs(db: Optional[str] = None) -> dict[str, Any]:
     """
     s = get_settings()
     kw: dict[str, Any] = {"host": s.db_host, "port": s.db_port, "charset": "utf8mb4",
-                          "autocommit": True, "init_command": SESSION_INIT_SQL}
+                          "autocommit": True, "init_command": SESSION_INIT_SQL,
+                          # SHR-009：FOUND_ROWS 让 UPDATE 返回 matched rows（与 asyncpg 语义一致），
+                          # 原值相同不再误报 0 行；aiomysql 会自行 OR 进默认能力位
+                          "client_flag": CLIENT.FOUND_ROWS}
     if s.db_defaults_file:
         kw["read_default_file"] = s.db_defaults_file
     else:
@@ -90,6 +105,8 @@ class Session:
 
     def __init__(self, conn: aiomysql.Connection):
         self._conn = conn
+        # SHR-013：标记本连接是否处于事务中（transaction() 置位；executemany 据此决定自包事务）
+        self._in_tx = False
 
     @property
     def raw(self) -> aiomysql.Connection:
@@ -126,9 +143,11 @@ class Session:
     async def execute(self, query: str, *args: Any) -> str:
         """执行写入，返回 asyncpg 风格状态串（'UPDATE 3' / 'INSERT 0 1' / 'DELETE 0'）。"""
         verb = _statement_verb(query)
-        rowcount, lastrowid, _ = await self._run(query, args)
+        rowcount, _, _ = await self._run(query, args)
+        # SHR-009：INSERT 返回影响行数——原实现用 lastrowid，多值 INSERT 与
+        # ON DUPLICATE KEY 的行数口径失真，调用方解析状态串会误判
         if verb == "INSERT":
-            return f"INSERT 0 {lastrowid or rowcount}"
+            return f"INSERT 0 {rowcount}"
         if verb in ("UPDATE", "DELETE"):
             return f"{verb} {rowcount}"
         return f"{verb} {rowcount}" if rowcount > 0 else verb
@@ -139,7 +158,29 @@ class Session:
         return lastrowid
 
     async def executemany(self, query: str, args_seq: Sequence[Sequence[Any]]) -> int:
-        """批量执行：args_seq 每个元素是一条语句的实参元组，返回累计影响行数。"""
+        """批量执行：args_seq 每个元素是一条语句的实参元组，返回累计影响行数。
+
+        SHR-013：对齐 asyncpg executemany 的原子语义——非事务连接自动包一层
+        事务，任何一条语句失败即整体回滚，不留半量数据；
+        事务内调用（_in_tx 连接）沿用外层事务原子性，不再嵌套 BEGIN。
+        """
+        if not args_seq:
+            return 0
+        if self._in_tx:
+            return await self._run_many(query, args_seq)
+        await self._conn.begin()
+        try:
+            total = await self._run_many(query, args_seq)
+        except BaseException:
+            try:
+                await self._conn.rollback()
+            except Exception as exc:
+                logger.warning("executemany 回滚失败：%s", exc)
+            raise
+        await self._conn.commit()
+        return total
+
+    async def _run_many(self, query: str, args_seq: Sequence[Sequence[Any]]) -> int:
         total = 0
         for args in args_seq:
             rowcount, _, _ = await self._run(query, tuple(args))
@@ -204,9 +245,27 @@ class Database:
             raise RuntimeError("数据库未连接")
         return self._pool
 
+    async def _acquire_conn(self) -> aiomysql.Connection:
+        """从池取一条连接：带超时（SHR-006）防泄漏/自锁时永久挂起。"""
+        timeout = get_settings().db_acquire_timeout
+        try:
+            conn = await asyncio.wait_for(self.pool.acquire(), timeout=timeout)
+        except asyncio.TimeoutError:
+            raise PoolTimeoutError(
+                f"数据库连接池获取连接超时（>{timeout}s）：并发连接耗尽或存在连接泄漏") from None
+        return conn
+
     @asynccontextmanager
     async def _session(self):
-        conn = await self.pool.acquire()
+        # SHR-006：事务内嵌套 db.* 时复用事务连接（原实现另取第二条池连接，
+        # 并发下必然耗尽已下发的连接而永久挂起）。复用同连接执行，
+        # 语义与调用方期望的"在当前事务里执行"一致。
+        s = _tx_conn.get()
+        if s is not None:
+            logger.warning("事务内嵌套 db.* 调用：自动复用事务连接（建议改用 conn 执行避免歧义）")
+            yield s
+            return
+        conn = await self._acquire_conn()
         try:
             yield Session(conn)
         finally:
@@ -238,16 +297,25 @@ class Database:
 
     @asynccontextmanager
     async def transaction(self):
-        """事务上下文：BEGIN/COMMIT/ROLLBACK + 退出时复位审计会话变量。"""
-        conn = await self.pool.acquire()
+        """事务上下文：BEGIN/COMMIT/ROLLBACK + 退出时复位审计会话变量。
+
+        SHR-006：事务独占一条池连接；事务期间经 _tx_conn 上下文向嵌套的
+        db.* 调用暴露当前事务 Session（复用同连接，防并发池自锁）；
+        池 acquire 一律带超时，连接泄漏时以 PoolTimeoutError 报错而非挂死。
+        """
+        conn = await self._acquire_conn()
+        s = Session(conn)
+        s._in_tx = True
+        token = _tx_conn.set(s)
         try:
             await conn.begin()
-            yield Session(conn)
+            yield s
             await conn.commit()
         except BaseException:
             await conn.rollback()
             raise
         finally:
+            _tx_conn.reset(token)
             try:
                 async with conn.cursor() as cur:
                     await cur.execute(

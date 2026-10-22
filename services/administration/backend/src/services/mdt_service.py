@@ -113,10 +113,11 @@ async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int) -> dict:
     )
     if not mdt:
         raise NotFoundError("MDT 会诊不存在")
-    if mdt["status"] != 0:
+    # 待申请(0)/待审批(1) 可审批；通过 → 已确认(3)，拒绝 → 已拒绝(2)
+    if mdt["status"] not in (0, 1):
         raise ValidationError("该 MDT 当前状态不允许审批")
 
-    new_status = 1 if req.approved else 2
+    new_status = 3 if req.approved else 2
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "mdt")
         await conn.execute(

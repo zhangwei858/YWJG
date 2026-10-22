@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..core.exceptions import NotFoundError
+from ..core.exceptions import ConflictError, NotFoundError
 from ..database import db
 from ..schemas.medadmin import ScheduleCreate, ScheduleQuery
 
@@ -66,36 +66,73 @@ async def list_schedules(req: ScheduleQuery, org_id: int | None = None) -> dict:
             "total_pages": (total + req.page_size - 1) // req.page_size if req.page_size else 0}
 
 
-async def create_schedule(req: ScheduleCreate, user_id: int) -> dict:
-    """创建排班。"""
+async def create_schedule(req: ScheduleCreate, user_id: int, org_id: int | None = None) -> dict:
+    """创建排班。
+
+    ADMIN-011：同医师同日同班次已存在时不再裸撞唯一键，改为冲突检测 + 复活软删行。
+    ADMIN-017：写路径带上机构 org_id，机构隔离过滤才有效。
+    """
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_schedule")
-        new_id = await conn.insert(
+        existing = await db.fetchrow(
             """
-            INSERT INTO t_admin_schedule (physician_id, dept_id, schedule_date, shift_type, status,
-                substitute_id, remark, created_by)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            SELECT id, is_deleted FROM t_admin_schedule
+            WHERE physician_id = $1 AND schedule_date = $2 AND shift_type = $3
             """,
-            req.physician_id, req.dept_id, req.schedule_date, req.shift_type,
-            req.status, req.substitute_id, req.remark, user_id,
+            req.physician_id, req.schedule_date, req.shift_type,
         )
-    logger.info("排班创建: id=%s date=%s shift=%s", new_id, req.schedule_date, req.shift_type)
+        if existing and not existing["is_deleted"]:
+            raise ConflictError("该医师当日此班次已有排班记录")
+        if existing:  # 软删行占用唯一键：复活并覆写内容
+            new_id = existing["id"]
+            await conn.execute(
+                """
+                UPDATE t_admin_schedule SET is_deleted = 0, dept_id = $2, status = $3,
+                    substitute_id = $4, remark = $5, updated_by = $6, updated_at = NOW()
+                WHERE id = $1
+                """,
+                new_id, req.dept_id, req.status, req.substitute_id, req.remark, user_id,
+            )
+        else:
+            new_id = await conn.insert(
+                """
+                INSERT INTO t_admin_schedule (physician_id, dept_id, schedule_date, shift_type, status,
+                    substitute_id, remark, created_by, org_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                """,
+                req.physician_id, req.dept_id, req.schedule_date, req.shift_type,
+                req.status, req.substitute_id, req.remark, user_id, org_id,
+            )
+    logger.info("排班创建: id=%s date=%s shift=%s org=%s", new_id, req.schedule_date, req.shift_type, org_id)
     return {"schedule_id": new_id}
 
 
-async def update_schedule(schedule_id: int, req: ScheduleCreate, user_id: int) -> dict:
-    """更新排班。"""
+async def update_schedule(schedule_id: int, req: ScheduleCreate, user_id: int,
+                          org_id: int | None = None) -> dict:
+    """更新排班（同 key 冲突检测防 500；org_id 缺失行回填 ADMIN-017）。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_schedule")
+        conflict = await db.fetchrow(
+            """
+            SELECT id, is_deleted FROM t_admin_schedule
+            WHERE physician_id = $1 AND schedule_date = $2 AND shift_type = $3 AND id <> $4
+            """,
+            req.physician_id, req.schedule_date, req.shift_type, schedule_id,
+        )
+        if conflict and not conflict["is_deleted"]:
+            raise ConflictError("该医师当日此班次已有排班记录")
+        if conflict:  # 软删行挡唯一键：先物理降级复活策略不可行，改为先清空目标行后更新
+            await conn.execute("DELETE FROM t_admin_schedule WHERE id = $1", conflict["id"])
         result = await conn.execute(
             """
             UPDATE t_admin_schedule SET physician_id = $2, dept_id = $3, schedule_date = $4,
                 shift_type = $5, status = $6, substitute_id = $7, remark = $8,
-                updated_by = $9, updated_at = NOW()
+                updated_by = $9, updated_at = NOW(),
+                org_id = COALESCE(org_id, $10)
             WHERE id = $1 AND is_deleted = 0
             """,
             schedule_id, req.physician_id, req.dept_id, req.schedule_date, req.shift_type,
-            req.status, req.substitute_id, req.remark, user_id,
+            req.status, req.substitute_id, req.remark, user_id, org_id,
         )
     if result == "UPDATE 0":
         raise NotFoundError("排班不存在")

@@ -56,7 +56,7 @@ async def create_schedule(
     user: CurrentUser = Depends(require_permission("t_admin_schedule:write")),
 ):
     """创建排班。"""
-    result = await schedule_service.create_schedule(req, user.user_id)
+    result = await schedule_service.create_schedule(req, user.user_id, user.org_id)
     return success(result, "排班已创建")
 
 
@@ -67,7 +67,7 @@ async def update_schedule(
     user: CurrentUser = Depends(require_permission("t_admin_schedule:write")),
 ):
     """更新排班。"""
-    result = await schedule_service.update_schedule(schedule_id, req, user.user_id)
+    result = await schedule_service.update_schedule(schedule_id, req, user.user_id, user.org_id)
     return success(result, "排班已更新")
 
 

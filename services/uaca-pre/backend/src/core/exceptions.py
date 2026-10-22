@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Any, Optional
 from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import logging
@@ -73,6 +74,23 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppException)
     async def _handle_app_exc(_: Request, exc: AppException):
         return JSONResponse(status_code=exc.http_status, content={"code": exc.code, "message": exc.message, "data": exc.details})
+
+    # UACA-021：422 校验错误统一为 {code,message,data} 契约，
+    # 前端不再拿到 FastAPI 原生 detail 数组（否则提示 [object Object]）
+    @app.exception_handler(RequestValidationError)
+    async def _handle_validation(_: Request, exc: RequestValidationError):
+        errors = [
+            {
+                "field": ".".join(str(x) for x in err.get("loc", []) if x != "body"),
+                "msg": err.get("msg"),
+                "type": err.get("type"),
+            }
+            for err in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=422,
+            content={"code": 422, "message": "参数校验失败", "data": {"errors": errors}},
+        )
 
     @app.exception_handler(Exception)
     async def _handle_unknown(_: Request, exc: Exception):

@@ -129,15 +129,13 @@ async def create_meeting(committee_id: int, req: CommitteeMeetingCreate, creator
     if not t_admin_committee:
         raise NotFoundError("委员会不存在")
 
-    # 生成 meeting_no：CM-委员会ID-序号
-    seq = await db.fetchval(
-        "SELECT COUNT(*) FROM t_admin_committee_meet WHERE committee_id = $1 AND is_deleted = 0",
-        committee_id,
-    )
-    meeting_no = f"CM-{committee_id:04d}-{seq + 1:03d}"
-
     async with db.transaction() as conn:
         await db.set_user_context(conn, creator_id, None, "t_admin_committee")
+        # meeting_no：CM-委员会ID-序号（fn_nextval 原子递增，防并发重号 ADMIN-015）
+        seq = await conn.fetchval(
+            "SELECT `public`.`fn_nextval`($1)", f"admin.cm_meet_{committee_id}"
+        )
+        meeting_no = f"CM-{committee_id:04d}-{seq:03d}"
         new_id = await conn.insert(
             """
             INSERT INTO t_admin_committee_meet (

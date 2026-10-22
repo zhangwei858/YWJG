@@ -124,7 +124,7 @@ async def expiry_alerts(
 async def statistics(
     user: CurrentUser = Depends(require_permission("credential:read")),
 ):
-    result = await credential_service.get_statistics()
+    result = await credential_service.get_statistics(user.org_id)
     return success(result)
 
 

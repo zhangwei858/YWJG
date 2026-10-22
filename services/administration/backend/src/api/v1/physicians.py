@@ -73,7 +73,7 @@ async def export_physicians(
         keyword=keyword, dept_id=dept_id, title_code=title_code,
         status=status, page=1, page_size=100,
     )
-    file_bytes = await physician_service.export_physicians(q)
+    file_bytes = await physician_service.export_physicians(q, user.org_id)
     return StreamingResponse(
         io.BytesIO(file_bytes),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

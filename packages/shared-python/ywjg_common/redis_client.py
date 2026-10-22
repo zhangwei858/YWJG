@@ -1,11 +1,19 @@
-"""共享 Redis 客户端：连接管理 + 未启用时进程内存降级。
+"""共享 Redis 客户端：连接管理 + 未启用时同机文件降级存储。
 
-AUTH-01/02 降级：Redis 未启用时的进程内存存储 key -> (value, expire_at)，
-get/set/delete 语义与 Redis 一致，保证 refresh 白名单与 logout 吊销
-在单进程内可用（多 worker / 多实例必须启用 Redis）。
+AUTH-01/02 降级：Redis 未启用时使用本地文件存储 key -> (value, expire_at)，
+get/set/delete 语义与 Redis 一致，保证 refresh 白名单与 logout 吊销在
+单机多 worker / 多服务场景可用（SHR-005：原实现降级为进程内字典，
+跨进程共享的 refresh 白名单语义被破坏，任一其他进程刷新必然 401）。
+
+注意：文件降级只在"同一台机器"上成立；跨机/集群部署必须启用 Redis。
+存储文件路径取 settings.local_key_store，缺省为系统临时目录。
 """
 from __future__ import annotations
+import asyncio
+import json
 import logging
+import os
+import tempfile
 import time
 from typing import Optional
 
@@ -15,17 +23,72 @@ from .config import get_settings
 
 logger = logging.getLogger(__name__)
 
+_DEFAULT_FALLBACK_FILE = os.path.join(
+    tempfile.gettempdir(), "ywjg-local-key-store.json")
+
 
 class RedisClient:
     def __init__(self):
         self._client = None
-        # 内存降级存储：key -> (value, expire_at)；expire_at=0 表示永不过期
+        # 内存缓存：key -> (value, expire_at)；expire_at=0 表示永不过期
         self._memory: dict[str, tuple[str, float]] = {}
+        # 降级文件（跨进程共享）；asyncio 锁只串行化本进程写，跨进程以整体重写保证弱一致
+        self._fallback_path = _DEFAULT_FALLBACK_FILE
+        self._file_loaded = False
+        self._file_mtime = 0.0
+        self._io_lock = asyncio.Lock()
+
+    def _set_fallback_path(self, path: str) -> None:
+        self._fallback_path = path
+        self._file_loaded = False
+        self._file_mtime = 0.0
+
+    # ---------------------------------------------------------------- 文件持久化
+    def _load_file_if_changed(self) -> None:
+        """按键读时拉近文件最新内容（跨进程写入可见）。"""
+        try:
+            path = self._fallback_path
+            mtime = os.path.getmtime(path) if os.path.exists(path) else 0
+            if mtime != self._file_mtime:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                # 整体替换而非 merge：其他进程的 delete 才能在本进程可见
+                # （写路径 set/delete 都同步落盘，内存与文件始终一致）
+                loaded = {}
+                for k, item in (data or {}).items():
+                    if isinstance(item, list) and len(item) == 2:
+                        loaded[k] = (str(item[0]), float(item[1]))
+                self._memory = loaded
+                self._file_mtime = mtime
+        except Exception as exc:  # 文件损坏/占用不应拖垮认证
+            logger.warning("本地降级存储读取失败（忽略）：%s", exc)
+
+    def _persist_file(self) -> None:
+        """整体重写降级文件（临时文件 + 原子替换，避免读到半截 JSON）。"""
+        path = self._fallback_path
+        try:
+            now = time.time()
+            clean = {
+                k: [v, e] for k, (v, e) in self._memory.items()
+                if e == 0 or e > now
+            }
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(clean, f, ensure_ascii=False)
+            os.replace(tmp, path)
+            self._file_mtime = os.path.getmtime(path)
+        except Exception as exc:
+            logger.warning("本地降级存储写入失败（仅进程内生效）：%s", exc)
 
     async def connect(self):
         settings = get_settings()
         if not settings.redis_enabled:
-            logger.warning("Redis 未启用（REDIS_ENABLED=false），降级为进程内存存储")
+            if settings.local_key_store:
+                self._set_fallback_path(settings.local_key_store)
+            logger.warning(
+                "Redis 未启用（REDIS_ENABLED=false），refresh 白名单降级为"
+                "同机文件存储 %s（跨机部署必须启用 Redis）",
+                self._fallback_path)
             return
         self._client = redis.Redis(host=settings.redis_host, port=settings.redis_port, password=settings.redis_password, decode_responses=True)
         await self._client.ping()
@@ -43,6 +106,11 @@ class RedisClient:
             raise RuntimeError("Redis 未连接")
         return self._client
 
+    @property
+    def enabled(self) -> bool:
+        """是否连了真实 Redis（False = 本地降级存储，跨 worker 语义有限）。"""
+        return self._client is not None
+
     def _mem_get(self, key: str) -> Optional[str]:
         item = self._memory.get(key)
         if item is None:
@@ -55,12 +123,16 @@ class RedisClient:
 
     async def get(self, key):
         if self._client is None:
+            self._load_file_if_changed()
             return self._mem_get(key)
         return await self._client.get(key)
 
     async def set(self, key, value, expire=None):
         if self._client is None:
-            self._memory[key] = (value, time.time() + expire if expire else 0.0)
+            async with self._io_lock:
+                self._load_file_if_changed()
+                self._memory[key] = (value, time.time() + expire if expire else 0.0)
+                self._persist_file()
             return
         if expire:
             await self._client.setex(key, expire, value)
@@ -69,9 +141,37 @@ class RedisClient:
 
     async def delete(self, key):
         if self._client is None:
-            self._memory.pop(key, None)
+            async with self._io_lock:
+                self._load_file_if_changed()
+                self._memory.pop(key, None)
+                self._persist_file()
             return
         await self._client.delete(key)
+
+    async def consume(self, key):
+        """原子消费：取出值并删除该 key（GETDEL 语义）。
+
+        SHR-003：refresh 白名单的校验+删除必须原子化——原实现 GET 与 DEL
+        两步存在 TOCTOU 竞态，同一 refresh token 并发刷新时多个请求可同时
+        通过校验并各自签发新 RT。
+        """
+        if self._client is not None:
+            script = (
+                "local v = redis.call('GET', KEYS[1]) "
+                "if v then redis.call('DEL', KEYS[1]) end "
+                "return v"
+            )
+            return await self._client.eval(script, 1, key)
+        async with self._io_lock:
+            self._load_file_if_changed()
+            value = self._memory.pop(key, None)  # pop 同时保证原子删除（本进程）
+            self._persist_file()
+            if value is None:
+                return None
+            v, expire_at = value
+            if expire_at and time.time() >= expire_at:
+                return None
+            return v
 
 
 redis_client = RedisClient()

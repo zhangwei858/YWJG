@@ -22,6 +22,11 @@ export function getRole(id: number): Promise<any> {
   return request.get(`/roles/${id}`) as any
 }
 
+/** 全量权限清单（UACA-004/025：权限穿梭框左侧数据源） */
+export function listPermissions(): Promise<Array<{ id: number; perm_code: string; perm_name: string; module: string }>> {
+  return request.get('/roles/permissions') as any
+}
+
 export function updateRolePermissions(id: number, perm_codes: string[]): Promise<void> {
   return request.patch(`/roles/${id}/permissions`, perm_codes) as any
 }

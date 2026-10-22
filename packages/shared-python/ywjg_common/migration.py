@@ -70,7 +70,11 @@ def baseline_from_env(var: str = "MIGRATION_BASELINE") -> int | None:
 
 
 def _history_table(service: str) -> str:
-    return f"`{_META_DB}`.`schema_migrations_{service.replace('-', '_')}`"
+    # SHR-034：服务名直接拼进历史表名标识符，必须白名单校验防反引号逃逸
+    safe = service.replace("-", "_")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", safe):
+        raise MigrationError(f"非法服务名（仅允许字母/数字/下划线/连字符）：{service!r}")
+    return f"`{_META_DB}`.`schema_migrations_{safe}`"
 
 
 def discover(sql_dir: Path) -> list[tuple[int, str, Path]]:
@@ -128,6 +132,15 @@ def split_mysql_script(text: str) -> list[str]:
             if c == "#":
                 nl = text.find("\n", i)
                 i = nl if nl != -1 else n
+            elif text[i:i + 3] == "/*!":
+                # SHR-021：/*! ... */ 是 MySQL 可执行注释（mysqldump 导出触发器/存储
+                # 过程时常用），不能整块丢弃——去掉 /*!版本号 标记后按普通 SQL 处理，
+                # 内部分号由外层 delim 逻辑正常切分。
+                end = text.find("*/", i + 2)
+                end_plus = (end + 2) if end != -1 else n
+                inner = re.sub(r"^\d+\s*", "", text[i + 3:end_plus - 2])
+                buf.append(inner)
+                i = end_plus
             else:
                 end = text.find("*/", i + 2)
                 i = (end + 2) if end != -1 else n
@@ -189,7 +202,16 @@ async def run(service: str, sql_dir: Path | str,
         await _ensure_domains(conn, settings.db_domains)
         rows = await _execute(
             conn, f"SELECT GET_LOCK('{_LOCK_NAME}', {int(_LOCK_TIMEOUT)}) AS ok", fetch=True)
-        if not rows or int(list(rows[0].values())[0]) != 1:
+        # SHR-034：GET_LOCK 可能返回 NULL（连接被 kill/异常），直接 int(None) 会
+        # 抛 TypeError 且绕过 MigrationError 的"启动失败"语义
+        if not rows:
+            raise MigrationError(
+                f"未取得迁移锁 {_LOCK_NAME}（锁查询无结果，检查数据库连接）")
+        locked = list(rows[0].values())[0]
+        if locked is None:
+            raise MigrationError(
+                f"未取得迁移锁 {_LOCK_NAME}：GET_LOCK 返回 NULL（连接异常或被中断）")
+        if int(locked) != 1:
             raise MigrationError(f"未取得迁移锁 {_LOCK_NAME}（超时 {_LOCK_TIMEOUT}s）")
         try:
             return await _run_locked(conn, service, migrations, baseline_version)

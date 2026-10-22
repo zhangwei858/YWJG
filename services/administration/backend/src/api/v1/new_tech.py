@@ -25,7 +25,7 @@ async def list_new_techs(
         page=page, page_size=page_size, status=status,
         tech_name=tech_name, dept_id=dept_id,
     )
-    result = await new_tech_service.list_new_techs(req)
+    result = await new_tech_service.list_new_techs(req, user.org_id)
     return success(result)
 
 
@@ -35,7 +35,7 @@ async def create_new_tech(
     user: CurrentUser = Depends(require_permission("new_tech:create")),
 ):
     """提交新技术准入申请。"""
-    result = await new_tech_service.create_new_tech(req, user.user_id)
+    result = await new_tech_service.create_new_tech(req, user.user_id, user.org_id)
     return success(result, "申请已提交")
 
 

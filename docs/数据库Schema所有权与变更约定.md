@@ -78,6 +78,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 |---|------|------|---------|
 | V-1 | quota 具备 `department` 写路径（INSERT/UPDATE/软删） | `services/quota/backend/src/sql/departments.py` + `services/department_service.py` + `api/v1/departments.py` | 下线写接口（仅保留 GET），写操作走 administration 的 API |
 | V-2 | cooperation-main 具备 `sys_config` 写路径（PUT /system/configs） | `services/cooperation-main/backend/src/services/config_service.py` + `api/v1/system.py` | 下线读写接口，配置修改统一走 uaca-pre（schema_check 的 WARN 连带项一并消除） |
+| U-1（例外，不整改） | uaca-pre `auth_service._audit_login` 对 `public.audit_log` 直接 INSERT（2026-10-22 审计修复 UACA-020） | `services/uaca-pre/backend/src/services/auth_service.py` | 仅触发器写入规则的登记例外：失败登录（账号不存在）无 sys_user 行变更，触发器覆盖不到；由 owner 服务补写精简审计行（不含 before/after 全列 JSON、无敏感列，查询侧脱敏）。已在 `schema_check.py` 的 `TRIGGER_ONLY_KNOWN` 通道登记 |
 **已整改**：
 
 | # | 违规 | 整改记录 |
@@ -142,7 +143,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 
 - 静态扫描 6 个服务源码中的全部 SQL 引用；裸表名按**该文件连接的默认库**解析（文件里若写了 `connect_kwargs("drg")`/`create_database("drg")` 就以它为准，否则取服务默认库，见第一节），不连数据库
 - **ERROR**：非 owner 服务的跨域写操作（DML/DDL）；以及**未加库名限定的跨库引用**——这类写法在 PG 时代靠 search_path 兜底能跑，MySQL 上必报"表不存在"
-- **KNOWN-VIOLATION**：2.4 清单内的已知项（当前登记 V-1 / V-2 / V-4 三项，V-3 已整改；脚本输出计数为**代码行级命中次数**，如 quota→department 在 3 个文件中命中即计 3，并非违规项数量）
+- **KNOWN-VIOLATION**：2.4 清单内的已知项（当前登记 V-1 / V-2 两项待整改 + U-1 audit_log 精简审计例外；V-3 / V-4 已整改；脚本输出计数为**代码行级命中次数**，如 quota→department 在 3 个文件中命中即计 3，并非违规项数量）
 - **WARN**：不在 3.1 白名单内的新增跨库读（提醒评审）
 
 运行方式（本地 / CI 通用，无需数据库）：

@@ -24,7 +24,7 @@ class PendingTaskQuery(BaseModel):
 class AlertQuery(BaseModel):
     """预警通知查询。"""
     alert_type: Optional[str] = Field(None, description="credential/incident/supervision")
-    severity: Optional[str] = Field(None, description="urgent/warning/notice")
+    severity: Optional[str] = Field(None, description="expired/urgent/warning/notice")
     limit: int = Field(10, ge=1, le=50)
 
 

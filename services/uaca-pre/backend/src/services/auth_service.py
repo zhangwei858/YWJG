@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from ..config import get_settings
+from ..core.audit_context import apply_audit_session, current_request_ip, current_user_agent
 from ..core.exceptions import AuthError, ValidationError
 from ..core.security import (
     create_access_token,
@@ -29,6 +30,38 @@ EPOCH_KEY_PREFIX = "rt-epoch:"
 def _db_now_naive() -> datetime:
     """MySQL 会话时区 +08:00，DATETIME 列存取均为 naive 北京时间，比较须用同基准。"""
     return (datetime.now(timezone.utc) + timedelta(hours=8)).replace(tzinfo=None)
+
+
+_RT_EPOCH_PREFIX = "rt-epoch:"
+
+
+async def _current_epoch(user_id: int) -> str:
+    return await redis_client.get(f"{_RT_EPOCH_PREFIX}{user_id}") or "0"
+
+
+async def _audit_login(success: bool, user_id: Optional[int], username: str,
+                       role_code: Optional[str], detail: Optional[str]) -> None:
+    """登录成功/失败写精简审计行（UACA-020）：不落全行 JSON，带 IP/UA。"""
+    try:
+        await db.execute(
+            """
+            INSERT INTO audit_log
+                (user_id, user_name, user_role, module, action, target_type, target_id,
+                 target_name, error_msg, request_ip, user_agent, result, created_at, is_deleted)
+            VALUES (COALESCE($1, 0), $2, $3, 'auth', $4, 'sys_user', $5, NULL, $6, $7, $8, $9, NOW(3), 0)
+            """,
+            user_id,
+            username,
+            role_code,
+            "LOGIN" if success else "LOGIN_FAIL",
+            str(user_id) if user_id is not None else None,
+            detail,
+            current_request_ip(),
+            current_user_agent(),
+            1 if success else 0,
+        )
+    except Exception:  # 审计失败不影响主流程
+        logger.warning("登录审计落库失败", exc_info=True)
 
 
 async def login(req: LoginRequest) -> dict:
@@ -66,32 +99,38 @@ async def login(req: LoginRequest) -> dict:
     if locked_until is not None and locked_until > _db_now_naive():
         raise AuthError(f"账户已锁定，请于 {locked_until.strftime('%H:%M')} 后重试")
 
-    # 5. 密码校验
+    # 5. 密码校验（UACA-007：失败计数原子自增，先自增后读判定，杜绝读-改-写竞态；
+    #    借用户变量确定阈值判断使用的正是本次自增后的计数，避免提前一次锁定）
     if not verify_password(req.password, row["password_hash"]):
-        # 失败计数 +1，达到阈值则锁定
-        new_fail = fail_count + 1
-        if new_fail >= settings.login_max_fail:
-            await db.execute(
-                f"""
-                UPDATE sys_user
-                SET login_fail_count = $2, locked_until = DATE_ADD(NOW(), INTERVAL {settings.login_lock_minutes} MINUTE)
-                WHERE id = $1
-                """,
-                row["id"],
-                new_fail,
-            )
+        settings_ = settings
+        await db.execute(
+            f"""
+            UPDATE sys_user
+            SET login_fail_count = @uaca_new_fail := login_fail_count + 1,
+                locked_until = IF(@uaca_new_fail >= {settings_.login_max_fail},
+                                  DATE_ADD(NOW(), INTERVAL {settings_.login_lock_minutes} MINUTE),
+                                  locked_until)
+            WHERE id = $1
+            """,
+            row["id"],
+        )
+        state = await db.fetchrow(
+            "SELECT login_fail_count, locked_until FROM sys_user WHERE id = $1", row["id"]
+        )
+        fail_now = int(state["login_fail_count"] or 0)
+        await _audit_login(False, row["id"], row["username"], row["role_code"],
+                           f"密码错误（第 {fail_now} 次）")
+        if state["locked_until"] is not None and state["locked_until"] > _db_now_naive():
             raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
-        else:
-            await db.execute(
-                "UPDATE sys_user SET login_fail_count = $2 WHERE id = $1",
-                row["id"],
-                new_fail,
-            )
-            raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_fail} 次")
+        raise AuthError(
+            f"用户名或密码错误，剩余尝试 {settings.login_max_fail - fail_now} 次"
+        )
 
-    # 6. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户）
+    # 6. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户；
+    #    心跳类 UPDATE 不再产生全行审计，登录审计由 _audit_login 精简落库）
     async with db.transaction() as conn:
         await db.set_user_context(conn, row["id"], row["username"], "auth")
+        await apply_audit_session(conn, row["role_code"])
         await conn.execute(
             """
             UPDATE sys_user
@@ -101,12 +140,13 @@ async def login(req: LoginRequest) -> dict:
             row["id"],
         )
 
-    # 7. 生成双令牌（携带 org_id）
+    # 7. 生成双令牌（携带 org_id 与令牌世代 epoch，UACA-006 吊销链）
+    epoch = await _current_epoch(row["id"])
     access_token, access_jti, access_expire = create_access_token(
         user_id=row["id"],
         username=row["username"],
         role_code=row["role_code"],
-        extra={"org_id": row.get("org_id")},
+        extra={"org_id": row.get("org_id"), "epoch": epoch},
     )
     refresh_token, refresh_jti, refresh_expire = create_refresh_token(
         user_id=row["id"], username=row["username"]
@@ -114,7 +154,6 @@ async def login(req: LoginRequest) -> dict:
 
     # 8. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
     #    epoch 为用户令牌世代：改密/重置密码会 bump（rt-epoch:{uid}），旧 token 随即吊销
-    epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{row['id']}") or "0"
     await redis_client.set(
         f"{RT_KEY_PREFIX}{refresh_jti}",
         f"{row['id']}:{epoch}",
@@ -144,6 +183,7 @@ async def login(req: LoginRequest) -> dict:
         )
 
     logger.info("用户登录成功: id=%s username=%s", row["id"], row["username"])
+    await _audit_login(True, row["id"], row["username"], row["role_code"], None)
 
     return {
         "access_token": access_token,
@@ -190,7 +230,8 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("账户已被禁用")
 
     access_token, _, access_expire = create_access_token(
-        user_id=row["id"], username=row["username"], role_code=row["role_code"]
+        user_id=row["id"], username=row["username"], role_code=row["role_code"],
+        extra={"epoch": current_epoch},
     )
 
     # 轮换：旧 refresh token 立即作废，签发新的（防止旧 token 被重放）
@@ -264,4 +305,8 @@ async def get_current_user_info(user_id: int) -> dict:
             user_info.org_type = org_row["org_type"]
             user_info.org_bed_count = org_row["bed_count"]
             user_info.org_logo_url = org_row["logo_url"]
+
+    # UACA-012：/auth/me 与登录响应使用同一 计算，need_change_password 不再恒 false
+    if row.get("password_expired_at") is not None:
+        user_info.need_change_password = row["password_expired_at"] < _db_now_naive()
     return user_info.model_dump()

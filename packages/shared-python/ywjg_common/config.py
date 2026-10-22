@@ -35,6 +35,13 @@ class Settings(BaseSettings):
         default=["public", "admin", "quota", "drg", "datafront"], alias="DB_DOMAINS"
     )
     db_pool_recycle: int = Field(default=3600, alias="DB_POOL_RECYCLE")
+    # SHR-006：池 acquire 超时（秒）——连接耗尽/泄漏时报错自愈而非请求永久挂起
+    db_acquire_timeout: int = Field(default=10, alias="DB_ACQUIRE_TIMEOUT")
+
+    # SHR-005：Redis 未启用时的本地降级存储文件（跨进程/多 worker 共享）
+    # 空值兜底为系统临时目录下的 ywjg-local-key-store.json（同机多进程可见；
+    # 跨机部署仍必须启用 Redis，否则刷新白名单语义不成立）
+    local_key_store: str = Field(default="", alias="LOCAL_KEY_STORE")
 
     redis_host: str = Field(default="redis", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
@@ -48,45 +55,53 @@ class Settings(BaseSettings):
 
     encryption_key: str = Field(default="", alias="ENCRYPTION_KEY")
 
-    # JWT 密钥路径：优先环境变量（start-dev.sh / Docker 均注入）；
-    # 兜底为工作目录下 secrets/（服务 cwd = backend/，与原 src/../secrets 等价）
+    # JWT 密钥路径：优先环境变量（start-dev.sh / Docker 均注入），经 pydantic-settings
+    # 的 env_file 同样可读（SHR-016：原 default_factory=os.getenv 在 env_file 场景永远
+    # 读不到 env.conf 的值，路径被静默忽略回退 cwd/secrets/）；两者都缺失时兜底
+    # 工作目录下 secrets/（服务 cwd = backend/，与原 src/../secrets 等价）
     jwt_private_key_path: str = Field(
-        default_factory=lambda: os.getenv(
-            "JWT_PRIVATE_KEY_PATH",
-            os.path.join(os.getcwd(), "secrets", "jwt-private.pem"),
-        )
+        default="", alias="JWT_PRIVATE_KEY_PATH"
     )
     jwt_public_key_path: str = Field(
-        default_factory=lambda: os.getenv(
-            "JWT_PUBLIC_KEY_PATH",
-            os.path.join(os.getcwd(), "secrets", "jwt-public.pem"),
-        )
+        default="", alias="JWT_PUBLIC_KEY_PATH"
     )
 
     @property
     def jwt_signing_key(self) -> str:
-        with open(self.jwt_private_key_path, "r") as f:
+        # 未配置任何路径时保留原兜底：服务 cwd 下 secrets/
+        path = self.jwt_private_key_path or os.path.join(os.getcwd(), "secrets", "jwt-private.pem")
+        with open(path, "r") as f:
             return f.read()
 
     @property
     def jwt_verify_key(self) -> str:
-        with open(self.jwt_public_key_path, "r") as f:
+        path = self.jwt_public_key_path or os.path.join(os.getcwd(), "secrets", "jwt-public.pem")
+        with open(path, "r") as f:
             return f.read()
 
     @property
     def aes_key_bytes(self) -> bytes:
+        # SHR-014：按 UTF-8 字节计长（原按字符数校验，多字节密钥 32 字符=96 字节
+        # 会在首次加密时抛 ValueError）；超长不再静默截断（截断会让密钥轮换后
+        # 旧密文全部不可解密且无告警）；过短时 dev 兜底补 0（兼容已存的密文）
         key = self.encryption_key
-        if len(key) < 32:
+        key_bytes = key.encode("utf-8")
+        if len(key_bytes) < 32:
             if self.app_env == "production":
                 raise RuntimeError(
-                    "ENCRYPTION_KEY must be configured (>=32 chars) in production"
+                    "ENCRYPTION_KEY must be configured (32 bytes) in production"
                 )
             logger.critical(
                 "ENCRYPTION_KEY missing/too short: using insecure padded key "
-                "(dev-only fallback). Set ENCRYPTION_KEY (32+ chars) for AES-256."
+                "(dev-only fallback). Set ENCRYPTION_KEY (32 bytes) for AES-256."
             )
-            key = key.ljust(32, "0")
-        return key[:32].encode("utf-8")
+            key_bytes = key_bytes.ljust(32, b"0")
+        elif len(key_bytes) > 32:
+            raise RuntimeError(
+                f"ENCRYPTION_KEY must be exactly 32 bytes, got {len(key_bytes)} "
+                "(UTF-8). 多字节字符请注意按字节计；过长密钥请改用恰好 32 字节"
+            )
+        return key_bytes
 
     cors_origin_list: List[str] = Field(
         default=[
@@ -96,6 +111,8 @@ class Settings(BaseSettings):
             "http://localhost:3004",
             "http://localhost:3005",
             "http://localhost:3006",
+            # SHR-019：data-front 前端端口，缺失时跨域预检直接被拒
+            "http://localhost:3007",
         ],
         alias="CORS_ORIGINS",
     )

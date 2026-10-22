@@ -54,9 +54,55 @@ export function redirectToPortalLogin(redirectHref?: string): void {
   window.location.replace(`${portal}/login?redirect=${redirect}`)
 }
 
+/**
+ * SHR-010：允许向本窗口注入 SSO 凭据的来源（门户）origin 白名单。
+ * 默认包含全部本地前端端口与自身 origin（生产网关部署时门户与子应用同源）；
+ *-env VITE_SSO_ALLOWED_ORIGINS 可按逗号分隔追加生产/内网门户地址。
+ */
+export const SSO_ALLOWED_ORIGINS: ReadonlySet<string> = new Set<string>(
+  [
+    'http://localhost:3001',
+    'http://localhost:3002',
+    'http://localhost:3003',
+    'http://localhost:3004',
+    'http://localhost:3005',
+    'http://localhost:3006',
+    'http://localhost:3007',
+    window.location.origin,
+    ...(import.meta.env.VITE_SSO_ALLOWED_ORIGINS
+      ? String(import.meta.env.VITE_SSO_ALLOWED_ORIGINS)
+          .split(',').map((o) => o.trim()).filter(Boolean)
+      : []),
+  ],
+)
+
+/**
+ * SHR-010：校验消息来源——origin 必须在门户白名单内，且发送方必须是
+ * 打开我们的窗口（opener）或父窗口（同源网关 iframe/gateway 布局）。
+ * 阻断任意第三方页面（opener/iframe 引用）伪造 SSO_AUTH 注入攻击者 token。
+ * 返回 true 表示通过校验，处理方可以继续消费消息。
+ */
+export function isTrustedSsoMessage(event: MessageEvent): boolean {
+  const originOk = SSO_ALLOWED_ORIGINS.has(event.origin)
+  const source = event.source as unknown
+  const sourceOk = !!source && (source === window.opener || source === window.parent)
+  if (!originOk || !sourceOk) {
+    if (import.meta.env.DEV) {
+      console.warn('[sso] 已拒绝不可信的 postMessage：origin=%s source 一致=%s', event.origin, sourceOk)
+    }
+    return false
+  }
+  return true
+}
+
+/** SSO 消息类型（门户 ↔ 子应用协议，Portal 侧发送） */
+export type SsoMessageType = 'SSO_AUTH' | 'SSO_LOGOUT'
+
 export function initSSOLogin(): void {
   // 监听门户 postMessage 注入 token
   window.addEventListener('message', (event: MessageEvent) => {
+    // SHR-010：先校验 origin 与 source，任意窗口不得注入凭据
+    if (!isTrustedSsoMessage(event)) return
     if (event.data && event.data.type === 'SSO_AUTH') {
       const { token, refresh_token, username, real_name } = event.data
       if (token) {
@@ -70,8 +116,31 @@ export function initSSOLogin(): void {
         if (real_name) localStorage.setItem('sso_real_name', real_name)
         // 路由守卫的 waitForSsoToken 轮询检测到 token 后自动放行，无需在此跳转
       }
+    } else if (event.data && event.data.type === 'SSO_LOGOUT') {
+      // SHR-011：门户广播登出——子窗口立即清理本地凭据并标记已否决，
+      // 后续任何重放注入都会被拒；同时通知路由守卫/重定向逻辑（清空即触发）
+      const token = localStorage.getItem('access_token')
+      if (token) markTokenRejected(token)
+      clearSSOToken()
     }
   })
+}
+
+/**
+ * SHR-011：向所有子窗口广播登出/令牌吊销（Portal 侧在登出时调用；
+ * 子应用 clearSSOToken 后守卫等待期超时自会走门户登录页）。
+ * 注意：发送后应停止向子窗口重发已登出的 token（Portal.vue 批次接入）。
+ */
+export function broadcastLogoutToChildren(children: Array<Window | null | undefined>): void {
+  for (const win of children) {
+    if (!win) continue
+    try {
+      // 登出广播不含任何凭据，'*' 只为兼容跨源子窗口（读取其 location.origin 会抛 SecurityError）
+      win.postMessage({ type: 'SSO_LOGOUT' }, '*')
+    } catch {
+      // 受子应用未就绪等情况：忽略单窗口失败
+    }
+  }
 }
 
 /**

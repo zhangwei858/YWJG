@@ -28,7 +28,7 @@
         <el-menu-item index="/medical-quality/mdt" v-if="auth.hasPerm('mdt:read')">MDT会诊</el-menu-item>
         <el-menu-item index="/medical-quality/new-tech" v-if="auth.hasPerm('new_tech:read')">新技术准入</el-menu-item>
         <el-menu-item index="/medical-quality/incidents" v-if="auth.hasPerm('incident:read')">不良事件</el-menu-item>
-        <el-menu-item index="/medical-quality/complaints" v-if="auth.hasPerm('complaint:read')">医疗纠纷</el-menu-item>
+        <el-menu-item index="/medical-quality/complaints" v-if="auth.hasPerm('t_admin_complaint:read')">医疗纠纷</el-menu-item>
       </el-sub-menu>
 
       <!-- 风险风控预警 -->

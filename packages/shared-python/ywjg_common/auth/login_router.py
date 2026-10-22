@@ -8,10 +8,13 @@
 端点函数注解需要直接引用闭包里的 current_user_dep / LoginRequest 对象，
 字符串化注解会让 FastAPI 解析失败。
 """
-from fastapi import APIRouter
+from typing import Optional
+
+from fastapi import APIRouter, Header
 
 from . import auth_service
 from .schemas import LoginRequest, RefreshRequest
+from ..security import decode_token
 
 
 def build_login_router(current_user_dep, ok):
@@ -29,9 +32,20 @@ def build_login_router(current_user_dep, ok):
         return ok(await auth_service.refresh(req.refresh_token), "刷新成功")
 
     @router.post("/logout")
-    async def logout(req: RefreshRequest):
-        """登出（吊销 Refresh Token）。"""
-        await auth_service.logout(req.refresh_token)
+    async def logout(req: RefreshRequest,
+                     authorization: Optional[str] = Header(default=None)):
+        """登出：吊销 Refresh Token，并将 Access Token jti 写入黑名单（SHR-002）。
+
+        前端统一经拦截器带 Authorization 头，从这里解析 access jti；
+        无效令牌/无头请求仍视为登出成功（不阻断）。
+        """
+        access_jti = None
+        if authorization and authorization.startswith("Bearer "):
+            try:
+                access_jti = decode_token(authorization.split(None, 1)[1]).get("jti")
+            except Exception:
+                access_jti = None
+        await auth_service.logout(req.refresh_token, access_jti)
         return ok(None, "已登出")
 
     @router.get("/me")

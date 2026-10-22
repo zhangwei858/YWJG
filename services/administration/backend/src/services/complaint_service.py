@@ -273,6 +273,30 @@ async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int) 
             user_id,
             user_id,
         )
+        # 同事务同步主表：科室/处理人更新（ADMIN-004：此前仅写流水表，主表永不更新）；
+        # 待登记(0)转办后视为派单 → 处理中(1)。与 update_complaint 指派处理人的规则保持一致。
+        if req.to_handler_id is not None and existing["status"] == 0:
+            await conn.execute(
+                """
+                UPDATE t_admin_complaint
+                SET dept_id = $2, handler_id = $3, status = 1,
+                    assigned_at = COALESCE(assigned_at, NOW()),
+                    updated_by = $4, updated_at = NOW()
+                WHERE id = $1 AND is_deleted = 0
+                """,
+                complaint_id, req.to_dept_id, req.to_handler_id, user_id,
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE t_admin_complaint
+                SET dept_id = $2,
+                    handler_id = COALESCE($3, handler_id),
+                    updated_by = $4, updated_at = NOW()
+                WHERE id = $1 AND is_deleted = 0
+                """,
+                complaint_id, req.to_dept_id, req.to_handler_id, user_id,
+            )
         # transferred_at 由库侧默认值生成，需在事务内回读
         row = await conn.fetchrow(
             "SELECT id, transferred_at FROM t_admin_complaint_xfer WHERE id = $1", new_id

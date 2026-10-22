@@ -428,28 +428,34 @@ async def get_expiry_alerts(alert_level: Optional[int] = None) -> dict:
 # =====================================================
 # 资质统计看板
 # =====================================================
-async def get_statistics() -> dict:
-    """资质统计看板数据。"""
+async def get_statistics(org_id: int | None = None) -> dict:
+    """资质统计看板数据（带机构隔离 ADMIN-019）。"""
+    # 机构过滤：沿用 list 口径 (org_id = $1 OR org_id IS NULL)
+    org_clause = " AND (c.org_id = $1 OR c.org_id IS NULL) " if org_id is not None else ""
+    org_args: list[Any] = [org_id] if org_id is not None else []
+
     # 状态分布
     status_rows = await db.fetch(
-        """
+        f"""
         SELECT status, COUNT(*) AS cnt
-        FROM t_admin_credential WHERE is_deleted = 0
+        FROM t_admin_credential c WHERE is_deleted = 0{org_clause}
         GROUP BY status ORDER BY status
-        """
+        """,
+        *org_args,
     )
     status_dist = {r["status"]: r["cnt"] for r in status_rows}
 
     # 类型分布（有效资质）
     type_rows = await db.fetch(
-        """
+        f"""
         SELECT c.credential_type AS credential_type, ct.type_name, COUNT(*) AS cnt
         FROM t_admin_credential c
         LEFT JOIN t_admin_cred_type ct ON c.credential_type = ct.type_code
-        WHERE c.is_deleted = 0 AND c.status = 1
+        WHERE c.is_deleted = 0 AND c.status = 1{org_clause}
         GROUP BY c.credential_type, ct.type_name
         ORDER BY cnt DESC
-        """
+        """,
+        *org_args,
     )
     type_dist = [
         {"credential_type": r["credential_type"], "type_name": r["type_name"] or "", "count": r["cnt"]}
@@ -457,7 +463,13 @@ async def get_statistics() -> dict:
     ]
 
     # 到期预警计数
-    alert_count = await db.fetchval(cred_sql.CREDENTIAL_EXPIRY_COUNT)
+    if org_id is None:
+        alert_count = await db.fetchval(cred_sql.CREDENTIAL_EXPIRY_COUNT)
+    else:
+        alert_count = await db.fetchval(
+            cred_sql.CREDENTIAL_EXPIRY_COUNT + " AND (c.org_id = $1 OR c.org_id IS NULL)",
+            org_id,
+        )
 
     return {
         "status_distribution": status_dist,

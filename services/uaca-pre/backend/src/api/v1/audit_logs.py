@@ -1,17 +1,39 @@
 """审计日志 API 路由。
 
-设计稿第6轮 §三 操作日志查询 API（路由收敛进 ywjg_common.auth）。
+UACA-017：本服务为 audit_log owner（约定 2.2），改用本地查询实现
+（共享 build_audit_logs_router 走共享 audit_service，`if user_id:` 会漏 user_id=0，
+日期边界也在此归一），响应契约与原共享路由保持一致。
 """
 from __future__ import annotations
 
-from ywjg_common.auth.audit_router import build_audit_logs_router
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
 
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
-from ...services import audit_service  # noqa: F401  导入即完成 configure 依赖注入
+from ...services import audit_service
 
-router = build_audit_logs_router(
-    current_user_cls=CurrentUser,
-    require_permission=require_permission,
-    ok=success,
-)
+router = APIRouter(prefix="/audit-logs")
+
+
+@router.get("")
+async def list_audit_logs(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user_id: Optional[int] = Query(None, description="按操作人过滤（0=系统操作）"),
+    user_name: Optional[str] = None,
+    module: Optional[str] = None,
+    action: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    user: CurrentUser = Depends(require_permission("system:audit:read")),
+):
+    """审计日志查询。"""
+    result = await audit_service.list_audit_logs(
+        page=page, page_size=page_size,
+        user_id=user_id, user_name=user_name,
+        module=module, action=action,
+        start_date=start_date, end_date=end_date,
+    )
+    return success(result)

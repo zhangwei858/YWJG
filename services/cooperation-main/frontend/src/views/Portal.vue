@@ -48,9 +48,13 @@
             <div class="kpi-icon" :style="{ background: k.iconBg, color: k.iconColor }">
               <component :is="k.icon" :size="15" />
             </div>
-            <span v-if="k.trend" class="kpi-trend" :class="k.trendDir">{{ k.trend }}</span>
           </div>
-          <div class="kpi-value">{{ k.value }}<span class="kpi-unit">{{ k.unit }}</span></div>
+          <div class="kpi-value">
+            <template v-if="k.value !== null">
+              {{ kpiDisplay(k) }}<span class="kpi-unit">{{ k.unit }}</span>
+            </template>
+            <template v-else>—<span class="kpi-unit">数据建设中</span></template>
+          </div>
           <div class="kpi-label">{{ k.label }}</div>
         </div>
       </div>
@@ -113,6 +117,7 @@
                   <div class="feed-meta">{{ a.dept }} · {{ a.time }}</div>
                 </div>
               </div>
+              <el-empty v-if="alertsLoaded && alerts.length === 0" description="暂无预警" :image-size="60" />
             </div>
           </div>
         </div>
@@ -192,19 +197,25 @@ const kpiValue = ref({ credential_compliance_rate: 0, supervision_pass_rate: 0 }
 const credentialAlerts = ref({ urgent: 0, warning: 0, notice: 0 })
 
 const kpis = computed(() => [
-  { label:'核心制度执行率', value:(kpiValue.value.credential_compliance_rate ?? 97.8).toFixed(1), unit:'%', icon:DocumentChecked,
-    accentClass:'accent-blue', iconBg:'rgba(59,130,246,.08)', iconColor:'#3b82f6', trend:'+0.5%', trendDir:'up' as const },
-  { label:'病历甲级率',     value:'94.5', unit:'%', icon:Check,
-    accentClass:'accent-green', iconBg:'rgba(16,185,129,.08)', iconColor:'#10b981', trend:'+1.2%', trendDir:'up' as const },
-  { label:'手术安全核查率', value:'97.2', unit:'%', icon:Check,
-    accentClass:'accent-amber', iconBg:'rgba(245,158,11,.08)', iconColor:'#f59e0b', trend:'+0.3%', trendDir:'up' as const },
-  { label:'指标达标率',     value:'88.6', unit:'%', icon:TrendCharts,
-    accentClass:'accent-purple', iconBg:'rgba(139,92,246,.08)', iconColor:'#8b5cf6', trend:'-0.8%', trendDir:'down' as const },
-  { label:'待处理预警',     value: String(credentialAlerts.value.urgent + credentialAlerts.value.warning), unit:'条', icon:Warning,
+  { label:'资质合规率', value: kpiValue.value.credential_compliance_rate ?? null, fmt: 1, unit:'%', icon:DocumentChecked,
+    accentClass:'accent-blue', iconBg:'rgba(59,130,246,.08)', iconColor:'#3b82f6' },
+  { label:'病历甲级率', value: null, unit:'%', icon:Check,
+    accentClass:'accent-green', iconBg:'rgba(16,185,129,.08)', iconColor:'#10b981' },
+  { label:'手术安全核查率', value: null, unit:'%', icon:Check,
+    accentClass:'accent-amber', iconBg:'rgba(245,158,11,.08)', iconColor:'#f59e0b' },
+  { label:'指标达标率', value: null, unit:'%', icon:TrendCharts,
+    accentClass:'accent-purple', iconBg:'rgba(139,92,246,.08)', iconColor:'#8b5cf6' },
+  { label:'待处理预警', value: credentialAlerts.value.urgent + credentialAlerts.value.warning, unit:'条', icon:Warning,
     accentClass:'accent-red', iconBg:'rgba(239,68,68,.08)', iconColor:'#ef4444' },
-  { label:'不合理用药率',   value:'3.2', unit:'%', icon:DataAnalysis,
+  { label:'不合理用药率', value: null, unit:'%', icon:DataAnalysis,
     accentClass:'accent-cyan', iconBg:'rgba(6,182,212,.08)', iconColor:'#06b6d4' },
 ])
+
+// CM-007: 接口无对应口径的 KPI 显示"—"占位，禁止编造数值
+function kpiDisplay(k: { value: number | null; fmt?: number }): string {
+  if (k.value === null || k.value === undefined || Number.isNaN(k.value)) return '—'
+  return k.fmt ? k.value.toFixed(1) : String(k.value)
+}
 
 // ===== 图表 =====
 const incidentOption = computed(() => ({
@@ -219,13 +230,14 @@ const incidentOption = computed(() => ({
   ],
 }))
 
-// ===== 预警流 =====
-const alerts = ref([
-  { id:1, dot:'#ef4444', title:'医师资质即将到期：3名医师30天内到期', dept:'心内科', time:'10分钟前' },
-  { id:2, dot:'#f59e0b', title:'病历质量预警：昨日出院病历甲级率不达标', dept:'骨科',   time:'1小时前' },
-  { id:3, dot:'#3b82f6', title:'不合理用药提醒：抗菌药物使用强度偏高', dept:'呼吸科', time:'2小时前' },
-  { id:4, dot:'#f59e0b', title:'督导检查：心血管内科整改复核',         dept:'心内科', time:'3小时前' },
-])
+// ===== 预警流（CM-007：接口失败保留空态，不再使用 mock 数组）=====
+const alerts = ref<Array<{ id: number; dot: string; title: string; dept: string; time: string }>>([])
+const alertsLoaded = ref(false)
+
+function alertDot(a: { severity?: string; alert_type?: string }): string {
+  return a.severity === 'urgent' || a.severity === 'expired' ? '#ef4444'
+    : a.severity === 'warning' ? '#f59e0b' : '#3b82f6'
+}
 
 // 子系统入口地址：开发默认 localhost，部署时通过 Vite 环境变量覆盖（.env.production）
 const APP_URLS: Record<string, string> = {
@@ -334,11 +346,12 @@ async function loadDashboard() {
       title: a.title,
       dept: a.dept_name || '未知科室',
       time: a.created_at || '刚刚',
-      dot: a.severity === 'urgent' ? '#ef4444' : a.severity === 'warning' ? '#f59e0b' : '#3b82f6',
+      dot: alertDot(a),
     }))
   } catch {
-    incidentLoaded.value = true
+    incidentLoaded.value = true  // CM-007: 失败仅置已加载，预警区保持空态
   }
+  alertsLoaded.value = true
 }
 
 onMounted(() => {

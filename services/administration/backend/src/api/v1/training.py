@@ -91,8 +91,9 @@ async def list_questions(
     page_size: int = Query(50, ge=1, le=200),
     user: CurrentUser = Depends(require_permission("training:read")),
 ):
-    """课程题目列表。"""
-    result = await training_service.list_questions(course_id, page, page_size)
+    """课程题目列表（仅题库管理者可见答案与解析，防题库泄露 ADMIN-008）。"""
+    include_answer = user.is_admin or "training:question:manage" in user.permissions
+    result = await training_service.list_questions(course_id, page, page_size, include_answer=include_answer)
     return success(result)
 
 
@@ -103,7 +104,7 @@ async def create_question(
     user: CurrentUser = Depends(require_permission("training:create")),
 ):
     """添加题目。"""
-    result = await training_service.create_question(req, course_id)
+    result = await training_service.create_question(req, course_id, user.user_id)
     return success(result, "题目添加成功")
 
 
@@ -112,8 +113,9 @@ async def get_question(
     question_id: int,
     user: CurrentUser = Depends(require_permission("training:read")),
 ):
-    """题目详情。"""
-    result = await training_service.get_question(question_id)
+    """题目详情（仅题库管理者可见答案与解析）。"""
+    include_answer = user.is_admin or "training:question:manage" in user.permissions
+    result = await training_service.get_question(question_id, include_answer=include_answer)
     return success(result)
 
 
@@ -124,7 +126,7 @@ async def update_question(
     user: CurrentUser = Depends(require_permission("training:update")),
 ):
     """更新题目。"""
-    result = await training_service.update_question(question_id, req)
+    result = await training_service.update_question(question_id, req, user.user_id)
     return success(result, "题目更新成功")
 
 
@@ -134,7 +136,7 @@ async def delete_question(
     user: CurrentUser = Depends(require_permission("training:delete")),
 ):
     """删除题目。"""
-    result = await training_service.delete_question(question_id)
+    result = await training_service.delete_question(question_id, user.user_id)
     return success(result, "题目已删除")
 
 
@@ -148,7 +150,7 @@ async def enroll_course(
     user: CurrentUser = Depends(require_permission("training:enroll")),
 ):
     """报名课程。"""
-    result = await training_service.enroll_course(course_id, physician_id)
+    result = await training_service.enroll_course(course_id, physician_id, user.user_id)
     return success(result, result.get("message", "操作成功"))
 
 
@@ -160,8 +162,8 @@ async def start_exam(
     enrollment_id: int,
     user: CurrentUser = Depends(require_permission("training:start")),
 ):
-    """开始考试，返回题目。"""
-    result = await training_service.start_exam(enrollment_id, user.user_id)
+    """开始考试，返回题目。医师身份取 sys_user.physician_id（ADMIN-009）。"""
+    result = await training_service.start_exam(enrollment_id, await training_service.get_user_physician(user.user_id))
     return success(result)
 
 
@@ -171,8 +173,13 @@ async def submit_exam(
     req: ExamSubmit,
     user: CurrentUser = Depends(require_permission("training:submit")),
 ):
-    """提交答卷，自动判分。"""
-    result = await training_service.submit_exam(enrollment_id, user.user_id, req)
+    """提交答卷，自动判分（已通过即锁定，防重复刷分 ADMIN-010）。"""
+    result = await training_service.submit_exam(
+        enrollment_id,
+        await training_service.get_user_physician(user.user_id),
+        req,
+        operator_id=user.user_id,
+    )
     return success(result, "考试提交成功")
 
 

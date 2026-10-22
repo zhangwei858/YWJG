@@ -8,8 +8,18 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     component: () => import('@/components/Layout/AppLayout.vue'),
-    redirect: '/users',
+    /**
+     * UACA-013 修复：'/' 不再 redirect 到受权限守卫保护的 '/users'。
+     * 守卫对无权限用户 next({path:'/'}) 会命中 public 的 Home 工作台，
+     * 由 Home.vue 跳转到第一个可访问菜单或展示 403（无限重定向消除）。
+     */
     children: [
+      {
+        path: '',
+        name: 'Home',
+        component: () => import('@/views/Home.vue'),
+        meta: { title: '工作台', public: true },
+      },
       {
         path: 'users',
         name: 'UserList',

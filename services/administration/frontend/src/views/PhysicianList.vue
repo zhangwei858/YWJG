@@ -36,13 +36,13 @@
     <!-- 工具栏 -->
     <div class="table-operations">
       <el-button
-        v-if="auth.hasPerm('physician:create')"
+        v-if="auth.hasPerm('t_admin_physician:create')"
         type="primary"
         :icon="Plus"
         @click="handleCreate"
       >新建医师</el-button>
       <el-upload
-        v-if="auth.hasPerm('physician:import')"
+        v-if="auth.hasPerm('t_admin_physician:import')"
         :show-file-list="false"
         :before-upload="handleImport"
         accept=".xlsx,.xls"
@@ -50,7 +50,7 @@
         <el-button :icon="Upload">批量导入</el-button>
       </el-upload>
       <el-button
-        v-if="auth.hasPerm('physician:export')"
+        v-if="auth.hasPerm('t_admin_physician:export')"
         :icon="Download"
         @click="handleExport"
       >导出</el-button>
@@ -79,7 +79,7 @@
       <el-table-column label="操作" width="180" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="handleEdit(row)">编辑</el-button>
-          <el-dropdown v-if="auth.hasPerm('physician:status:change')" @command="(cmd: string) => handleStatusChange(row, cmd)">
+          <el-dropdown v-if="auth.hasPerm('t_admin_physician:status:change')" @command="(cmd: string) => handleStatusChange(row, cmd)">
             <el-button link type="warning" size="small">变更状态<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
             <template #dropdown>
               <el-dropdown-menu>

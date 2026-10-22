@@ -1,11 +1,14 @@
 """全局异常与统一响应。"""
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================================
@@ -107,7 +110,11 @@ def register_exception_handlers(app: FastAPI) -> None:
         from ..config import get_settings
 
         settings = get_settings()
-        msg = str(exc) if settings.app_debug else "服务器内部错误"
+        # CM-022: 生产环境禁止 APP_DEBUG 透传内部异常/SQL 细节
+        debug_effective = settings.app_debug and settings.app_env != "production"
+        msg = str(exc) if debug_effective else "服务器内部错误"
+        # 单行记录避免日志出现大段 Traceback 文本（详细栈由 uvicorn/error 日志决定）
+        logger.error("未处理异常 %s: %s", type(exc).__name__, exc)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"code": 500, "message": msg, "data": None},

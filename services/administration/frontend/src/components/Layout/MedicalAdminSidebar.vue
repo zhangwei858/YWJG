@@ -25,7 +25,7 @@
         </template>
         <el-menu-item index="/medical-admin/med-admin" v-if="auth.hasPerm('med_admin:read')">医务管理</el-menu-item>
         <el-menu-item index="/medical-admin/supervisions" v-if="auth.hasPerm('supervision:read')">督导检查</el-menu-item>
-        <el-menu-item index="/medical-admin/consultations" v-if="auth.hasPerm('consultation:read')">会诊管理</el-menu-item>
+        <el-menu-item index="/medical-admin/consultations" v-if="auth.hasPerm('t_admin_consult:read')">会诊管理</el-menu-item>
         <el-menu-item index="/medical-admin/surgery-reports" v-if="auth.hasPerm('surgery:read')">重大手术</el-menu-item>
         <el-menu-item index="/medical-admin/core-systems" v-if="auth.hasPerm('core_system:read')">核心制度</el-menu-item>
       </el-sub-menu>
@@ -36,10 +36,10 @@
           <el-icon><User /></el-icon>
           <span>医务人员与机构</span>
         </template>
-        <el-menu-item index="/medical-admin/physicians" v-if="auth.hasPerm('physician:read')">医师档案</el-menu-item>
+        <el-menu-item index="/medical-admin/physicians" v-if="auth.hasPerm('t_admin_physician:read')">医师档案</el-menu-item>
         <el-menu-item index="/medical-admin/departments" v-if="auth.hasPerm('department:read')">科室管理</el-menu-item>
         <el-menu-item index="/medical-admin/credentials" v-if="auth.hasPerm('credential:read')">资质授权</el-menu-item>
-        <el-menu-item index="/medical-admin/committees" v-if="auth.hasPerm('committee:read')">委员会管理</el-menu-item>
+        <el-menu-item index="/medical-admin/committees" v-if="auth.hasPerm('t_admin_committee:read')">委员会管理</el-menu-item>
       </el-sub-menu>
 
       <!-- 考核与教培管理 -->
@@ -61,8 +61,8 @@
           <el-icon><Notebook /></el-icon>
           <span>院务与日常办公</span>
         </template>
-        <el-menu-item index="/medical-admin/schedules" v-if="auth.hasPerm('schedule:read')">排班管理</el-menu-item>
-        <el-menu-item index="/medical-admin/notices" v-if="auth.hasPerm('notice:read')">通知公告</el-menu-item>
+        <el-menu-item index="/medical-admin/schedules" v-if="auth.hasPerm('t_admin_schedule:read')">排班管理</el-menu-item>
+        <el-menu-item index="/medical-admin/notices" v-if="auth.hasPerm('t_admin_notice:read')">通知公告</el-menu-item>
         <el-menu-item index="/medical-admin/policies" v-if="auth.hasPerm('policy:read')">制度体系</el-menu-item>
         <el-menu-item index="/medical-admin/surveys" v-if="auth.hasPerm('survey:read')">满意度调查</el-menu-item>
       </el-sub-menu>

@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import json
+import logging
 import re
 import uuid
 from typing import Any, Sequence
@@ -21,6 +22,8 @@ from typing import Any, Sequence
 from pymysql.converters import escape_string
 
 __all__ = ["bind", "literal", "BindingError"]
+
+logger = logging.getLogger(__name__)
 
 _PARAM = re.compile(r"\$(\d+)")
 
@@ -40,6 +43,9 @@ def literal(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, decimal.Decimal):
+        # SHR-030：NaN/Infinity 会渲染成裸 NaN 造成 1054 语法错误
+        if not value.is_finite():
+            raise BindingError(f"不支持的十进制值：{value!r}")
         return str(value)
     if isinstance(value, float):
         if value != value or value in (float("inf"), float("-inf")):
@@ -58,7 +64,8 @@ def literal(value: Any) -> str:
     if isinstance(value, dt.date):
         return f"'{value:%Y-%m-%d}'"
     if isinstance(value, dt.time):
-        return f"'{value:%H:%M:%S}'"
+        # SHR-031：与 datetime 分支一致保留微秒（TIME(6) 精度不丢）
+        return f"'{value:%H:%M:%S}.{value.microsecond:06d}'" if value.microsecond else f"'{value:%H:%M:%S}'"
     if isinstance(value, dt.timedelta):
         # MySQL 无 interval 绑定值，按秒给数值（调用处自己做 DATE_ADD）
         return str(int(value.total_seconds()))
@@ -69,41 +76,71 @@ def literal(value: Any) -> str:
     raise BindingError(f"不支持的参数类型：{type(value).__name__}（{value!r}）")
 
 
-def _split_outside_literals(query: str) -> list[tuple[str, bool]]:
-    """把 SQL 切成 (片段, 是否字符串字面量) 列表，避免替换掉字面量里的 `$1`。"""
-    out: list[tuple[str, bool]] = []
+def _split_outside_literals(query: str) -> list[tuple[str, str]]:
+    """把 SQL 切成 (片段, kind) 列表，kind ∈ {'sql', 'literal', 'comment'}。
+
+    SHR-008：MySQL 未启用 ANSI_QUOTES 时 `"..."` 是字符串字面量，反引号是标识符；
+    `--`/`#`/`/* */` 是注释——这些片段与 `'...'` 字符串一样不可进行 `$n` 替换/
+    占位符识别（原实现只识别单引号，字面量、注释、标识符里的 $1 会被写坏或误报）。
+    """
+    out: list[tuple[str, str]] = []
     buf: list[str] = []
     i, n = 0, len(query)
     while i < n:
         c = query[i]
-        if c == "'":
-            out.append(("".join(buf), False))
+        if c in "'\"`":
+            out.append(("".join(buf), "sql"))
             buf = []
             j = i + 1
             while j < n:
                 if query[j] == "\\":
                     j += 2
                     continue
-                if query[j] == "'":
-                    if j + 1 < n and query[j + 1] == "'":
+                if query[j] == c:
+                    if c == "'" and j + 1 < n and query[j + 1] == "'":
                         j += 2
                         continue
                     break
                 j += 1
-            out.append((query[i:min(j + 1, n)], True))
+            out.append((query[i:min(j + 1, n)], "literal"))
             i = j + 1
+            continue
+        if c == "-" and query[i:i + 2] == "--" and (i + 2 >= n or query[i + 2] in " \t\r\n"):
+            j = query.find("\n", i)
+            j = n if j == -1 else j + 1
+            out.append(("".join(buf), "sql"))
+            out.append((query[i:j], "comment"))
+            buf = []
+            i = j
+            continue
+        if c == "#":
+            j = query.find("\n", i)
+            j = n if j == -1 else j + 1
+            out.append(("".join(buf), "sql"))
+            out.append((query[i:j], "comment"))
+            buf = []
+            i = j
+            continue
+        if c == "/" and query[i:i + 2] == "/*":
+            j = query.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            out.append(("".join(buf), "sql"))
+            out.append((query[i:j], "comment"))
+            buf = []
+            i = j
             continue
         buf.append(c)
         i += 1
-    out.append(("".join(buf), False))
+    out.append(("".join(buf), "sql"))
     return out
 
 
 def bind(query: str, args: Sequence[Any] = ()) -> str:
     """把 `$n` 替换为 `args[n-1]` 的字面量。无占位符时原样返回。"""
     params = tuple(args or ())
+    parts = _split_outside_literals(query)
     if not params:
-        if _PARAM.search(re.sub(r"'(?:\\.|[^'])*'", "", query)):
+        if any(_PARAM.search(text) for text, kind in parts if kind == "sql"):
             raise BindingError(f"SQL 含占位符但未传参：{query[:160]}")
         return query
     used: set[int] = set()
@@ -118,8 +155,11 @@ def bind(query: str, args: Sequence[Any] = ()) -> str:
             return literal(params[n - 1])
         return _PARAM.sub(repl, part)
 
-    rendered = "".join(p if is_str else sub(p) for p, is_str in _split_outside_literals(query))
+    rendered = "".join(sub(text) if kind == "sql" else text for text, kind in parts)
     unused = set(range(1, len(params) + 1)) - used
     if unused:
-        raise BindingError(f"实参未被使用：{sorted(unused)}（共 {len(params)} 个）：{query[:160]}")
+        # SHR-032：实参引用计数只统计 SQL 片段里的 $n；改警告而非异常，
+        # 避免"参数只出现在注释/字面量里"这类合法/低危场景直接 500
+        logger.warning("SQL 实参未被使用（忽略并继续）： %s（共 %d 个）",
+                       sorted(unused), len(params))
     return rendered

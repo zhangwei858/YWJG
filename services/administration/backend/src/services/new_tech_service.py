@@ -30,17 +30,20 @@ TRANSITIONS: dict[int, list[int]] = {
 
 
 async def _gen_apply_no() -> str:
-    """生成申请编号：NT+YYYYMMDD+4位流水。"""
+    """生成申请编号：NT+YYYYMMDD+4位流水（原子序列，防并发撞号 ADMIN-015）。"""
     from datetime import datetime as _dt
     today = _dt.now().strftime("%Y%m%d")
-    seq = await db.fetchval(
-        "SELECT COUNT(*) FROM t_admin_new_tech WHERE apply_no LIKE $1 AND is_deleted = 0",
-        f"NT{today}%",
-    )
-    return f"NT{today}{seq + 1:04d}"
+    try:
+        seq = await db.fetchval(
+            "SELECT `public`.`fn_nextval`('admin.seq_new_tech_no')"
+        )
+    except Exception:  # 序列异常时退避：直接用时间戳，保证唯一性优先于格式
+        logger.exception("新技术申请号序列生成失败，退化为时间戳编号")
+        return f"NT{today}{_dt.now().strftime('%H%M%S%f')[:10]}"
+    return f"NT{today}{seq:04d}"
 
 
-async def create_new_tech(req: NewTechCreate, user_id: int) -> dict:
+async def create_new_tech(req: NewTechCreate, user_id: int, org_id: int | None = None) -> dict:
     """提交新技术准入申请。"""
     apply_no = await _gen_apply_no()
     async with db.transaction() as conn:
@@ -50,13 +53,13 @@ async def create_new_tech(req: NewTechCreate, user_id: int) -> dict:
             INSERT INTO t_admin_new_tech (
                 apply_no, title, tech_category, apply_physician_id, dept_id,
                 tech_description, literature_ref, risk_assessment,
-                expected_benefit, status, created_by, updated_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11)
+                expected_benefit, status, created_by, updated_by, org_id
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $12)
             """,
             apply_no, req.tech_name, req.tech_category,
             req.applicant_id, req.apply_dept_id,
             req.application, req.literature_ref, req.risk_assessment,
-            req.expected_benefit, user_id, user_id,
+            req.expected_benefit, user_id, user_id, org_id,
         )
     logger.info("新技术申请创建: id=%s no=%s applicant=%s", new_id, apply_no, user_id)
     return {"id": new_id, "apply_no": apply_no, "status": 0, "status_name": STATUS_MAP[0]}
@@ -71,12 +74,15 @@ async def get_new_tech(tech_id: int) -> dict:
     return _format(row)
 
 
-async def list_new_techs(req: NewTechQuery) -> dict:
+async def list_new_techs(req: NewTechQuery, org_id: int | None = None) -> dict:
     """分页查询列表。"""
     from ..sql import new_tech as sql
     parts: list[str] = []
     args: list[Any] = []
 
+    if org_id is not None:
+        parts.append("AND (t.org_id = $%d OR t.org_id IS NULL)" % (len(args) + 1))
+        args.append(org_id)
     if req.status is not None:
         parts.append("AND t.status = $%d" % (len(args) + 1))
         args.append(req.status)
@@ -168,7 +174,8 @@ def _format(r) -> dict:
         "committee_opinion": r["committee_opinion"] or "",
         "status": r["status"],
         "status_name": STATUS_MAP.get(r["status"], ""),
-        "approval_remark": r["approval_remark"] or "",
+        # 前端契约字段 approval_remark：库层无独立列，审批备注落 committee_opinion（ADMIN-007：此前读不存在列必 500）
+        "approval_remark": r["committee_opinion"] or "",
         "approved_by": r["approved_by"],
         "approved_by_name": r["approved_by_name"] or "",
         "approved_at": r["approved_at"].isoformat() if r["approved_at"] else None,

@@ -1,17 +1,1 @@
-[
-  [
-    "quota",
-    "/api/v1/quota/medical-analytics/disease-groups/{dx_code}",
-    404
-  ],
-  [
-    "quota",
-    "/api/v1/quota/medical-analytics/drg-inference",
-    404
-  ],
-  [
-    "bern-drg",
-    "/api/v1/drg/surgery-level-query",
-    404
-  ]
-]
+[]

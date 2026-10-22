@@ -18,6 +18,28 @@ from .deps import configure, dep  # noqa: F401  (configure 供各 shim 统一导
 
 logger = logging.getLogger(__name__)
 
+# SHR-007：before_data/after_data 由触发器全列 JSON 写入，含 password_hash 与
+# 手机号/身份证等 PII 密文。查询侧只做敏感键剔除/摘要化（写入侧脱敏归触发器批次）。
+_AUDIT_DATA_MASK_KEYS = (
+    "password_hash",
+    "password",
+    "phone_encrypted",
+    "id_card_encrypted",
+    "password_expired_at",
+    "token",
+)
+
+
+def _mask_audit_data(data: Any) -> Any:
+    """对审计快照里的敏感键做脱敏（保留键存在性，值替换为固定占位）。"""
+    if not isinstance(data, dict):
+        return data
+    masked = dict(data)
+    for key in _AUDIT_DATA_MASK_KEYS:
+        if key in masked and masked[key]:
+            masked[key] = "******(已脱敏)"
+    return masked
+
 
 async def list_audit_logs(
     page: int = 1,
@@ -47,7 +69,9 @@ async def list_audit_logs(
     if start_date:
         where.append(f"created_at >= ${idx}"); args.append(start_date); idx += 1
     if end_date:
-        where.append(f"created_at <= ${idx}"); args.append(end_date); idx += 1
+        # SHR-018：纯日期入参比较 created_at <= 'YYYY-MM-DD' 会把当天 00:00 之后全部漏掉，
+        # 必须用 < 次日 00:00 把结束日整天包含进来
+        where.append(f"created_at < DATE_ADD(${idx}, INTERVAL 1 DAY)"); args.append(end_date); idx += 1
 
     where_sql = " AND ".join(where)
     base_sql = "SELECT COUNT(*) FROM audit_log"
@@ -83,8 +107,8 @@ async def list_audit_logs(
                 "action": r["action"] or "",
                 "target_type": r["target_type"] or "",
                 "target_id": r["target_id"],
-                "before_data": r["before_data"] or {},
-                "after_data": r["after_data"] or {},
+                "before_data": _mask_audit_data(r["before_data"]) or {},
+                "after_data": _mask_audit_data(r["after_data"]) or {},
                 "ip_address": r["request_ip"] or "",
                 "user_agent": (r["user_agent"] or "")[:80],
                 "result": r["result"],

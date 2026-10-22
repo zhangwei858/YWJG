@@ -99,6 +99,46 @@ async def create_survey(req: Any, user_id: int) -> dict:
     return {"survey_id": survey_id, "survey_code": code, "status": 0, "status_name": "草稿"}
 
 
+async def publish_survey(survey_id: int, user_id: int) -> dict:
+    """发布问卷（草稿 0 → 进行中 1）。发布前校验题目完整性与有效期（ADMIN-005）。"""
+    row = await db.fetchrow(
+        """
+        SELECT id, status, survey_name, question_json, start_date, end_date
+        FROM t_admin_survey WHERE id = $1 AND is_deleted = 0
+        """,
+        survey_id,
+    )
+    if not row:
+        raise NotFoundError("问卷不存在")
+    if row["status"] != 0:
+        raise ValidationError("仅草稿状态的问卷可以发布")
+    questions = row["question_json"] or []
+    if not questions:
+        raise ValidationError("问卷没有题目，不能发布")
+    invalid = [
+        i + 1
+        for i, q in enumerate(questions)
+        if not (q.get("question_text") or "").strip()
+    ]
+    if invalid:
+        raise ValidationError(f"第 {', '.join(map(str, invalid))} 题题目内容为空，请完善后再发布")
+    if row["end_date"] and row["start_date"] and row["end_date"] < row["start_date"]:
+        raise ValidationError("问卷截止日期不能早于开始日期")
+
+    async with db.transaction() as conn:
+        await db.set_user_context(conn, user_id, None, "survey")
+        await conn.execute(
+            """
+            UPDATE t_admin_survey
+            SET status = 1, updated_by = $2, updated_at = NOW()
+            WHERE id = $1 AND status = 0 AND is_deleted = 0
+            """,
+            survey_id, user_id,
+        )
+    logger.info("发布问卷: id=%s operator=%s", survey_id, user_id)
+    return {"survey_id": survey_id, "status": 1, "status_name": "进行中"}
+
+
 async def get_survey(survey_id: int) -> dict:
     """问卷详情。"""
     row = await db.fetchrow(
