@@ -12,7 +12,9 @@
 > **B6 bern-drg 完成**：N1 异常域（001/002/008/011 + 新登记 024）+ N2 分析/报表口径（003/004/005/006/007/012/013/019/022/023 + 新登记 025/028/029）
 > + N3 前端接线（009/010/015/016/017/018/021）+ 收尾新登记 031，**`.logs/qa/b6_verify.mjs` 87/87 PASS · 0 FAIL · 1 登记待修**，
 > **bern-drg 未修 22→0，本单元残余清零**（条数 23→30：新登记 7 条，其中 030 延后-迁移、026 延后-产品）。**
-> 其余按下方队列推进（**接续 B7 data-front，30 条未修**）。**
+> **B7a data-front 同步/导入写侧完成**：DF-001 002 003 004 005 006 009 015 016 017 020 022 024 026 032（15 条，含 P0 三条 001/002/003 与尾迁移 V4），
+> **`.logs/qa/b7_verify.mjs` 55/55 PASS · 0 FAIL · 6 登记待修**，data-front 未修 30→15（同步/导入写侧本单元清零；残余 15 条 = B7b 配置调度监控 10 条 + B7c 前端契约/数据面 4 条 + DF-012 归 B8 infra）。
+> 其余按下方队列推进（**接续 B7b data-front 配置/调度/监控**）。**
 > **工具纪律（用户在 B6 前定案）**：从 B6 起，新的验证/测试脚本一律用 **Node** 写（不再新增 Python harness）；
 > 真表独立重算所需的 MySQL 访问通过把 `mysql2` 装进 devDependencies 解决；已存在的 `b5_*` Python harness 保留复用、不主动移植。**
 
@@ -41,15 +43,15 @@
 | uaca-pre | 39 | **35**（B3 新修/闭残留 11 条 + SHR-024↔UACA-020 认领 + V6 权限补种） | 0 | 0 | 0 | 0 | 4（产品2〔016/024剩余〕/迁移1〔034〕/其他批1〔028〕） | status/uaca-pre.md |
 | quota | **34** | **27**（**B5 Q1/Q2**：004 006 007 011 014 016 021 023 031〔Q2 live 复验新发现〕+ 022〔共享层 `docs_urls`，本批对 8003 复验〕；**B5 Q3**：001 002 003 005；**B5 Q4**：008 009 010 012 015 018 024 025 026 028 029 033 + 034〔Q4 期间新登记同批修〕） | — | **0** | 0 | 2（027/030） | 5（产品4〔017/019/020/032〕/迁移1〔013〕） | status/quota.md |
 | bern-drg | **30** | **27**（**B6 N1**：001 002 008 011 + 024〔live 复验新登记同批修〕；**B6 N2**：003 004 005 006 007 012 013 019 022 023 + 025 028 029〔新登记〕；**B6 N3**：009 010 015 016 017 018 021；**B6 收尾**：031〔新登记〕） | — | **0** | 0 | 0 | 3（产品2〔020/026〕/迁移1〔030〕） | status/bern-drg.md |
-| data-front | 33 | 1（DF-028 共享层） | — | 30 | 0 | 0 | 2（产品1/迁移1） | status/data-front.md |
+| data-front | 33 | **16**（DF-028 共享层 + **B7a 同步/导入写侧 15 条：001 002 003 004 005 006 009 015 016 017 020 022 024 026 032**） | — | **15**（B7b 10〔007 008 011 014 018 023 025 030 031 033〕/ B7c 4〔010 013 019 027〕/ B8 1〔012〕） | 0 | 0 | 2（产品1/迁移1） | status/data-front.md |
 | infra | 31 | 1（INFRA-017） | — | 30 | 0 | 0 | 0 | status/infra.md |
-| **合计** | **258** | **168** | **0** | **63** | **0** | **2** | **23** | |
+| **合计** | **258** | **183** | **0** | **48** | **0** | **2** | **23** | |
 
 > 合计口径：258 = 条数列之和；各状态列相加 = 256，差的 2 条是 administration 的 ADMIN-016/018
 > （复核时按"归产品口径"登记在状态列之外，见该行备注），列-行对齐由 B9 收尾统一订正。
 > 另：**BERNDRG-032**（各 SPA `utils/export.ts` 公式防护缺失，本批只补 bern-drg 一份）属**跨单元登记**，
 > 记在 `status/bern-drg.md` 的"跨单元遗留"段与下方队列 10，未计入任何单元的条数列，B7/B9 落地时应在归属单元各计一条。
-> 本表由复核快照改为**随修复批滚动**：B1（二轮 + B1e）后 shared 25→35、coop 14→19；B2 后 coop 19→23（未修 4→0，本单元残余清零）；**B5 Q1/Q2 后 quota 30→32（新登记 QUOTA-031 本轮 live 复验发现并已修、QUOTA-032 分类词表分裂延后-产品）、已修 0→10、未修 24→15**；**B5 Q3 后 quota 32→33（新登记 QUOTA-033 keywords 口径分裂归 Q4）、已修 10→14、未修 15→12**；**B5 Q4 后 quota 33→34（Q4 期间 live 复验新登记 QUOTA-034 并同批修）、已修 14→27、未修 12→0（本单元残余清零）**；**B6 后 bern-drg 23→30（live 复验新登记 024/025/028/029/031 同批修，026 延后-产品、030 延后-迁移；027 为空号）、已修 0→27、未修 22→0（本单元残余清零）、延后 1→3**。
+> 本表由复核快照改为**随修复批滚动**：B1（二轮 + B1e）后 shared 25→35、coop 14→19；B2 后 coop 19→23（未修 4→0，本单元残余清零）；**B5 Q1/Q2 后 quota 30→32（新登记 QUOTA-031 本轮 live 复验发现并已修、QUOTA-032 分类词表分裂延后-产品）、已修 0→10、未修 24→15**；**B5 Q3 后 quota 32→33（新登记 QUOTA-033 keywords 口径分裂归 Q4）、已修 10→14、未修 15→12**；**B5 Q4 后 quota 33→34（Q4 期间 live 复验新登记 QUOTA-034 并同批修）、已修 14→27、未修 12→0（本单元残余清零）**；**B6 后 bern-drg 23→30（live 复验新登记 024/025/028/029/031 同批修，026 延后-产品、030 延后-迁移；027 为空号）、已修 0→27、未修 22→0（本单元残余清零）、延后 1→3**；**B7a 后 data-front 条数不变 33（DF-005b/DF-009b 是既有行的残留子项，不另立编号）、已修 1→16、未修 30→15**（同步/导入写侧清零）。
 
 ## 修复阶段优先级队列
 
@@ -87,8 +89,16 @@
    - **harness 自身四条纠正**（下批直接沿用）：①`/statistics` 响应嵌在 `data.statistics` 下，扁平读会把修好的项判成 FAIL；②判别式必须"改前必错"——期望值一律由数据本身算出（扫全表 / `by_no=0` vs `by_name=8`），不写死常量；③**状态机类用例必须自带前置**（合法链 0→1→2→3 第二轮因行已被上一轮推到终态而全 409）；④`await all(path).body` 少一层括号读的是 Promise 的属性（undefined），`await` 与成员访问同优先级。另：静态闸门沿用"先剥注释再匹配"，017 升级为执行生产源函数的行为闸门。
    - **环境坑（下批开工先核）**：3308 验证库是手工 `mysqld --defaults-file=D:/ywjg-mysql-audit/my.ini` 起的，**机器重启不会自启**（只有 MySQL3307 服务自启）；本次会话中机器于 08:39 重启后 3308 与六后端全掉，先起 mysqld 再跑 `.logs/qa/restart-backends.sh`，别把"连不上库"误判成代码回归。
    - **仍留**：020/026（产品口径）、030（迁移层：重建 `v_drg_mr_wide` 的软删口径）、032（跨 SPA `export.ts` 公式防护，归 B7/B9）。
-8. **B7 data-front**：30 未修，P0 三条原样：DF-001 大写标识符白名单、DF-002 水位漏数、DF-003 导入假成功。
-9. **B8 infra**：30 未修，P0 三条：INFRA-001/002 compose env_file+网络、INFRA-003 nginx rewrite 顺序；INFRA-005 env.conf 口令在仓（行命中确认，未回显）。
+8. **B7 data-front**：复核阶段 30 条未修，**B7a（同步/导入写侧 15 条）已完成**，本单元残余 15 条分两批。
+   - **已完成 · B7a**（DF-001 002 003 004 005 006 009 015 016 017 020 022 024 026 032；P0 三条 001/002/003 全在其中）：三条同源簇——① "配置里存的是源端名字"没被当真（大小写白名单、`*` 当列名、映射集合不校验）→ 源端/目标端**两套标识符命名空间** + `df_field_map` 解析；② 增量没有游标右半 + 写路径逐条往返 → **keyset 复合游标**（`page_sql` + `watermark_pk`，尾迁移 `V4__df_watermark_keyset.sql`）+ 一次跑批一个 `SourceSession` + 一页一条多值 upsert（`_PARAM_CAP=4000` 切块）；③ 导入的"成功"没有语义 → 新增单一权威取值层 `engine/value_ops.py`（类型口径取 ods 真实列类型）+ 整批一事务 + 台账先于解析 + 导入批次真实归属（`task_type='import'` + 真 `task_id`）。
+   - **落点**：`services/data-front/backend/src/engine/{source_adapter,sync_runner,file_importer,value_ops}.py`（value_ops 为新建）、`src/api/v1/{views,imports,batches}.py`、`src/sql/views.py`、`db/migration/V4__df_watermark_keyset.sql`（新建）、`qa-tests/unit/test_datafront_sync_engine.py`（新建 38 条）。
+   - **复验中抓到并已闭的两处自引入/新缺口**：① DF-020 第一版把 pymysql 习惯的 `connect_timeout=` 传给 `oracledb.connect()`（thin 模式真名 `tcp_connect_timeout`）→ live 试跑必 500 `TypeError`，改正后新增 `inspect.signature(oracledb.connect)` 单测闸门（参数名写错在单测阶段就红）；② 解析期异常（`.xls`、单元格数溢出表头）发生在建台账与建批次之前，冒成裸 500 且导入台账无痕 → 把解析排进 `import_file` 的 try、置于 `_claim_record`+`create_batch` 之后，并加 live 断言 DF-003d。
+   - **证据**：`.logs/qa/b7_verify.mjs` **55/55 PASS · 0 FAIL · 6 登记待修**（DF-005b/009b/011/014/021/029）；`.logs/qa/b7_engine.py` 是引擎场景驱动器——本机无 Oracle/SQL Server 也没有 HIS，**只替换最外层 `SourceSession` 喂夹具行**，`sync_runner`/`file_importer`/`value_ops`/生成的 SQL/MySQL 3308 全部真实执行；`qa-tests/unit` **131 passed**；`schema_check.py` ERROR=0/KNOWN-VIOLATION=5/exit 0；`.logs/qa/b7_anchor_gate.mjs` **70/70 · 0 FAIL**（首轮 44/64 · 20 FAIL，全部订正：六组 `api/v1`↔`sql` 同名文件加前缀消歧、行号漂移、DF-011/DF-031 锚点搬到共享层、DF-014/DF-021 指向已消失的实现位置；本批末尾另发现"描述改前的历史锚点"会被闸门拿改后文件去核，已一律改写成不带行号的叙述）。关键判据均为"改前必错"：DF-026 用 **5100** 个就诊号跨过改前的 `LIMIT 5000`、DF-032 用语句数与 `nparams`（22/22/11）与 `opens=1 closes=1`、DF-002 用与页边界同水位的第 3 行、DF-006 用 `is_revoked` 1→0 翻回、DF-015/003/016/017/022 用真上传 + 独立重算。探针 `QAB7`/`QAB7R*` 全部回收（B7-CLEAN/B7-CLEAN2 断言 5 张 ods 表与 df_* 台账零残留、23 条视图种子配置还原，快照存 `.logs/qa/b7_backup_viewdef.json`）；8 条种子 consume 批次保留；`public.audit_log` 只增不删。fix-log 见 `fix-log/data-front-fix.md`。
+   - **待接续 · B7b 配置/调度/监控（10 条）**：DF-007 008 011（含本轮登记的 DF-005b 错误形状）014 018 023 025 030 031 033 + 尾迁移 V5（`df_check_result` UNIQUE(batch_id,check_type)、`df_ddl_history.ddl_hash`、`df_connection.is_deleted/deleted_at` + UNIQUE(conn_name)）。
+     - **B7a 改后的落点锚点**（B7b 接手前先读这些，行号已进 `.logs/qa/b7_anchor_gate.mjs` 机闸）：DF-007 实测入口 `api/v1/tasks.py:26`，`sql/tasks.py:12/:88` 仍只 SELECT `next_run_at`；DF-011 兜底 handler 已在 `packages/shared-python/ywjg_common/exceptions.py:203-213`（六服务共用，改它要同步共享层台账），本单元 `core/exceptions.py` 只是 re-export shim，另 `api/v1/batches.py:29` `min(limit,500)` 未设下界；DF-014 新校验 `api/v1/views.py:240 _validate_field_maps`（读 information_schema 在 `:246`、抛错在 `:262`）由 `:229 replace_fields` 调用，但 `api/v1/views.py:194-200`（`discover_fields` 的同名直通，直接落 `view_sql.replace_field_maps`）仍绕过它——B7b 要么并入同一校验，要么在 `sql/views.py:73` 落库前补；DF-018 `api/v1/batches.py:63` 仍不校验批次存在性、`checker/__init__.py:25-30/:67` 未改；DF-023 `api/v1/tasks.py:79` 与 `api/v1/batches.py:86` 的 `create_task` 未持引用；DF-025 `api/v1/imports.py:33` 硬编码 LIMIT 200、`sql/batches.py:44` 只有 LIMIT 无 OFFSET；DF-030 `api/v1/connections.py:37-39` 直穿 `get_connection`；DF-031 `main.py:48-65` + `scheduler/__init__.py:94-101` 无僵尸 running 批次回收；DF-033 单列 UNIQUE 在 `api/v1/views.py:333-337`、`ddl_history` INSERT 在 `:344-350`（仍无 hash 去重）。
+   - **待接续 · B7c 前端契约/数据面（4 条）**：DF-010（`FileImport.vue` STATUS_NAMES 缺 `imported/rejected`）、DF-013 019 027 + SHR-025（本单元认领的共享层项）+ DF-009b 口径决策（导入是否改后台作业）。
+   - **环境坑（本批复现）**：改完 `engine/*.py` 后 :8007 有 `reload=True` 不热更的情况，每次改服务先做一次"能区分改前/改后"的冒烟调用（本轮靠 `preview-run` 的 TypeError 抓到），必要时跑 `.logs/qa/restart-backends.sh` 整树重启。
+9. **B8 infra**：30 未修，P0 三条：INFRA-001/002 compose env_file+网络、INFRA-003 nginx rewrite 顺序；INFRA-005 env.conf 口令在仓（行命中确认，未回显）。**另收 B7 转来的 DF-012**（env.conf 占位密钥 + `start-prod.sh` 只校验长度）与 DF-028 残留面（跨机部署必须 Redis 的启动强约束，prod 脚本仅 WARN）。
 10. **零散**：ADMIN-006 前端码表缺 `training:question:manage`（转 uaca V4 迁移补种）；ADMIN-013（新功能，产品排期）；ADMIN-023、physicians/export 扫描器误报（登记关闭）；**BERNDRG-032**（B6 登记：`utils/export.ts` 各 SPA 各一份、无共享 helper，administration/quota/uaca-pre 三份副本仍缺 `=+-@` 公式防护 —— 建议 B9 收敛为共享 helper 或各批各补，落地时在归属单元各计一条）。
 
 ## 延后/关闭类登记（不当前修）
@@ -103,11 +113,12 @@
 
 - 六后端 8001/8002/8003/8004/8006/8007 均在线（/docs 200）。
 - `reports/unauth-scan.json`=`[]`；`reports/get-endpoint-scan.json` 剩 1 条（已判误报）。
-- fix-log 已有：administration / cooperation-main / shared-packages / **uaca-pre（B3）** / audit-context-A0 / **quota（B5 Q1+Q2+Q3+Q4）** / **bern-drg（B6 N1+N2+N3+收尾）**。
+- fix-log 已有：administration / cooperation-main / shared-packages / **uaca-pre（B3）** / audit-context-A0 / **quota（B5 Q1+Q2+Q3+Q4）** / **bern-drg（B6 N1+N2+N3+收尾）** / **data-front（B7a 同步/导入写侧）**。
 - 六后端于 2026-10-23 09:3x 与 09:4x 两轮由 `.logs/qa/restart-backends.sh` 整树重启（第二轮为 031 的列表 JOIN；六端口 /health 均 200）；quota 迁移历史 `public.schema_migrations_quota` V1~V5 连续、无缺版；bern-drg **本批零 DDL、无迁移版本变更**；`/docs` 在 `APP_ENV=development` 下仍 200（CM-026/QUOTA-022 的开关是环境驱动，生产切换见 B8）；
   前端 vite dev 门户 3001 与 uaca 3002 在线；六个 SPA `vue-tsc --noEmit` 全 exit=0（本批另单独复跑 bern-drg = exit=0）。
 - **drg 库探针事实（B5 Q3 确立，B6 bern-drg 复用并扩）**：`drg.medical_record_fact` 与 `v_drg_mr_wide` 是**视图**（写它报 1368/1288），基表是 `drg.t_drg_mr`（中文列名，`出院时间` 存 'YYYY/M/D' 字符串、`离院方式`='5' 判死亡，视图用 `DATE_FORMAT` 派生 `month_key` 并按正则筛日期；**视图暴露 `is_deleted` 但从不按它过滤**，这就是 BERNDRG-030 的根因位置）；B5 Q3 的 `QA_B5_` 探针（id 段 950001-950011）跑完已回收。**B6 探针集仍在库里**（`QAB6` 前缀 + id 段 9600xx 病案 / 9601xx 异常 / 9602xx 病组，共 病案 14 / 异常 9 / 病组 6 / 字典 2），`.logs/qa/b6_seed.mjs` 是"先 DELETE 再 INSERT"的幂等脚本，下批要干净基线直接再跑一次即可；`t_drg_cn_drg` 674 行是真实 seed（其中**恰好 5 行的名称含字面 `%`**，是 029 转义判别的天然分母），`t_drg_cn_catalog` 保持 0 行（遗留表，已无查询依赖）。
 - **独立重算的两个数值陷阱**：①应用连接带 `PIPES_AS_CONCAT`（`packages/shared-python/ywjg_common/database.py:63-64` init_command），服务里 `'%' || x || '%'` 是**有效写法**不是 PG 残留，但 harness 的 pymysql 会话没有该模式，重算必须用 `CONCAT()` 或 Python `in`；②MySQL 对 DECIMAL 是 half-up、Python `round()` 是银行家舍入（6.25 → 6.3 / 6.2），重算须用 `Decimal.quantize(..., ROUND_HALF_UP)`，否则把正确实现判成 FAIL。
+- **datafront 库与驱动事实（B7a 确立，B7b/B7c 直接沿用）**：`df_watermark` 现已含 `watermark_pk TEXT NULL`（V4，语句幂等可重放）；**`ods_dip_case.dz` 是 `DECIMAL(18,2)` 的 DIP 点值，不是住址**——住址类文本要映 `dipmc`（VARCHAR(500)），本批夹具曾因此被自家严格解析拒掉（反证 DF-017 生效）；`ods_diag` 只有 PRIMARY（整组刷新靠同事务 DELETE+INSERT）；`ods_dip_case` 真实唯一键 `(org_id,bah,jzh)`；23 条种子 `df_view_def` 的 `source_object/uniq_field/relation_field/watermark_field` **全大写**（Oracle 数据字典原样，DF-001 的判据来源）。驱动事实：`oracledb` 26.0.0 已装，`Connection` 只有 `call_timeout`（毫秒），`connect()` 收 `tcp_connect_timeout`（秒），**没有** `connect_timeout`/`login_timeout`；`pymssql` 未装 → mssql 分支只能静态判定 + 单测 stub（本机也无 Oracle，源端一律用夹具替换 `SourceSession`，MySQL 与引擎保持真实）。三件套：`.logs/qa/b7_lib.mjs`（登录/DB/`scenario`/`check`/`register`）、`b7_engine.py`（引擎场景驱动器，`payload <variant>` 产出导入夹具 base64）、`b7_verify.mjs`（live；末尾 `teardown` 回收，种子视图快照在 `b7_backup_viewdef.json`）。
 - **B5 期间事实订正**：3308 验证库 `quota.t_quota_metric_data` 已随 V5 完成 NULL→0 折算与去重（迁移前后各 20 行、无重复键）；`docs/数据库结构说明.md` 改为工具重生成，同趟带出两处**既有文档漂移**（`admin.t_admin_new_tech.org_id`、`quota.t_quota_qc_data.dept_id` 早已是 NOT NULL DEFAULT 0，文档原写可空）。
 - **复验陷阱（下批必读）**：Windows 下 uvicorn `reload=True` 是三层进程树（venv 启动器 → `run.py` 父进程持监听 socket →
   `--multiprocessing-fork` 子进程服务）。只杀 netstat 里的端口属主会留下孤儿子进程**用旧代码在同端口继续服务**，

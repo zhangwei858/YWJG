@@ -11,8 +11,11 @@ from ...sql import views as view_sql
 
 router = APIRouter(prefix="/imports", tags=["文件导入"])
 
-_ALLOWED_EXT = (".xlsx", ".xls", ".csv")
+# DF-016：`.xls`（BIFF 老格式）openpyxl 读不了、仓库也没有 xlrd，原先挂在白名单里
+# 等于"允许上传、必然失败"。需要导入请在 Excel 里另存为 xlsx。
+_ALLOWED_EXT = (".xlsx", ".csv")
 _MAX_SIZE = 50 * 1024 * 1024  # 50MB
+_READ_CHUNK = 1024 * 1024
 
 
 @router.get("")
@@ -51,9 +54,23 @@ async def upload_import(
         raise ValidationError(f"{view_code} 不是文件导入型接口（{v['sync_mode']}）")
     name = file.filename or ""
     if not name.lower().endswith(_ALLOWED_EXT):
-        raise ValidationError("仅支持 xlsx/xls/csv 文件")
-    content = await file.read()
-    if len(content) > _MAX_SIZE:
+        raise ValidationError("仅支持 xlsx / csv 文件（.xls 老格式请另存为 xlsx）")
+    # DF-009：改前先 `await file.read()` 把整份文件吃进内存，再判 50MB 上限——
+    # 超限请求已经打满内存了才被告知拒绝。边读边判，超限立即断开。
+    if (file.size or 0) > _MAX_SIZE:
         raise ValidationError("文件超过 50MB 上限")
+    content = await _read_capped(file)
     result = await import_file(dict(v), name, content, user.user_id)
     return success(data=result, message=f"导入完成：{result['status']}")
+
+
+async def _read_capped(file: UploadFile) -> bytes:
+    buf = bytearray()
+    while True:
+        piece = await file.read(_READ_CHUNK)
+        if not piece:
+            break
+        buf += piece
+        if len(buf) > _MAX_SIZE:
+            raise ValidationError("文件超过 50MB 上限")
+    return bytes(buf)

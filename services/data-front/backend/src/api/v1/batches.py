@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 
 from ...checker import check_batch
 from ...core.dependencies import CurrentUser, require_permission
-from ...core.exceptions import NotFoundError, ValidationError, success
+from ...core.exceptions import ConflictError, NotFoundError, ValidationError, success
 from ...database import db
 from ...scheduler import _run_with_lock
 from ...sql import batches as batch_sql
@@ -23,8 +23,8 @@ async def list_batches(
     limit: int = 100,
     _: CurrentUser = Depends(require_permission("df:monitor:read")),
 ):
-    if task_type and task_type not in ("sync", "consume"):
-        raise ValidationError("task_type 仅支持 sync/consume")
+    if task_type and task_type not in ("sync", "consume", "import"):
+        raise ValidationError("task_type 仅支持 sync/consume/import")
     rows = await batch_sql.list_batches(
         db, task_type=task_type, view_def_id=view_def_id, limit=min(limit, 500)
     )
@@ -78,6 +78,10 @@ async def rerun_batch(
     if b is None:
         raise NotFoundError("批次不存在")
     if b["task_type"] != "sync":
-        raise ValidationError("消费批次由对应服务执行，请在消费任务页触发")
+        # DF-022：导入批次改前记成 task_type='sync' + task_id=0，重跑按钮"已触发"
+        # 但 _run_with_lock(0) 取不到任务静默 return，界面提示与事实相反。
+        if b["task_type"] == "import":
+            raise ConflictError("文件导入批次不支持重跑，请重新上传该文件（幂等复用同一条导入记录）")
+        raise ConflictError("消费批次由对应服务执行，请在消费任务页触发")
     asyncio.get_running_loop().create_task(_run_with_lock(b["task_id"]))
     return success(message="已触发重跑，请刷新批次列表查看")
