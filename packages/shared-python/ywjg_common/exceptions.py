@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from pymysql.err import IntegrityError
 from pydantic import BaseModel
 
+from .audit_context import TRACE_ID_HEADER, current_trace_id
 from .config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "AppException", "AuthError", "PermissionError_", "NotFoundError", "ConflictError",
     "ValidationError", "ParamError", "ServiceUnavailable", "CircuitBreakerError",
-    "ApiResponse", "success", "error", "register_exception_handlers",
+    "ApiResponse", "success", "error", "server_error", "register_exception_handlers",
 ]
 
 
@@ -143,6 +144,23 @@ def _mysql_errno(exc: IntegrityError) -> Optional[int]:
     return args[0] if args and isinstance(args[0], int) else None
 
 
+def server_error(message: str = "服务器内部错误", code: int = 500) -> JSONResponse:
+    """5xx 响应：对外只给一句可行动的话，trace_id 进 body.data 与响应头。
+
+    运维拿到 trace_id 就能在日志里 grep 到同一请求的堆栈（DF-011/DF-031）；
+    在此之前 500 只有一个"服务器内部错误"，用户报障、客服记录都无法关联日志。
+    各服务的专属 5xx（如 data-front 的源库 AdapterError→502）也走这里，口径统一。
+    """
+    trace_id = current_trace_id()
+    content: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "data": {"trace_id": trace_id} if trace_id else None,
+    }
+    headers = {TRACE_ID_HEADER: trace_id} if trace_id else None
+    return JSONResponse(status_code=code, content=content, headers=headers)
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """注册全局异常处理器（六服务唯一入口，main.py 调用一次）。"""
 
@@ -195,10 +213,10 @@ def register_exception_handlers(app: FastAPI) -> None:
                     "data": None,
                 },
             )
-        logger.exception("数据库完整性约束错误: errno=%s", errno)
-        return JSONResponse(
-            status_code=500, content={"code": 500, "message": "服务器内部错误", "data": None}
+        logger.exception(
+            "数据库完整性约束错误: errno=%s（trace_id=%s）", errno, current_trace_id() or "-"
         )
+        return server_error()
 
     @app.exception_handler(Exception)
     async def _handle_unknown(_: Request, exc: Exception):
@@ -206,8 +224,11 @@ def register_exception_handlers(app: FastAPI) -> None:
         # 生产环境禁止 APP_DEBUG 透传内部异常/SQL 细节（CM-022）
         debug_effective = settings.app_debug and settings.app_env != "production"
         msg = str(exc) if debug_effective else "服务器内部错误"
-        logger.error("未处理异常 %s: %s", type(exc).__name__, exc)
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"code": 500, "message": msg, "data": None},
+        # 兜底必须留堆栈：只记异常名等于没有现场，trace_id 让用户报障能定位到这一行
+        logger.exception(
+            "未处理异常 %s（trace_id=%s）: %s",
+            type(exc).__name__,
+            current_trace_id() or "-",
+            exc,
         )
+        return server_error(msg)

@@ -7,7 +7,7 @@ async def list_connections(db):
         """
         SELECT id, conn_name, db_type, host, port, service_name, username, status,
                last_test_at, last_test_ok, last_test_msg, created_at, updated_at
-        FROM datafront.df_connection ORDER BY id
+        FROM datafront.df_connection WHERE is_deleted = 0 ORDER BY id
         """
     )
 
@@ -17,10 +17,33 @@ async def get_connection(db, conn_id: int):
         """
         SELECT id, conn_name, db_type, host, port, service_name, username,
                password_enc, status, last_test_at, last_test_ok, last_test_msg
-        FROM datafront.df_connection WHERE id = $1
+        FROM datafront.df_connection WHERE id = $1 AND is_deleted = 0
         """,
         conn_id,
     )
+
+
+async def get_connection_by_name(db, conn_name: str):
+    """同名预检：表上一直没有 UNIQUE(conn_name)，同名连接（DF-029）靠这里挡。
+
+    加唯一键要先解决软删行占位，故仍归迁移批。
+    """
+    return await db.fetchrow(
+        """
+        SELECT id, conn_name FROM datafront.df_connection
+        WHERE conn_name = $1 AND is_deleted = 0
+        """,
+        conn_name,
+    )
+
+
+async def count_views_using(db, conn_id: int) -> int:
+    """被多少视图引用：删除接口据此区分"不存在"与"不许删"（DF-030）。"""
+    row = await db.fetchrow(
+        "SELECT COUNT(*) AS n FROM datafront.df_view_def WHERE source_conn_id = $1",
+        conn_id,
+    )
+    return int(row["n"]) if row else 0
 
 
 async def create_connection(db, *, conn_name, db_type, host, port, service_name,
@@ -44,15 +67,21 @@ async def update_connection(db, *, conn_id, conn_name, db_type, host, port,
         SET conn_name=$2, db_type=$3, host=$4, port=$5, service_name=$6,
             username=$7, password_enc=COALESCE($8, password_enc),
             status=$9, updated_at=now()
-        WHERE id=$1
+        WHERE id=$1 AND is_deleted = 0
         """,
         conn_id, conn_name, db_type, host, port, service_name, username, password_enc, status,
     )
 
 
 async def delete_connection(db, conn_id: int):
+    """软删（DF-030）：连接里存的是院内 HIS 地址与账号，物理删除后
+    既无法追溯"当时连的是哪台库"，也让历史批次的 source_conn_id 悬空。
+    仍拒绝删除被视图引用的连接（守卫条件保持原样）。
+    """
     return await db.execute(
-        "DELETE FROM datafront.df_connection WHERE id=$1 "
+        "UPDATE datafront.df_connection "
+        "SET is_deleted=1, deleted_at=UNIX_TIMESTAMP(NOW(3))*1000, updated_at=now() "
+        "WHERE id=$1 AND is_deleted=0 "
         "AND NOT EXISTS (SELECT 1 FROM datafront.df_view_def v WHERE v.source_conn_id=$1)",
         conn_id,
     )

@@ -1,7 +1,7 @@
 """绩效回传文件导入 API（CMS_V_BRXX / CMS_V_KSZS 月度 xlsx/csv）。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, UploadFile
+from fastapi import APIRouter, Depends, Query, UploadFile
 
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import NotFoundError, ValidationError, success
@@ -21,8 +21,19 @@ _READ_CHUNK = 1024 * 1024
 @router.get("")
 async def list_imports(
     view_def_id: int | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
     _: CurrentUser = Depends(require_permission("df:import:write")),
 ):
+    # DF-025：改前硬编码 LIMIT 200，第 201 条导入记录在界面上永远看不到，
+    # 也不告诉用户被截断了；现 offset + total 与批次列表同款契约
+    total = await db.fetchval(
+        """
+        SELECT COUNT(*) FROM datafront.df_import_file f
+        WHERE ($1 IS NULL OR f.view_def_id = $1)
+        """,
+        view_def_id,
+    )
     rows = await db.fetch(
         """
         SELECT f.id, f.view_def_id, v.view_code, v.view_name, f.file_name,
@@ -30,11 +41,14 @@ async def list_imports(
         FROM datafront.df_import_file f
         JOIN datafront.df_view_def v ON v.id = f.view_def_id
         WHERE ($1 IS NULL OR f.view_def_id = $1)
-        ORDER BY f.id DESC LIMIT 200
+        ORDER BY f.id DESC LIMIT $2 OFFSET $3
         """,
-        view_def_id,
+        view_def_id, page_size, (page - 1) * page_size,
     )
-    return success(data=[dict(r) for r in rows])
+    return success(data={
+        "total": int(total or 0), "page": page, "page_size": page_size,
+        "items": [dict(r) for r in rows],
+    })
 
 
 @router.post("/{view_code}")

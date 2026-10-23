@@ -184,6 +184,17 @@ class Settings(BaseSettings):
     # 逗号分隔写法会直接报错
     trusted_proxy_cidrs: str = Field(default="", alias="TRUSTED_PROXY_CIDRS")
 
+    # data-front 调度器参数（DF-008/DF-023；同 login_max_fail 的先例：仅一个服务消费的
+    # 服务级旋钮也统一放这里，保证配置只有 Settings 一个入口）
+    # 同步锁租约时长（秒）：到期由心跳续租。写死 1 小时时进程崩溃后
+    # 该任务最长空转 1 小时，故默认压到 15 分钟并配合 ttl/3 续租
+    df_sync_lock_ttl: int = Field(default=900, alias="DF_SYNC_LOCK_TTL")
+    # 单实例内并发执行上限（超出则排队等信号量）
+    df_sync_max_concurrent: int = Field(default=3, alias="DF_SYNC_MAX_CONCURRENT")
+    # overlap_policy=queue 时等待上一批放锁的上限（秒）；超时落 skipped 批次
+    # 0 = 不等待，等价 skip 策略
+    df_sync_queue_wait: int = Field(default=300, alias="DF_SYNC_QUEUE_WAIT")
+
     model_config = {
         # 依次查找：服务 cwd（backend/）下的 env.conf，向上三级到仓库根 env.conf。
         # pydantic-settings 列表后者覆盖前者；环境变量优先级始终最高（Docker 部署走环境变量）

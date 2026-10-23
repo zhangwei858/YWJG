@@ -40,6 +40,21 @@ def _assert_ident(name: str) -> str:
     return name
 
 
+def _call(action, what: str):
+    """驱动调用统一出口：驱动自己的异常 → AdapterError。
+
+    本服务只把 AdapterError 映射成 502，而 oracledb/pymssql 连不上时抛的是自己的
+    `OperationalError` / `gaierror`——不转译就仍然落到兜底 handler，用户看到的还是
+    一句与源库无关的"服务器内部错误"（DF-011 的"源库连不上"这一半症状）。
+    """
+    try:
+        return action()
+    except AdapterError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 源库侧失败统一成一种异常
+        raise AdapterError(f"{what}: {type(exc).__name__}: {exc}") from exc
+
+
 def _connect(cfg: dict):
     db_type = cfg.get("db_type")
     if db_type == "oracle":
@@ -50,11 +65,12 @@ def _connect(cfg: dict):
         # DF-020：参数名必须逐驱动核对。oracledb 的 `connect()` 没有 `connect_timeout`
         # （thin 模式叫 `tcp_connect_timeout`，单位秒），传错就是 TypeError——live 试跑实测踩过，
         # 症状从"连不上"变成"接口 500 且异常信息与网络无关"。
-        conn = oracledb.connect(
-            user=cfg["username"], password=cfg["password"],
-            host=cfg["host"], port=cfg["port"], service_name=cfg["service_name"],
-            tcp_connect_timeout=CONNECT_TIMEOUT_SECONDS,
-        )
+        conn = _call(
+            lambda: oracledb.connect(
+                user=cfg["username"], password=cfg["password"],
+                host=cfg["host"], port=cfg["port"], service_name=cfg["service_name"],
+                tcp_connect_timeout=CONNECT_TIMEOUT_SECONDS),
+            "oracle 连接失败")
         # call_timeout 覆盖 fetch/execute，单位毫秒：源库视图不带索引时会永久挂住
         conn.call_timeout = STATEMENT_TIMEOUT_MS
         return conn
@@ -63,11 +79,12 @@ def _connect(cfg: dict):
             import pymssql
         except ImportError as exc:
             raise AdapterError(f"mssql 驱动未安装: {exc}") from exc
-        return pymssql.connect(
-            server=cfg["host"], port=str(cfg["port"]), user=cfg["username"],
-            password=cfg["password"], database=cfg["service_name"], charset="utf8",
-            login_timeout=LOGIN_TIMEOUT_SECONDS, timeout=QUERY_TIMEOUT_SECONDS,
-        )
+        return _call(
+            lambda: pymssql.connect(
+                server=cfg["host"], port=str(cfg["port"]), user=cfg["username"],
+                password=cfg["password"], database=cfg["service_name"], charset="utf8",
+                login_timeout=LOGIN_TIMEOUT_SECONDS, timeout=QUERY_TIMEOUT_SECONDS),
+            "mssql 连接失败")
     raise AdapterError(f"不支持的数据库类型: {db_type}")
 
 
@@ -109,13 +126,17 @@ _DISCOVER_SQL = {
 def discover(cfg: dict, object_name: str) -> list[dict]:
     obj = _assert_ident(object_name)
     sql = _DISCOVER_SQL[cfg["db_type"]]
-    with _connect(cfg) as conn:
+
+    def _fetch(conn) -> list:
         cur = conn.cursor()
         if cfg["db_type"] == "oracle":
             cur.execute(sql, (obj.upper(),))
         else:
             cur.execute(sql, (obj,))
-        rows = cur.fetchall()
+        return cur.fetchall()
+
+    with _connect(cfg) as conn:
+        rows = _call(lambda: _fetch(conn), "元数据发现失败")
     if not rows:
         raise AdapterError(f"源对象不存在或无字段: {obj}")
     return [{"name": r[0].lower(), "type": str(r[1] or "").lower()} for r in rows]
@@ -224,12 +245,17 @@ class SourceSession:
     def _execute(self, sql: str, params: list) -> list[dict]:
         if self._conn is None:
             raise AdapterError("源会话未打开")
-        cur = self._conn.cursor()
-        if self.cfg["db_type"] == "oracle":
-            cur.execute(sql, {f"p{i + 1}": v for i, v in enumerate(params)} if params else None)
-        else:
-            cur.execute(sql, params if params else None)
-        return _rows_as_dicts(cur)
+
+        def _run() -> list[dict]:
+            cur = self._conn.cursor()
+            if self.cfg["db_type"] == "oracle":
+                cur.execute(sql, {f"p{i + 1}": v for i, v in enumerate(params)} if params else None)
+            else:
+                cur.execute(sql, params if params else None)
+            return _rows_as_dicts(cur)
+
+        # 源对象不存在/无权限/超时都在这一步炸，同样得是 502 而不是裸 500
+        return _call(_run, "源库查询失败")
 
     def fetch_page(self, object_name: str, columns: list[str], *,
                    wm_field: str | None = None, wm_value=None,

@@ -42,6 +42,8 @@ function throttledError(text: string): void {
 interface ErrorBody {
   message?: string
   detail?: unknown
+  /** 5xx 契约体里的关联号（ywjg_common.exceptions.server_error 写入 data.trace_id） */
+  data?: { trace_id?: string } | null
 }
 
 /**
@@ -247,7 +249,11 @@ export function createRequest(apiBase: string) {
           // UACA-012：403 有两类——权限不足 / 密码已过期，后端 message 才区分得开
           ElMessage.error(data?.message || '权限不足')
         } else if (status >= 500) {
-          ElMessage.error('服务器异常，请稍后重试')
+          // DF-011：后端 5xx 契约体已经带上可行动的摘要（如"源库交互失败：ORA-12541"）
+          // 与关联号，一律盖成"服务器异常"等于把用户报障和日志里的那次堆栈彻底断开。
+          const trace = data?.data?.trace_id
+          const readable = msg && msg !== '请求失败' ? msg : '服务器异常，请稍后重试'
+          ElMessage.error(trace ? `${readable}（关联号 ${trace}，报障时请附上）` : readable)
         } else {
           ElMessage.error(msg)
         }

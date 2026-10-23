@@ -79,6 +79,17 @@ async def enabled_sync_tasks(db):
     )
 
 
+async def set_next_run_at(db, *, task_id, next_run_at):
+    """回写调度器算出的下次触发时间（DF-031：该列改前只有 SELECT，永远为 null）。
+
+    next_run_at 传 None 表示任务当前没有下次触发（cron 非法/已完成），如实清空。
+    """
+    return await db.execute(
+        "UPDATE datafront.df_sync_task SET next_run_at=$2, updated_at=now() WHERE id=$1",
+        task_id, next_run_at,
+    )
+
+
 # ---------- df_consume_task（消费任务：datafront→各服务，各服务自执行） ----------
 
 async def list_consume_tasks(db, consumer_service: str | None = None):

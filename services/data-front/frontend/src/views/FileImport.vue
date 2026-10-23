@@ -90,6 +90,16 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- 改前固定 LIMIT 200：第 201 条导入记录在界面上不存在，也不告诉用户被截断 -->
+      <el-pagination
+        class="mt-md"
+        layout="total, prev, pager, next"
+        :total="historyTotal"
+        :current-page="historyPage"
+        :page-size="historySize"
+        @current-change="onHistoryPage"
+      />
     </el-card>
   </div>
 </template>
@@ -108,6 +118,9 @@ const selectedFile = ref<File | null>(null)
 const uploading = ref(false)
 const lastResult = ref<ImportResult | null>(null)
 const records = ref<ImportRecord[]>([])
+const historyTotal = ref(0)
+const historyPage = ref(1)
+const historySize = ref(50)
 const loadingHistory = ref(false)
 let timer: number | undefined
 
@@ -127,17 +140,25 @@ function importStatusName(s: string) { return STATUS_NAMES[s] || s }
 function importStatusTag(s: string) { return STATUS_TAGS[s] || 'info' }
 
 async function loadFileViews() {
-  const all = (await listViews()) as any
-  fileViews.value = (all as ViewDef[]).filter(v => v.sync_mode === 'file_import')
+  // 下拉选项需要全集，取满单页上限即可（文件导入型视图是个位数量级）
+  const res = await listViews({ page_size: 500 })
+  fileViews.value = res.items.filter((v) => v.sync_mode === 'file_import')
 }
 
 async function loadHistory() {
   loadingHistory.value = true
   try {
-    records.value = (await listImports()) as any
+    const res = await listImports({ page: historyPage.value, page_size: historySize.value })
+    records.value = res.items
+    historyTotal.value = res.total
   } finally {
     loadingHistory.value = false
   }
+}
+
+function onHistoryPage(p: number) {
+  historyPage.value = p
+  loadHistory()
 }
 
 function onFileChange(file: UploadFile) {
@@ -149,7 +170,7 @@ async function onUpload() {
   if (!selectedFile.value || !uploadViewCode.value) return
   uploading.value = true
   try {
-    const res: any = await uploadImport(uploadViewCode.value, selectedFile.value)
+    const res = await uploadImport(uploadViewCode.value, selectedFile.value)
     lastResult.value = res
     if (res.status === 'success') {
       ElMessage.success(`导入成功：写入 ${res.inserted} 行`)
@@ -159,6 +180,7 @@ async function onUpload() {
       ElMessage.error('导入失败，详见错误信息')
     }
     selectedFile.value = null
+    historyPage.value = 1
     await loadHistory()
   } finally {
     uploading.value = false

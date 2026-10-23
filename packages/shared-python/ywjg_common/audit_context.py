@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextvars
 import ipaddress
 import logging
+import secrets
 from typing import Any, Optional
 
 from fastapi import Request
@@ -62,6 +63,27 @@ _request_ctx: contextvars.ContextVar[Optional[dict[str, Optional[str]]]] = conte
 )
 
 _nets_cache: dict[str, Any] = {"raw": None, "nets": []}
+
+# DF-011/DF-031：一次请求一个关联号。兜底 500 对外只能说"服务器内部错误"
+# （CM-022 禁止透传内部异常与 SQL 细节），没有关联号就没有任何一条路径能把用户
+# 报障和日志里的那次 traceback 对上。号只由服务端生成，不采信请求头。
+TRACE_ID_HEADER = "X-Trace-Id"
+_trace_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "ywjg_trace_id", default=None
+)
+
+
+def new_trace_id() -> str:
+    return secrets.token_hex(8)
+
+
+def set_trace_id(value: str) -> None:
+    _trace_id.set(value)
+
+
+def current_trace_id() -> Optional[str]:
+    """当前请求的关联号；不在请求上下文里（调度器、后台任务）返回 None。"""
+    return _trace_id.get()
 
 
 def _clip(var: str, value: Any) -> Optional[str]:
@@ -166,11 +188,16 @@ class AuditContextMiddleware(BaseHTTPMiddleware):
     """把请求上下文存入 contextvars；采集失败绝不影响业务请求。"""
 
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
+        set_trace_id(new_trace_id())
         try:
             set_request_context(capture(request))
         except Exception as exc:  # 审计上下文是旁路能力，不能拖垮请求
             logger.warning("审计上下文采集失败：%s", exc)
-        return await call_next(request)
+        response = await call_next(request)
+        # 兜底 500 的关联号要能被用户直接抄给运维；异常处理器已写进 body，
+        # 这里统一再挂一份响应头，成功响应也可用它做跨服务日志串联。
+        response.headers.setdefault(TRACE_ID_HEADER, current_trace_id() or "")
+        return response
 
 
 def add_audit_middleware(app) -> None:

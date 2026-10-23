@@ -6,15 +6,13 @@
 """
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ...core.dependencies import CurrentUser, require_permission
-from ...core.exceptions import NotFoundError, ValidationError, success
+from ...core.exceptions import ConflictError, NotFoundError, ValidationError, success
 from ...database import db
-from ...scheduler import reload_jobs, _run_with_lock
+from ...scheduler import reload_jobs, trigger_sync_now, validate_cron
 from ...sql import tasks as task_sql
 
 router = APIRouter(prefix="/tasks", tags=["跑批调度中心"])
@@ -23,9 +21,11 @@ _CONSUMERS = ("bern-drg", "quota", "administration")
 
 
 def _validate_cron(expr: str) -> None:
-    parts = expr.split()
-    if len(parts) != 5:
-        raise ValidationError("cron 表达式必须为 5 段（分 时 日 月 周）")
+    """落库前用 CronTrigger 实解析（DF-007：改前只数 5 段，`99 * * * *` 能存不能跑）。"""
+    try:
+        validate_cron(expr)
+    except ValueError as exc:
+        raise ValidationError(f"cron 表达式非法：{exc}") from exc
 
 
 # ---------- 同步任务（拉取：HIS→datafront） ----------
@@ -43,7 +43,9 @@ class SyncTaskIn(BaseModel):
 async def list_sync(
     _: CurrentUser = Depends(require_permission("df:monitor:read")),
 ):
-    return success(data=[dict(r) for r in await task_sql.list_sync_tasks(db)])
+    rows = [dict(r) for r in await task_sql.list_sync_tasks(db)]
+    # 任务配置表规模有界（每个视图一条），不翻页；仍统一成 {total, items} 契约（DF-025）
+    return success(data={"total": len(rows), "items": rows})
 
 
 @router.put("/sync/{task_id}")
@@ -62,30 +64,46 @@ async def update_sync(
         batch_size=body.batch_size, max_rows_per_run=body.max_rows_per_run,
         overlap_policy=body.overlap_policy, priority=body.priority,
     )
-    n = await reload_jobs()
-    return success(message=f"同步任务已更新，调度器已重载（{n} 个启用任务）")
+    registered, failures = await reload_jobs()
+    if failures:
+        bad = "；".join(f"{f['task_code']}: {f['error']}" for f in failures[:3])
+        return success(
+            data={"registered": registered, "failed": failures},
+            message=f"同步任务已更新，调度器注册 {registered} 个；{len(failures)} 个 cron 非法未注册（{bad}）",
+        )
+    return success(
+        data={"registered": registered, "failed": []},
+        message=f"同步任务已更新，调度器已重载（{registered} 个启用任务）",
+    )
 
 
 @router.post("/sync/{task_id}/run")
 async def run_sync_now(
     task_id: int, _: CurrentUser = Depends(require_permission("df:batch:operate"))
 ):
-    """手动触发一次同步（与调度共用 Redis 锁，防重叠）。"""
+    """手动触发一次同步（与调度共用租约锁，防重叠）。"""
     t = await task_sql.get_sync_task(db, task_id)
     if t is None:
         raise NotFoundError("同步任务不存在")
+    if not t["enabled"]:
+        raise ConflictError(f"任务 {t['task_code']} 已禁用，请先启用后再触发")
     if t["view_status"] != "live":
         raise ValidationError(f"视图未上线（{t['view_status']}），请先完成配置并上线")
-    asyncio.get_running_loop().create_task(_run_with_lock(task_id))
-    return success(message="已触发同步执行，请到运行监控查看批次")
+    batch_id = await trigger_sync_now(task_id)
+    return success(data={"batch_id": batch_id},
+                   message=f"已创建执行批次 #{batch_id}，请到运行监控查看")
 
 
 @router.post("/scheduler/reload")
 async def scheduler_reload(
     _: CurrentUser = Depends(require_permission("df:task:write")),
 ):
-    n = await reload_jobs()
-    return success(data={"enabled_jobs": n}, message="调度器已重载")
+    registered, failures = await reload_jobs()
+    # data 与 PUT /sync/{id} 同形（{registered, failed}）：前端一处渲染两个入口
+    return success(data={"registered": registered, "failed": failures},
+                   message=(f"调度器已重载：注册 {registered} 个，"
+                            f"{len(failures)} 个 cron 非法未注册") if failures
+                           else f"调度器已重载：注册 {registered} 个")
 
 
 # ---------- 消费任务（计算：datafront→各功能服务） ----------
@@ -101,10 +119,8 @@ async def list_consume(
     consumer_service: str | None = None,
     _: CurrentUser = Depends(require_permission("df:monitor:read")),
 ):
-    return success(
-        data=[dict(r) for r in
-              await task_sql.list_consume_tasks(db, consumer_service)]
-    )
+    rows = [dict(r) for r in await task_sql.list_consume_tasks(db, consumer_service)]
+    return success(data={"total": len(rows), "items": rows})
 
 
 @router.put("/consume/{task_id}")

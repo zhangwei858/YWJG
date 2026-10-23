@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 
-async def list_views(db, status=None):
+async def list_views(db, status=None, *, offset=0, limit=500):
     return await db.fetch(
         """
         SELECT v.id, v.view_code, v.view_name, v.category, v.sync_mode,
@@ -16,9 +16,23 @@ async def list_views(db, status=None):
         LEFT JOIN datafront.df_watermark w ON w.view_def_id = v.id
         WHERE ($1 IS NULL OR v.status = $1)
         ORDER BY v.id
+        LIMIT $2 OFFSET $3
+        """,
+        status, limit, offset,
+    )
+
+
+async def count_views(db, status=None):
+    """列表总数（DF-025 同款契约：前端要能知道还有多少没看到）。"""
+    row = await db.fetchrow(
+        """
+        SELECT COUNT(*) AS total
+        FROM datafront.df_view_def v
+        WHERE ($1 IS NULL OR v.status = $1)
         """,
         status,
     )
+    return int(row["total"]) if row else 0
 
 
 async def get_view(db, view_id: int):
@@ -100,7 +114,77 @@ async def table_columns(db, table_name: str):
     )
 
 
+async def table_unique_key(db, table_name: str):
+    """读目标表真实唯一键列（DF-033）。
+
+    生成 DDL 时改前只按单一 uniq_field 拼 `UNIQUE KEY (org_id, x)`，而种子 ods 表
+    的真实唯一键是复合的（如 ods_dip_case 为 org_id,bah,jzh）——草稿与库内口径不一致，
+    照着改的迁移脚本会撞 1062 或建出更宽的唯一约束。表不存在时返回空列表。
+    """
+    return await db.fetch(
+        """
+        SELECT index_name AS index_name, column_name AS column_name,
+               seq_in_index AS seq
+        FROM information_schema.statistics
+        WHERE table_schema = DATABASE() AND table_name = $1
+          AND non_unique = 0 AND index_name <> 'PRIMARY'
+        ORDER BY index_name, seq_in_index
+        """,
+        table_name,
+    )
+
+
+async def first_unique_key(db, table_name: str) -> list[str]:
+    """目标表第一个唯一索引的列（按 seq_in_index 排序）；无唯一索引返回空列表。"""
+    rows = await table_unique_key(db, table_name)
+    if not rows:
+        return []
+    names = [r["index_name"] for r in rows]
+    first = min(set(names), key=names.index)
+    return [r["column_name"] for r in rows if r["index_name"] == first]
+
+
+# ---------- df_ddl_history ----------
+
+async def add_ddl_history(db, *, view_def_id, target_table, ddl_content, ddl_hash):
+    """同内容重复生成不再登记（DF-033：改前点一次 generate-ddl 就多一行审计噪音）。
+
+    唯一键 (view_def_id, ddl_hash) 由 V5 建立。返回 True=新登记，False=已存在。
+    """
+    status = await db.execute(
+        """
+        INSERT IGNORE INTO datafront.df_ddl_history
+            (view_def_id, target_table, ddl_content, status, ddl_hash)
+        VALUES ($1, $2, $3, 'generated', $4)
+        """,
+        view_def_id, target_table, ddl_content, ddl_hash,
+    )
+    tail = status.rsplit(" ", 1)[-1]
+    return tail.isdigit() and int(tail) > 0
+
+
+async def list_ddl_history(db, view_def_id: int, *, offset=0, limit=50):
+    return await db.fetch(
+        """
+        SELECT id, view_def_id, target_table, ddl_hash, status, migration_file,
+               applied_at, created_at, ddl_content
+        FROM datafront.df_ddl_history WHERE view_def_id=$1
+        ORDER BY id DESC LIMIT $2 OFFSET $3
+        """,
+        view_def_id, limit, offset,
+    )
+
+
+async def count_ddl_history(db, view_def_id: int) -> int:
+    row = await db.fetchrow(
+        "SELECT COUNT(*) AS n FROM datafront.df_ddl_history WHERE view_def_id=$1",
+        view_def_id,
+    )
+    return int(row["n"]) if row else 0
+
+
 # ---------- df_watermark ----------
+
 
 async def get_watermark(db, view_def_id: int):
     return await db.fetchrow(

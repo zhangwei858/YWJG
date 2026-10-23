@@ -195,6 +195,44 @@ def test_mssql_connect_sets_login_and_query_timeouts(monkeypatch):
     assert sent["timeout"] == sa.QUERY_TIMEOUT_SECONDS
 
 
+def test_driver_failures_are_translated_to_adapter_error(monkeypatch):
+    """DF-011：源库连不上/查不动必须变成 AdapterError。
+
+    本服务只把 AdapterError 映射成 502；`oracledb.connect()` 失败抛的是驱动自己的
+    `OperationalError`，不转译就仍是兜底 handler 的"服务器内部错误"——那正是
+    "外部源异常统一裸 500" 这条缺陷的主要症状，live 用 10.255.255.9 复现过。
+    """
+    class _Boom(Exception):
+        pass
+
+    class _Stub:
+        OperationalError = _Boom
+
+        @staticmethod
+        def connect(**_kw):
+            raise _Boom("DPY-6005: cannot connect to database (HOST=10.0.0.9)")
+
+    monkeypatch.setitem(sys.modules, "oracledb", _Stub)
+    cfg = {"db_type": "oracle", "host": "10.0.0.9", "port": 1521,
+           "service_name": "HISDB", "username": "u", "password": "p"}
+    with pytest.raises(sa.AdapterError) as got:
+        sa._connect(cfg)
+    assert "DPY-6005" in str(got.value)          # 错误码要留着才能定位
+    assert type(got.value) is sa.AdapterError    # 不能是驱动异常子类
+
+    sess = sa.SourceSession({"db_type": "oracle"})
+
+    class _BadCursor:
+        def execute(self, *_a):
+            raise _Boom("ORA-00942: table or view does not exist")
+
+    conn = _FakeConn()
+    conn.cursor = lambda: _BadCursor()
+    sess._conn = conn
+    with pytest.raises(sa.AdapterError, match="ORA-00942"):
+        sess.fetch_sample("CMS_V_BRXX")
+
+
 # =====================================================
 # DF-026：整组刷新的关系清单不能被静默截断
 # =====================================================

@@ -1,6 +1,7 @@
 """共享响应契约单测：全局异常处理器各分支的输出形状。
 
-对应审计批次 B1b（六服务 core/exceptions.py 收敛 + CM-022 生产环境不回显内部异常）。
+对应审计批次 B1b（六服务 core/exceptions.py 收敛 + CM-022 生产环境不回显内部异常）与
+B7b 的 DF-011/DF-031（500 必须带可抄给运维的关联号）。
 live 侧只能覆盖到 AppException/422 分支（业务代码会先拦截唯一冲突），
 IntegrityError(1062/1451/其他) 与未知异常兜底必须在这里固定——它们正是"500 冒成栈信息 /
 校验失败渲染成 [object Object]"的现场。被测对象是 register_exception_handlers 装进真实
@@ -9,6 +10,7 @@ FastAPI 应用后的行为，异常用真类真抛，不做任何 mock。
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -30,11 +32,14 @@ class Boom(BaseModel):
     boom: str
 
 
-def _app(*, app_env: str, app_debug: bool, monkeypatch) -> TestClient:
+def _app(*, app_env: str, app_debug: bool, monkeypatch, traced: bool = False) -> TestClient:
     monkeypatch.setattr(X, "get_settings",
                         lambda: Settings(app_env=app_env, app_debug=app_debug))
     app = FastAPI()
     X.register_exception_handlers(app)
+    if traced:
+        from ywjg_common.audit_context import add_audit_middleware
+        add_audit_middleware(app)
 
     @app.post("/echo")
     async def echo(payload: Boom):
@@ -125,6 +130,49 @@ def test_debug_flag_never_leaks_in_production(monkeypatch):
     c = _app(app_env="production", app_debug=True, monkeypatch=monkeypatch)
     body = assert_contract(c.post("/echo", json={"boom": "口令是 abc"}), 500)
     assert body["message"] == "服务器内部错误"
+
+
+# =====================================================
+# DF-011/DF-031：兜底 500 必须带关联号（否则用户报障与日志里的堆栈对不上）
+# =====================================================
+def test_500_body_and_header_carry_the_same_trace_id(monkeypatch):
+    client = _app(app_env="production", app_debug=True, monkeypatch=monkeypatch, traced=True)
+    resp = client.post("/echo", json={"boom": "ORA-00942"})
+    trace = resp.json()["data"]["trace_id"]
+    assert trace and resp.headers["X-Trace-Id"] == trace
+    assert resp.json()["message"] == "服务器内部错误", "有 trace_id 不等于可以回显内部异常"
+
+
+def test_trace_id_differs_per_request(monkeypatch):
+    client = _app(app_env="production", app_debug=False, monkeypatch=monkeypatch, traced=True)
+    first = client.post("/echo", json={"boom": "a"}).headers["X-Trace-Id"]
+    second = client.post("/echo", json={"boom": "b"}).headers["X-Trace-Id"]
+    assert first != second, "复用同一个号等于把所有故障并成一次"
+
+
+def test_4xx_responses_also_carry_the_trace_header(monkeypatch):
+    """4xx 由内层 ExceptionMiddleware 渲染，响应头来自中间件的 setdefault。"""
+    client = _app(app_env="production", app_debug=False, monkeypatch=monkeypatch, traced=True)
+    assert client.get("/raise/not_found").headers["X-Trace-Id"]
+    assert client.post("/echo", json={"wrong": 1}).headers["X-Trace-Id"]
+
+
+def test_trace_id_absent_outside_a_request(monkeypatch):
+    """没挂审计中间件（调度器/后台任务直接调用处理器）时不编造关联号。"""
+    client = _app(app_env="production", app_debug=False, monkeypatch=monkeypatch)
+    resp = client.post("/echo", json={"boom": "a"})
+    assert resp.json()["data"] is None
+    assert "X-Trace-Id" not in resp.headers
+
+
+def test_server_error_is_the_shared_5xx_shape():
+    """专属 5xx（如 data-front 的源库 502）也必须走同一个出口函数。"""
+    resp = X.server_error("源库交互失败：ORA-12541", code=502)
+    assert resp.status_code == 502
+    body = json.loads(resp.body)
+    assert set(body) == {"code", "message", "data"}
+    assert body["data"] is None, "不在请求上下文里就不谎称有 trace_id"
+    assert "X-Trace-Id" not in resp.headers
 
 
 # =====================================================

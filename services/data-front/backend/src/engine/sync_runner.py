@@ -412,14 +412,22 @@ def insert_sql(table: str, cols: list[str], n_rows: int) -> str:
             f"VALUES {', '.join(groups)}")
 
 
-async def run_sync_task(task: dict, trigger_type: str = "cron") -> dict:
-    """执行一个同步任务（入口：调度器 / 手动触发 / 回补）。"""
+async def run_sync_task(task: dict, trigger_type: str = "cron",
+                        batch_id: "int | None" = None) -> dict:
+    """执行一个同步任务（入口：调度器 / 手动触发 / 回补）。
+
+    batch_id 可由调用方预先建好（手动触发的 queued 批次，DF-023）；
+    不传则在此建批，行为与改前一致。
+    """
     started = time.monotonic()
-    batch = await batch_sql.create_batch(
-        db, task_type="sync", task_id=task["id"],
-        view_def_id=task["view_def_id"], trigger_type=trigger_type,
-    )
-    batch_id = batch["id"]
+    if batch_id is None:
+        batch = await batch_sql.create_batch(
+            db, task_type="sync", task_id=task["id"],
+            view_def_id=task["view_def_id"], trigger_type=trigger_type,
+        )
+        batch_id = batch["id"]
+    else:
+        await batch_sql.mark_batch_running(db, batch_id=batch_id)
     try:
         ctx = await _load_task_context(task)
         if task["sync_mode"] == "incremental":

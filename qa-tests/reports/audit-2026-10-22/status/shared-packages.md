@@ -18,7 +18,10 @@
 - 延后-其他批 **0**（SHR-024：fix-log 漏登条目；写入侧降噪实质已由 B3/V3 触发器覆盖，**B3 fix-log §14 已正式认领 SHR-024↔UACA-020**）
 - 已闭合✅(B3 认领) **1**（SHR-024，与 UACA-020 同因；B1e 另在 `待修清单` 第 5 项定案"共享失败路径保留裸更新"）
 - 已修✅(B2 发送侧/共享登出) **1 + 2 项待修清单闭口**（SHR-011 的 Portal 发送侧；待修项 4「SHR-010/011 发送侧」与本台账新增第 12 项「登出请求不带 Authorization」；另闭 B1 fix-log §四.6 遗留"登录 AT 不带 epoch"）
+- **共享层改动登记（随 B7b data-front，不新增编号）**：①`ywjg_common/redis_client.py:219 set_if_absent`/`:232 renew`/`:244 compare_delete` 新增**租约三原语**——Redis 路径 Lua 比较-再删除/比较-再续期，降级路径复用 SHR-005 的同机共享文件存储、两条路径同语义，且**租约键豁免容量淘汰**（锁键被挤掉等于把正在跑的批次让给第二个 worker）；六服务现成可用，data-front 调度器是第一个消费方（DF-008/DF-028 残留的跨机面仍需 Redis → B8）。②`ywjg_common/exceptions.py:221-234` 兜底 500 由 `logger.exception` 记完整堆栈并把 `trace_id` 同写进 `data.trace_id` 与 `X-Trace-Id`，`audit_context.py:190 dispatch` 成为 trace_id 的唯一服务端生成点（客户端传来的号不采信）——六服务同批受益。③`packages/shared/src/request/index.ts:254` 只转发 `X-Trace-Id`，前端错误提示可直接展示关联号。④`ywjg_common/config.py:191` 新增 `df_sync_lock_ttl`（默认 900s）与 `DF_SYNC_QUEUE_WAIT`（默认 300s）两项配置。验证：`.logs/qa/b7b_verify.mjs` **63/63 PASS**、`qa-tests/unit/test_shared_lease_lock.py` **11 条**（第二持有者拿不到、TTL 后复得、只有持有者能续/能删、超容量时锁键豁免、文件往返后租约标记仍在、豁免不干扰过期清扫）、`test_shared_exceptions.py` 补 5 个用例函数（trace_id 同源/逐请求不同/4xx 也带头/请求外无号/500 形状）、全量 `pytest qa-tests/unit -q` **203 passed**；六份 SPA `vue-tsc --noEmit` 各 exit=0。详见 `fix-log/data-front-fix.md` B7b 章 §二/§三。
+
 - 合计（按逐条状态表列计）：复核通过 19 + 已修✅ 13 + 复核不符→已修✅(B3) 1 + 已闭合✅(B3) 1 + 复核通过→证据失效(B1 二轮更正) 1 + 未修 1 = **36**
+
   > 更正说明：复核阶段 `ARGUS.md` 本单元行写"通过/已修 25 + 未修 11 + 延后 1"= 37，SHR-024 被同时计入"未修 11"与"延后 1"；本次按逐条状态表重算并已在总控表订正。
 
 ## 逐条状态表
