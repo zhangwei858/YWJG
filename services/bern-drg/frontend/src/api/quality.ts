@@ -307,18 +307,6 @@ export function listQualityData(params?: {
   return request.get('/quality/data', { params })
 }
 
-export function createQualityData(data: {
-  indicator_code: string
-  dept_id?: number | null
-  period_start: string
-  period_end: string
-  value: number
-  unit?: string
-  source_note?: string
-}) {
-  return request.post('/quality/data', data)
-}
-
 export function getQualityTrends(params: {
   indicator_code: string
   dept_id?: number | null

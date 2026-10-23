@@ -23,17 +23,23 @@ async def get_anomalies(
     anomaly_type: str | None = Query(None, description="异常类型"),
     status: int | None = Query(None, ge=0, le=3, description="状态"),
     drg_group: str | None = Query(None, description="DRG分组编码"),
+    keyword: str | None = Query(None, max_length=64, description="病案号/患者姓名关键字"),
+    discharge_from: str | None = Query(None, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$", description="出院日期起（YYYY-MM-DD）"),
+    discharge_to: str | None = Query(None, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$", description="出院日期止（YYYY-MM-DD）"),
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(10, ge=1, le=100, description="每页条数"),
     user: CurrentUser = Depends(require_permission("drg:read")),
 ):
-    """分页查询入组异常列表，支持按异常类型、状态、DRG分组筛选。"""
+    """分页查询入组异常列表，支持按异常类型、状态、DRG分组、病案关键字、出院日期区间筛选。"""
     query = AnomalyQuery(
         page=page,
         page_size=page_size,
         anomaly_type=anomaly_type,
         status=status,
         drg_group=drg_group,
+        keyword=keyword,
+        discharge_from=discharge_from,
+        discharge_to=discharge_to,
     )
     result = await list_anomalies(query)
     return success(result)

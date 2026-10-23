@@ -9,7 +9,10 @@
 > **B5 quota 四批全部完成**：Q1 部门域（004/011/016）+ Q2 指标域（006/007/014/021/022 复验/023/031 新发现）
 > + Q3 医疗分析 P0（001/002/003/005）+ **Q4 口径/死数据/P3 簇（008 009 010 012 015 018 024 025 026 028 029 033 + 新登记 034）**，
 > （Q1/Q2 42/42 + Q3 48/48 + **Q4 100/100** live PASS；V5 迁移已应用，Q3/Q4 均无结构变更），**quota 未修 24→0，本单元残余清零**；
-> 其余按下方队列推进（**接续 B6 bern-drg，22 条未修**）。**
+> **B6 bern-drg 完成**：N1 异常域（001/002/008/011 + 新登记 024）+ N2 分析/报表口径（003/004/005/006/007/012/013/019/022/023 + 新登记 025/028/029）
+> + N3 前端接线（009/010/015/016/017/018/021）+ 收尾新登记 031，**`.logs/qa/b6_verify.mjs` 87/87 PASS · 0 FAIL · 1 登记待修**，
+> **bern-drg 未修 22→0，本单元残余清零**（条数 23→30：新登记 7 条，其中 030 延后-迁移、026 延后-产品）。**
+> 其余按下方队列推进（**接续 B7 data-front，30 条未修**）。**
 > **工具纪律（用户在 B6 前定案）**：从 B6 起，新的验证/测试脚本一律用 **Node** 写（不再新增 Python harness）；
 > 真表独立重算所需的 MySQL 访问通过把 `mysql2` 装进 devDependencies 解决；已存在的 `b5_*` Python harness 保留复用、不主动移植。**
 
@@ -37,14 +40,16 @@
 | administration | 23 | 19 | — | 2（013 新功能/023 P3） | 0 | 0 | 0（016/018 归产品口径已计入未修列外，见台账） | status/administration.md |
 | uaca-pre | 39 | **35**（B3 新修/闭残留 11 条 + SHR-024↔UACA-020 认领 + V6 权限补种） | 0 | 0 | 0 | 0 | 4（产品2〔016/024剩余〕/迁移1〔034〕/其他批1〔028〕） | status/uaca-pre.md |
 | quota | **34** | **27**（**B5 Q1/Q2**：004 006 007 011 014 016 021 023 031〔Q2 live 复验新发现〕+ 022〔共享层 `docs_urls`，本批对 8003 复验〕；**B5 Q3**：001 002 003 005；**B5 Q4**：008 009 010 012 015 018 024 025 026 028 029 033 + 034〔Q4 期间新登记同批修〕） | — | **0** | 0 | 2（027/030） | 5（产品4〔017/019/020/032〕/迁移1〔013〕） | status/quota.md |
-| bern-drg | 23 | 0 | — | 22 | 0 | 0 | 1（产品） | status/bern-drg.md |
+| bern-drg | **30** | **27**（**B6 N1**：001 002 008 011 + 024〔live 复验新登记同批修〕；**B6 N2**：003 004 005 006 007 012 013 019 022 023 + 025 028 029〔新登记〕；**B6 N3**：009 010 015 016 017 018 021；**B6 收尾**：031〔新登记〕） | — | **0** | 0 | 0 | 3（产品2〔020/026〕/迁移1〔030〕） | status/bern-drg.md |
 | data-front | 33 | 1（DF-028 共享层） | — | 30 | 0 | 0 | 2（产品1/迁移1） | status/data-front.md |
 | infra | 31 | 1（INFRA-017） | — | 30 | 0 | 0 | 0 | status/infra.md |
-| **合计** | **251** | **141** | **0** | **85** | **0** | **2** | **21** | |
+| **合计** | **258** | **168** | **0** | **63** | **0** | **2** | **23** | |
 
-> 合计口径：251 = 条数列之和；各状态列相加 = 249，差的 2 条是 administration 的 ADMIN-016/018
+> 合计口径：258 = 条数列之和；各状态列相加 = 256，差的 2 条是 administration 的 ADMIN-016/018
 > （复核时按"归产品口径"登记在状态列之外，见该行备注），列-行对齐由 B9 收尾统一订正。
-> 本表由复核快照改为**随修复批滚动**：B1（二轮 + B1e）后 shared 25→35、coop 14→19；B2 后 coop 19→23（未修 4→0，本单元残余清零）；**B5 Q1/Q2 后 quota 30→32（新登记 QUOTA-031 本轮 live 复验发现并已修、QUOTA-032 分类词表分裂延后-产品）、已修 0→10、未修 24→15**；**B5 Q3 后 quota 32→33（新登记 QUOTA-033 keywords 口径分裂归 Q4）、已修 10→14、未修 15→12**；**B5 Q4 后 quota 33→34（Q4 期间 live 复验新登记 QUOTA-034 并同批修）、已修 14→27、未修 12→0（本单元残余清零）**。
+> 另：**BERNDRG-032**（各 SPA `utils/export.ts` 公式防护缺失，本批只补 bern-drg 一份）属**跨单元登记**，
+> 记在 `status/bern-drg.md` 的"跨单元遗留"段与下方队列 10，未计入任何单元的条数列，B7/B9 落地时应在归属单元各计一条。
+> 本表由复核快照改为**随修复批滚动**：B1（二轮 + B1e）后 shared 25→35、coop 14→19；B2 后 coop 19→23（未修 4→0，本单元残余清零）；**B5 Q1/Q2 后 quota 30→32（新登记 QUOTA-031 本轮 live 复验发现并已修、QUOTA-032 分类词表分裂延后-产品）、已修 0→10、未修 24→15**；**B5 Q3 后 quota 32→33（新登记 QUOTA-033 keywords 口径分裂归 Q4）、已修 10→14、未修 15→12**；**B5 Q4 后 quota 33→34（Q4 期间 live 复验新登记 QUOTA-034 并同批修）、已修 14→27、未修 12→0（本单元残余清零）**；**B6 后 bern-drg 23→30（live 复验新登记 024/025/028/029/031 同批修，026 延后-产品、030 延后-迁移；027 为空号）、已修 0→27、未修 22→0（本单元残余清零）、延后 1→3**。
 
 ## 修复阶段优先级队列
 
@@ -74,16 +79,22 @@
    - **已完成 Q4 口径/死数据/P3 簇**（008 009 010 012 015 018 024 025 026 028 029 + 033 + 新登记 034）：环比上期改**月初回退一天**取上一自然月、七指标统一走 `_calc_period_stats`；quality alerts 三段下推 SQL（alert_type 判据进 WHERE、total 与明细同 `where_clauses`、P90 从全表改同范围且与主查询共享实参）；删除 PH assessment 伪造 4 期走势（三级绩效数据对外报送，伪造即错数，不做"演示"标注）并同步删前端 `history` 声明；record_qc 读侧 LEFT JOIN + 写侧 `_ensure_department_exists` + `ge=1`、`qc_date` 入参层 `field_validator`（422 定位到字段、不透出 DB 原文）；`_mr_num/_mr_comp_sum/_mr_avg` 三片段统一，分项缺失按 0 计入（旧 `AVG(22+23)` 整例剔除）；upsert 不再重置 `is_deleted`（**静态闭口**，真跑批断言挂 B7/B8 的 datafront ODS + 作业触发）；分布改按指标口径并补 PF010/PF014 模板；`p90_threshold` 为 None 有显式守卫并在 summary/alerts/trends 三处回显；删冗余 HAVING；`drg-structure` SELECT 补 `cc_mcc_type`。**033 收敛为拆词口径**（`_SD_HIT` 用 JSON_TABLE 逗号拆词，国考 PF010 与单病种列表/详情三处同源），**PF010 分母口径变化是有意的行为变更**（同批探针 8 例→13 例命中），Q3 harness 的重算函数已同步。034（Q4 live 复验新登记并同批修）：`drg-structure` 的 active 分支漏 `analysis_period` 过滤 + 仍 INNER JOIN 空目录表 `t_drg_cn_catalog`。
    - **仍留（quota 本单元不再扩）**：027/030 待审计方澄清、013 归迁移批、017/019/020/032 归产品口径；QUOTA-024 的 live 批次断言随 B7/B8 补。
    - 证据：`.logs/qa/b5_verify.py` **42/42**（Q1 13 + Q2 28 + 回收 1，判定规则在 harness 内独立实现）、`.logs/qa/b5_q3_verify.py` **48/48**（Q3 四组，含"改前基线先复现、改后逐值重算"）、**`.logs/qa/b5_q4_verify.py` 100/100**（Q4 八组 + 静态闸门 H1-H11 + 回收 Z1-Z4）、单元 93 passed、`schema_check.py` ERROR=0/KNOWN-VIOLATION=5/WARN=0、quota `vue-tsc` exit=0、:8009 生产实例复验 docs 三件套 404；fix-log 见 `fix-log/quota-fix.md`（第一~四轮）。
-7. **B6 bern-drg**：22 未修，P0 两条：001 anomalies int() 崩溃、002 假 404 真写库（先写后校验）；drg 库六表空，灌数据即爆发。
-   - **本批起换工具（用户定案）**：新 harness 用 **Node** 写（`.logs/qa/b6_*.mjs`），先把 `mysql2` 装进 devDependencies 以做真表独立重算；不再新增 Python 脚本，`b5_*` 系列保留复用、不移植。可复用的 drg 库探针事实见"已知工作区事实"最后一条。
+7. **B6 bern-drg（已完成 · N1/N2/N3 三簇 + 收尾，本单元未修清零）**：复核阶段 22 条未修（含 P0 两条 001/002）全部闭口，另在 live 复验中新登记并同批修掉 5 条（024 悬空 record_id、025 环比"上期"用 `timedelta(days=30)`、028 安全指标分子写成 0/1 标志、029 `%`/`_` 未转义当通配符、031 列表科室列回显科室码），登记不修 2 条（026 延后-产品、030 延后-迁移）。
+   - **本批起换工具（用户定案）**：新 harness 全部用 **Node** 写 —— `.logs/qa/b6_lib.mjs`（Portal 登录取 token 后打 :8006 + `dataOf`/`near`/`check`/`register`/`summary`）、`b6_seed.mjs`（先回收再灌，可重复执行）、`b6_verify.mjs`（87 条断言）；`mysql2` 已进 devDependencies 做真表独立重算；`b5_*` Python harness 保留复用、不移植。
+   - **环境前提**：复核时 drg 库六表 0 行、数据驱动缺陷无法复现，本批用 `QAB6` 前缀 + id 段 9600xx/9601xx/9602xx 灌探针（病案 14 行落**基表** `drg.t_drg_mr`（视图不可写）、异常 9、病组快照 6 跨 3 期、字典 2、手术/诊断/费用分项），并保留真实目录 seed（`t_drg_cn_drg` 674 行）+ 让遗留 `t_drg_cn_catalog` 保持 0 行以证伪 022。
+   - 落点：后端 `services/bern-drg/backend/src/{sql/anomalies.py, services/{anomaly_service,medical_analytics_service,excel_reports_service}.py, schemas/anomaly.py, api/v1/{anomalies,drg}.py}`（`medical_analytics_service.py` 2623→1009 行，死代码删除 +227/−1841）；前端 `services/bern-drg/frontend/src/{api/{anomaly,medicalAnalytics,quality}.ts, router/index.ts, utils/export.ts, views/{DRGQuery,DrgStructureReport,QualityDashboard}.vue}` + 新建 `views/DrgGroupAnalysisDetail.vue`（010 补路由与页面）。009 按"表归属查证后直接删除死 UI"处置（写路径归 quota）。零 DDL。
+   - 证据：`.logs/qa/b6_verify.mjs` **87/87 PASS · 0 FAIL · 1 登记待修**（含"由 JS 扫全表算期望值"的 029 系列、真表逐值重算的 006/014 系列、在 Node 里执行生产 `escapeCell` 的 017 行为闸门；本批末尾在不重新灌数的前提下复跑一次仍 87/87）；`.logs/qa/b6_anchor_gate.mjs` **36/36 · 0 FAIL**（台账 file:line 逐条解析到 `services/bern-drg` 真实文件，自审出并改正 7 处行号漂移）；`qa-tests/unit` 93 passed；`schema_check.py` ERROR=0/KNOWN-VIOLATION=5/WARN=0；bern-drg `vue-tsc --noEmit` exit=0；`public.audit_log` 只核对增量未删行。fix-log 见 `fix-log/bern-drg-fix.md`。
+   - **harness 自身四条纠正**（下批直接沿用）：①`/statistics` 响应嵌在 `data.statistics` 下，扁平读会把修好的项判成 FAIL；②判别式必须"改前必错"——期望值一律由数据本身算出（扫全表 / `by_no=0` vs `by_name=8`），不写死常量；③**状态机类用例必须自带前置**（合法链 0→1→2→3 第二轮因行已被上一轮推到终态而全 409）；④`await all(path).body` 少一层括号读的是 Promise 的属性（undefined），`await` 与成员访问同优先级。另：静态闸门沿用"先剥注释再匹配"，017 升级为执行生产源函数的行为闸门。
+   - **环境坑（下批开工先核）**：3308 验证库是手工 `mysqld --defaults-file=D:/ywjg-mysql-audit/my.ini` 起的，**机器重启不会自启**（只有 MySQL3307 服务自启）；本次会话中机器于 08:39 重启后 3308 与六后端全掉，先起 mysqld 再跑 `.logs/qa/restart-backends.sh`，别把"连不上库"误判成代码回归。
+   - **仍留**：020/026（产品口径）、030（迁移层：重建 `v_drg_mr_wide` 的软删口径）、032（跨 SPA `export.ts` 公式防护，归 B7/B9）。
 8. **B7 data-front**：30 未修，P0 三条原样：DF-001 大写标识符白名单、DF-002 水位漏数、DF-003 导入假成功。
 9. **B8 infra**：30 未修，P0 三条：INFRA-001/002 compose env_file+网络、INFRA-003 nginx rewrite 顺序；INFRA-005 env.conf 口令在仓（行命中确认，未回显）。
-10. **零散**：ADMIN-006 前端码表缺 `training:question:manage`（转 uaca V4 迁移补种）；ADMIN-013（新功能，产品排期）；ADMIN-023、physicians/export 扫描器误报（登记关闭）。
+10. **零散**：ADMIN-006 前端码表缺 `training:question:manage`（转 uaca V4 迁移补种）；ADMIN-013（新功能，产品排期）；ADMIN-023、physicians/export 扫描器误报（登记关闭）；**BERNDRG-032**（B6 登记：`utils/export.ts` 各 SPA 各一份、无共享 helper，administration/quota/uaca-pre 三份副本仍缺 `=+-@` 公式防护 —— 建议 B9 收敛为共享 helper 或各批各补，落地时在归属单元各计一条）。
 
 ## 延后/关闭类登记（不当前修）
 
-- 产品口径：QUOTA-017/019/020/032、BERNDRG-020、DF-021、CM-015/017/022(半)/024、ADMIN-016/018、UACA 1 条。
-- 迁移先行：QUOTA-013、DF-029（df_batch 索引部分证伪）、ADMIN-018（唯一键撞存量重复）。
+- 产品口径：QUOTA-017/019/020/032、BERNDRG-020/026、DF-021、CM-015/017/022(半)/024、ADMIN-016/018、UACA 1 条。
+- 迁移先行：QUOTA-013、BERNDRG-030（软删病案进入统计口径，需重建 `v_drg_mr_wide`，下游约 24 个服务点与 quota 共用视图链）、DF-029（df_batch 索引部分证伪）、ADMIN-018（唯一键撞存量重复）。
 - 未确认（缺陷不成立）：QUOTA-027/030；UACA 触发面消失 0 条。
 - 误报关闭：get-endpoint-scan "physicians/export 200 非 JSON" = xlsx 二进制，属扫描器断言缺陷（归 B8 扫描器侧）。
 - fix-log 漏登补记：ADMIN-020（实际已修）、SHR-024（B3/V3 实质覆盖，待认领）。
@@ -92,10 +103,10 @@
 
 - 六后端 8001/8002/8003/8004/8006/8007 均在线（/docs 200）。
 - `reports/unauth-scan.json`=`[]`；`reports/get-endpoint-scan.json` 剩 1 条（已判误报）。
-- fix-log 已有：administration / cooperation-main / shared-packages / **uaca-pre（B3）** / audit-context-A0 / **quota（B5 Q1+Q2+Q3+Q4）**。
-- 六后端于 2026-10-22 21:0x 由 `.logs/qa/restart-backends.sh` 整树重启（加载 B5 Q1/Q2 代码，六端口 /health 均 200）；quota 迁移历史 `public.schema_migrations_quota` V1~V5 连续、无缺版；`/docs` 在 `APP_ENV=development` 下仍 200（CM-026/QUOTA-022 的开关是环境驱动，生产切换见 B8）；
-  前端 vite dev 门户 3001 与 uaca 3002 在线；六个 SPA `vue-tsc --noEmit` 全 exit=0（本批另单独复跑 quota = exit=0）。
-- **drg 库探针事实（B5 Q3 确立，B6 bern-drg 直接复用）**：`drg.medical_record_fact` 与 `v_drg_mr_wide` 是**视图**（写它报 1368/1288），基表是 `drg.t_drg_mr`（中文列名，`出院时间` 存 'YYYY/M/D' 字符串、`离院方式`='5' 判死亡，视图用 `DATE_FORMAT` 派生 `month_key` 并按正则筛日期）；Q3 用 `.logs/qa/b5_q3_lib.py` 灌 10 行病案 + 5 条单病种目录 + 3 条国考定义（`QA_B5_`/`qa_b5_` 前缀、id 段 950001-950011），跑完回收 `删除={'mr_base':10,'sd':5,'ind':3}` → **残留 0/0/0/0**，当前 drg 库回到空表基线。
+- fix-log 已有：administration / cooperation-main / shared-packages / **uaca-pre（B3）** / audit-context-A0 / **quota（B5 Q1+Q2+Q3+Q4）** / **bern-drg（B6 N1+N2+N3+收尾）**。
+- 六后端于 2026-10-23 09:3x 与 09:4x 两轮由 `.logs/qa/restart-backends.sh` 整树重启（第二轮为 031 的列表 JOIN；六端口 /health 均 200）；quota 迁移历史 `public.schema_migrations_quota` V1~V5 连续、无缺版；bern-drg **本批零 DDL、无迁移版本变更**；`/docs` 在 `APP_ENV=development` 下仍 200（CM-026/QUOTA-022 的开关是环境驱动，生产切换见 B8）；
+  前端 vite dev 门户 3001 与 uaca 3002 在线；六个 SPA `vue-tsc --noEmit` 全 exit=0（本批另单独复跑 bern-drg = exit=0）。
+- **drg 库探针事实（B5 Q3 确立，B6 bern-drg 复用并扩）**：`drg.medical_record_fact` 与 `v_drg_mr_wide` 是**视图**（写它报 1368/1288），基表是 `drg.t_drg_mr`（中文列名，`出院时间` 存 'YYYY/M/D' 字符串、`离院方式`='5' 判死亡，视图用 `DATE_FORMAT` 派生 `month_key` 并按正则筛日期；**视图暴露 `is_deleted` 但从不按它过滤**，这就是 BERNDRG-030 的根因位置）；B5 Q3 的 `QA_B5_` 探针（id 段 950001-950011）跑完已回收。**B6 探针集仍在库里**（`QAB6` 前缀 + id 段 9600xx 病案 / 9601xx 异常 / 9602xx 病组，共 病案 14 / 异常 9 / 病组 6 / 字典 2），`.logs/qa/b6_seed.mjs` 是"先 DELETE 再 INSERT"的幂等脚本，下批要干净基线直接再跑一次即可；`t_drg_cn_drg` 674 行是真实 seed（其中**恰好 5 行的名称含字面 `%`**，是 029 转义判别的天然分母），`t_drg_cn_catalog` 保持 0 行（遗留表，已无查询依赖）。
 - **独立重算的两个数值陷阱**：①应用连接带 `PIPES_AS_CONCAT`（`packages/shared-python/ywjg_common/database.py:63-64` init_command），服务里 `'%' || x || '%'` 是**有效写法**不是 PG 残留，但 harness 的 pymysql 会话没有该模式，重算必须用 `CONCAT()` 或 Python `in`；②MySQL 对 DECIMAL 是 half-up、Python `round()` 是银行家舍入（6.25 → 6.3 / 6.2），重算须用 `Decimal.quantize(..., ROUND_HALF_UP)`，否则把正确实现判成 FAIL。
 - **B5 期间事实订正**：3308 验证库 `quota.t_quota_metric_data` 已随 V5 完成 NULL→0 折算与去重（迁移前后各 20 行、无重复键）；`docs/数据库结构说明.md` 改为工具重生成，同趟带出两处**既有文档漂移**（`admin.t_admin_new_tech.org_id`、`quota.t_quota_qc_data.dept_id` 早已是 NOT NULL DEFAULT 0，文档原写可空）。
 - **复验陷阱（下批必读）**：Windows 下 uvicorn `reload=True` 是三层进程树（venv 启动器 → `run.py` 父进程持监听 socket →
@@ -103,3 +114,5 @@
   表现为"源码已有路由/新逻辑但 live 仍走旧行为"。restart 脚本已改为整树 kill + 端口未真空出即拒绝启动。**B5 Q3 复现**：改完 `medical_analytics_service.py` 后 `reload=True` 未热更（冒烟仍返回改前的 1064 500），必须跑整树重启脚本再验——每次改服务后先做一次"能区分改前/改后"的冒烟调用，别默认热更生效。
 - 本目录（status/）为复核阶段唯一权威台账；ARGUS.md 计数与 8 份单元台账一致。
 - **B5 Q4 立下的两条闸门纪律（后续批次直接沿用）**：①**静态字符串闸门必须"去注释后再匹配"**——修 bug 时在源码注释里原样引用改前写法（"改前用 `dt - timedelta(days=30)`"）是常见溯源写法，整文件 `in` 匹配会把"注释提到旧写法"误判成"旧写法还在"，本轮 3 条假 FAIL（H1/H6/H9）全部源于此；harness 用 `code_only()` 剔除 `#`/`--` 开头行，H9 还要按"赋值/子句形态"过滤才能排除 `sql/consume.py:121` 的散文提及。②`qa-tests/schema_check.py` **不剥注释**，所以代码注释里写裸表名（如 `JOIN department`）会被判成跨库违规 ERROR——本轮 `record_qc_service.py:17/:186` 自引入 2 条假 ERROR。决策：**不放宽闸门**，把注释里的表名限定全（`` `public`.`department` ``），保持检查器严格。
+- **B6 立下的五条 harness 纪律（下批直接沿用，详见 `fix-log/bern-drg-fix.md` §六）**：①**读响应前先确认包壳**——`/drg/statistics` 的值嵌在 `data.statistics` 下，按扁平对象读会把修好的项判成 FAIL；②**期望值一律由数据算出，不写死常量**——判别式必须"改前必错"，B6 有两轮假绿风险来自"探针数据形状不足以区分对错"（`%` 用例的名字里必须真含 `%`；关键字用例要"该片段在任何病案号里 0 命中"）；③**状态机/写路径类用例必须自带前置**（先把行 UPDATE 回初始状态再走链，只灌初始态、断言仍走接口），否则第二轮跑会被上一轮的终态污染成假 FAIL；④**前端工具函数优先做行为闸门而不是字符串闸门**——把生产源里的函数抽出来在 Node 里执行（只剥 TS 标注），比正则匹配源码强得多且不会"匹配过了但行为不对"；⑤**台账 file:line 要有机闸而非人工注意**——大改（删块/重排）后行号必漂，B6 自审出 7 处（含把 quota 的函数名 `_mr_comp_sum` 误写成本仓的、指向已删除代码的 `:2312`）；`.logs/qa/b6_anchor_gate.mjs` 抽干两份 md 里全部 `路径:行号`、按后缀在 `services/<单元>` 树里唯一定位并核实引用行非空，下批改完直接复用（把 DOCS 两个路径换掉即可）。
+- **环境自启清单（机器重启后必查）**：`mysqld` 3308 验证库是手工起的（`D:\mysql-8.0.46-winx64\bin\mysqld.exe --defaults-file=D:/ywjg-mysql-audit/my.ini`，datadir `D:/ywjg-mysql-audit/data`），**Windows 只有 MySQL3307 服务自启**；2026-10-23 08:39 机器重启后 3308 与六后端全掉，表现为 harness 一律 fetch failed。顺序：先起 mysqld → `netstat` 确认 3308 LISTENING → `.logs/qa/restart-backends.sh` → 六端口 /health 200 → 再跑 seed/verify。

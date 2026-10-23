@@ -40,6 +40,26 @@ def _num(col: str) -> str:
             f"THEN CAST(mr.`{col}` AS DECIMAL(20,6)) ELSE NULL END")
 
 
+def _num_sum(*cols: str) -> str:
+    """多分项金额相加：每个分项单独 COALESCE(→0) 再相加。
+
+    BERNDRG-006：改前写 `SUM(_num(a) + _num(b) + _num(c))`，只要有一个分项没录（NULL），
+    `NULL + 数` 就整项变 NULL，这一例连其他已录的分项一起被丢——药费/耗材费的分子被
+    系统性低估，而分母用的还是另一个集合，比率跟着失真。
+    """
+    return "(" + " + ".join(f"COALESCE({_num(c)}, 0)" for c in cols) + ")"
+
+
+def _case_avg(expr: str, digits: int = 2) -> str:
+    """例均/次均 = SUM(数值项，缺项按 0) ÷ 病例数。
+
+    BERNDRG-006：MySQL 的 `AVG()` 会跳过 NULL 行，分母塌成"该列恰好有值的病例数"，
+    录入越不全的科室均值越被抬高；费用/住院日的"次均"本义是总额÷出院人数，
+    所以分子按 0 补齐、分母固定用病例数。
+    """
+    return f"ROUND(SUM(COALESCE({expr}, 0)) / NULLIF(COUNT(*), 0), {digits})"
+
+
 async def get_report_months() -> list[dict]:
     """可用月份列表（供前端筛选器）。"""
     rows = await db.fetch(f"""
@@ -79,16 +99,16 @@ async def get_physician_capability(month_key: Optional[str] = None) -> dict:
         SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
                COUNT(*) AS total,
                COALESCE(SUM(CASE WHEN COALESCE(mr.`主要手术操作级别`, '-') <> '-' THEN 1 ELSE 0 END), 0) AS surgeries,
-               ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
-               ROUND(AVG({_num('住院总费用')}), 2) AS avg_cost,
-               ROUND(AVG({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')}), 2) AS avg_drug,
-               ROUND(AVG({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')}), 2) AS avg_material,
-               ROUND(SUM({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')})
+               {_case_avg(_num('实际住院（天）'))} AS avg_los,
+               {_case_avg(_num('住院总费用'))} AS avg_cost,
+               {_case_avg(_num_sum('13.西药费', '14.中成药费', '15.中草药费'))} AS avg_drug,
+               {_case_avg(_num_sum('22.治疗用一次性医用材料费', '23.手术用一次性医用材料费'))} AS avg_material,
+               ROUND(SUM({_num_sum('13.西药费', '14.中成药费', '15.中草药费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS drug_ratio,
-               ROUND(SUM({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')} + {_num('21.检查用一次性医用材料费')})
+               ROUND(SUM({_num_sum('22.治疗用一次性医用材料费', '23.手术用一次性医用材料费', '21.检查用一次性医用材料费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS material_ratio,
-               ROUND(AVG({_num('10.手术治疗费')}), 2) AS avg_surgery_fee,
-               ROUND(AVG({_num('23.手术用一次性医用材料费')}), 2) AS avg_surgery_material,
+               {_case_avg(_num('10.手术治疗费'))} AS avg_surgery_fee,
+               {_case_avg(_num('23.手术用一次性医用材料费'))} AS avg_surgery_material,
                COUNT(DISTINCT g.drg_code) AS drg_groups
         FROM v_drg_mr_wide mr
         LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
@@ -124,6 +144,13 @@ async def get_physician_capability(month_key: Optional[str] = None) -> dict:
 
 
 # ---------------------------------------------------------------- 2. 医疗安全指标
+
+# 病案是否落在"手术/操作人群"：与安全指标的分母 `surgeries` 用同一个判据。
+_IS_SURGERY = "COALESCE(mr.`主要手术操作级别`, '-') <> '-'"
+
+# BERNDRG-007：分母是"手术患者数"的安全指标码表。分子必须同样只在手术人群里计数，
+# 否则内科病人带着 I26/J18 之类的其他诊断也会进分子，出现"并发症率 > 100%"。
+SURG_POP_CODES = frozenset({f"S{i:02d}" for i in range(1, 23)} | {"S29"})
 
 # HQMS 46 项安全指标：ICD-10 前缀（其他诊断编码匹配；None=病案首页无法判定）
 SAFETY_INDICATORS: list[dict] = [
@@ -194,7 +221,16 @@ async def get_medical_safety(month_key: Optional[str] = None) -> dict:
     for ind in SAFETY_INDICATORS:
         if ind["icd"]:
             likes = " OR ".join(f"{e} LIKE '{p}%'" for e in dx_exprs for p in ind["icd"])
-            flag_parts.append(f"COALESCE(MAX({likes}), 0) AS c_{ind['code'].lower()}")
+            # BERNDRG-007 + 新登记 BERNDRG-028：改前是 `COALESCE(MAX(<命中条件>), 0)`——
+            # MAX 按科室聚合出来的只有"这科本月有没有发生"（0/1），不是发生例数，
+            # 比率被系统性低估；而且命中条件不限手术人群，与分母 surgeries 不是同一群人。
+            # 改成 COUNT(DISTINCT CASE WHEN … THEN mr.id END)：例数 + 手术人群双约束。
+            cond = f"({likes})"
+            if ind["code"] in SURG_POP_CODES:
+                cond = f"{_IS_SURGERY} AND {cond}"
+            flag_parts.append(
+                f"COUNT(DISTINCT CASE WHEN {cond} THEN mr.id END) AS c_{ind['code'].lower()}"
+            )
         else:
             flag_parts.append(f"0 AS c_{ind['code'].lower()}")
 
@@ -217,11 +253,9 @@ async def get_medical_safety(month_key: Optional[str] = None) -> dict:
         for ind in SAFETY_INDICATORS:
             # SQL 别名直接生成小写（PG 时代靠未加引号别名折叠小写，MySQL 保留原样）
             cnt = int(r[f"c_{ind['code'].lower()}"] or 0)
-            denom = r["surgeries"] if ind["code"] in {
-                "S01", "S02", "S03", "S04", "S05", "S06", "S07", "S08",
-                "S09", "S10", "S11", "S12", "S13", "S14", "S15", "S16",
-                "S17", "S18", "S19", "S20", "S21", "S22", "S29",
-            } else r["total"]
+            # 分母与分子现在同源同人群：手术组指标用 surgeries（分子已在 SQL 侧限定手术人群），
+            # 其余（植入物/分娩/院内压力性损伤等按全体出院病例）用 total。
+            denom = r["surgeries"] if ind["code"] in SURG_POP_CODES else r["total"]
             row[ind["code"] + "_count"] = cnt
             row[ind["code"] + "_rate"] = (round(cnt / denom * 100, 2)
                                           if denom and ind["icd"] else None)
@@ -261,7 +295,7 @@ async def get_medical_quality(month_key: Optional[str] = None) -> dict:
                COALESCE(SUM(CASE WHEN mr.`离院方式` = '5' THEN 1 ELSE 0 END), 0) AS deaths,
                COALESCE(SUM(CASE WHEN mr.`离院方式` = '5' AND w.risk_level = 1 THEN 1 ELSE 0 END), 0) AS low_risk_deaths,
                COALESCE(SUM(CASE WHEN w.risk_level = 1 THEN 1 ELSE 0 END), 0) AS low_risk_total,
-               ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
+               {_case_avg(_num('实际住院（天）'))} AS avg_los,
                COALESCE(SUM(CASE WHEN mr.`离院方式` = '3' THEN 1 ELSE 0 END), 0) AS transferred_down
         FROM v_drg_mr_wide mr
         LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
@@ -278,6 +312,8 @@ async def get_medical_quality(month_key: Optional[str] = None) -> dict:
     """, *args)
 
     # 并发症计数：其他诊断编码逐列前缀匹配（原行展开扫 40 列，MySQL 下按列 OR 展开，口径一致）
+    # BERNDRG-007：分母取 surgeries（手术患者数），所以分子也必须只数手术患者的并发症；
+    # 改前不限人群，内科病例的 T8x/K91 其他诊断也进分子 → 比率可以 >100%。
     dx_exprs = [f"NULLIF(mr.`出院其他诊断编码{i}`, '')" for i in range(1, 41)]
     comp_likes = " OR ".join(
         f"{e} LIKE '{p}%'" for e in dx_exprs for p in
@@ -285,7 +321,7 @@ async def get_medical_quality(month_key: Optional[str] = None) -> dict:
          "K91", "I97", "G97", "N99", "M96"))
     comp_rows = await db.fetch(f"""
         SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
-               COUNT(DISTINCT CASE WHEN ({comp_likes}) THEN mr.id END) AS complications
+               COUNT(DISTINCT CASE WHEN {_IS_SURGERY} AND ({comp_likes}) THEN mr.id END) AS complications
         FROM v_drg_mr_wide mr
         LEFT JOIN t_drg_dept_dict d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
         WHERE {_DATE_GUARD}{where}
@@ -398,13 +434,13 @@ async def get_single_disease_quality(month_key: Optional[str] = None) -> dict:
                COUNT(*) AS total,
                COALESCE(SUM(CASE WHEN mr.`离院方式` = '5' THEN 1 ELSE 0 END), 0) AS deaths,
                COALESCE(SUM(CASE WHEN {_num('其中：抗菌药物费')} > 0 THEN 1 ELSE 0 END), 0) AS antibiotic_used,
-               ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
-               ROUND(AVG({_num('住院总费用')}), 2) AS avg_cost,
-               ROUND(AVG({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')}), 2) AS avg_drug,
-               ROUND(AVG({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')}), 2) AS avg_material,
-               ROUND(SUM({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')})
+               {_case_avg(_num('实际住院（天）'))} AS avg_los,
+               {_case_avg(_num('住院总费用'))} AS avg_cost,
+               {_case_avg(_num_sum('13.西药费', '14.中成药费', '15.中草药费'))} AS avg_drug,
+               {_case_avg(_num_sum('22.治疗用一次性医用材料费', '23.手术用一次性医用材料费'))} AS avg_material,
+               ROUND(SUM({_num_sum('13.西药费', '14.中成药费', '15.中草药费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS drug_ratio,
-               ROUND(SUM({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')})
+               ROUND(SUM({_num_sum('22.治疗用一次性医用材料费', '23.手术用一次性医用材料费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS material_ratio
         FROM matched m
         JOIN v_drg_mr_wide mr ON mr.id = m.mr_id
@@ -445,13 +481,13 @@ async def get_surgery_analysis(month_key: Optional[str] = None) -> dict:
         SELECT COALESCE(d.dept_name, '未知科室(' || mr.`出院科别` || ')') AS dept,
                COUNT(*) AS total,
                COALESCE(SUM(CASE WHEN COALESCE(mr.`主要手术操作级别`, '-') <> '-' THEN 1 ELSE 0 END), 0) AS surgeries,
-               ROUND(AVG({_num('实际住院（天）')}), 2) AS avg_los,
-               ROUND(AVG({_num('住院总费用')}), 2) AS avg_cost,
-               ROUND(AVG({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')}), 2) AS avg_drug,
-               ROUND(AVG({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')}), 2) AS avg_material,
-               ROUND(SUM({_num('13.西药费')} + {_num('14.中成药费')} + {_num('15.中草药费')})
+               {_case_avg(_num('实际住院（天）'))} AS avg_los,
+               {_case_avg(_num('住院总费用'))} AS avg_cost,
+               {_case_avg(_num_sum('13.西药费', '14.中成药费', '15.中草药费'))} AS avg_drug,
+               {_case_avg(_num_sum('22.治疗用一次性医用材料费', '23.手术用一次性医用材料费'))} AS avg_material,
+               ROUND(SUM({_num_sum('13.西药费', '14.中成药费', '15.中草药费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS drug_ratio,
-               ROUND(SUM({_num('22.治疗用一次性医用材料费')} + {_num('23.手术用一次性医用材料费')})
+               ROUND(SUM({_num_sum('22.治疗用一次性医用材料费', '23.手术用一次性医用材料费')})
                      / NULLIF(SUM({_num('住院总费用')}), 0) * 100, 2) AS material_ratio,
                COALESCE(SUM(CASE WHEN mr.`主要手术操作级别` = '3' THEN 1 ELSE 0 END), 0) AS level3,
                COALESCE(SUM(CASE WHEN mr.`主要手术操作级别` = '4' THEN 1 ELSE 0 END), 0) AS level4

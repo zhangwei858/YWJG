@@ -3,13 +3,15 @@
  * 第6期各报表页复用。
  */
 
-/** 转义 CSV 单元格：含逗号/引号/换行时包裹引号，双引号转义 */
+/** 转义 CSV 单元格：含逗号/引号/换行时包裹引号，双引号转义；
+ *  公式注入防护（BERNDRG-017）：首字符为 = + - @ 时前置单引号，防止在 Excel 中被执行 */
 function escapeCell(value: unknown): string {
   const s = value === null || value === undefined ? '' : String(value)
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`
+  const guarded = /^[=+\-@]/.test(s) ? `'${s}` : s
+  if (/[",\n\r]/.test(guarded)) {
+    return `"${guarded.replace(/"/g, '""')}"`
   }
-  return s
+  return guarded
 }
 
 /**

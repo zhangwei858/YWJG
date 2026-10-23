@@ -1,5 +1,7 @@
 """DRG API 路由。"""
 from __future__ import annotations
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
@@ -15,7 +17,7 @@ async def drg_inference(
     limit: int = Query(10, ge=1, le=50),
     user: CurrentUser = Depends(require_permission("drg:read")),
 ):
-    """DRG 入组推理（建议，非精确分组器）。按诊断在 t_drg_cn_catalog 中模糊匹配候选组。"""
+    """DRG 入组推理（建议，非精确分组器）。按诊断在 `drg.t_drg_cn_drg` 现行目录中模糊匹配候选组。"""
     result = await medical_analytics_service.get_drg_inference(
         diagnosis_code, diagnosis_name, limit,
     )
@@ -89,18 +91,21 @@ async def get_statistics(
 
 
 # =====================================================
-# 医务监管指标报表（委托quota服务的medical_analytics_service）
+# 医务监管指标报表
 # =====================================================
 
-# 直接从quota服务import（跨域表在 SQL 内显式限定 `quota`.`t_quota_*` 等库名前缀）
-# 注：费用控制/医疗服务/手术级别查询已整体迁移至 quota 服务（医疗服务分析）。
+# 注：本服务的 `services/medical_analytics_service` 是 bern-drg 自己的模块（读 `drg` 库），
+# 不是 quota 服务的同名文件；跨域表在 SQL 内显式带 `drg.` / `quota.` 库名前缀。
+# 费用控制/医疗服务/手术级别查询另有一套已整体迁移至 quota 服务（医疗服务分析）。
 from ...services import medical_analytics_service as _ma_svc
 
 
 @router.get("/indicator-reports/drg-structure")
 async def get_drg_structure_report(
     month_key: str | None = Query(None, max_length=7),
-    status: str = Query("active", description="active=已开展 inactive=未开展"),
+    # BERNDRG-013：改前是裸 `str`，live `?status=BDhack` 返回 200 且把非法值原样回显在
+    # status 字段上，同时落进 else 分支被当成"未开展"。枚举化后由 FastAPI 直接 422。
+    status: Literal["active", "inactive"] = Query("active", description="active=已开展 inactive=未开展"),
     page: int = Query(1, ge=1),
     page_size: int = Query(15, ge=1, le=100),
     user: CurrentUser = Depends(require_permission("drg:read")),
