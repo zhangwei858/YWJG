@@ -40,8 +40,17 @@ export interface LoginResult {
   user: UserInfo
 }
 
-export function createAuthStore(apiBase: string) {
+export interface AuthStoreOptions {
+  /**
+   * SHR-025：服务端没有 `/auth/login` 时（如 data-front 由统一门户下发 token）
+   * 置 false，`login()` 直接给出明确错误，不再打到不存在的端点冒 404。
+   */
+  enableLocalLogin?: boolean
+}
+
+export function createAuthStore(apiBase: string, options: AuthStoreOptions = {}) {
   const { request } = createRequest(apiBase)
+  const localLoginEnabled = options.enableLocalLogin !== false
 
   const loginApi = (data: LoginParams): Promise<LoginResult> =>
     request.post('/auth/login', data) as any
@@ -102,6 +111,9 @@ export function createAuthStore(apiBase: string) {
     }
 
     async function login(params: LoginParams): Promise<void> {
+      if (!localLoginEnabled) {
+        throw new Error('当前服务不提供本地账号登录，请从统一门户进入')
+      }
       const result = await loginApi(params)
       token.value = result.access_token
       refreshToken.value = result.refresh_token

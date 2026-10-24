@@ -2,9 +2,19 @@
 -- 自包含：科室 / 账号 / 医师由本文件 0b 段自己造（固定主键），不再依赖运行库里的历史数据。
 -- 幂等：先删后插；基准行用 INSERT IGNORE 补齐。
 -- 回滚：DELETE ... WHERE xxx LIKE 'SEED_%'，再删 0b 段的 seed 基准行（见该段注释）。
--- 固定主键约定：科室 901/902/903、账号 9001(seed_admin 占位)/9002(user_admin 可登录)、角色 2(admin)、医师 88~93。
--- 执行：mysql --defaults-file=<客户端配置> < qa-tests/seed_test_data.sql
+-- 固定主键约定：科室 901/902/903、账号 9001(seed_admin 占位)/9002(user_admin，口令由 set_qa_password.py 设)、角色 2(admin)、医师 88~93。
+-- 执行：mysql --defaults-file=<客户端配置> --init-command="SET @QA_TEST_INSTANCE=1" < qa-tests/seed_test_data.sql
+--   必须带 --init-command（仅测试实例守卫，INFRA-025）；不带时本脚本第一段守卫会报错并整体回滚。
+--   账号口令不写死：建完账号后用 qa-tests/set_qa_password.py 按 QA_USER/QA_PASS 设置。
 BEGIN;
+-- 仅测试实例守卫（INFRA-025）：本文件会建可登录的管理员账号，绝不能对着生产库跑。
+-- @QA_TEST_INSTANCE 只能由 --init-command 显式注入；未注入时下面的 PREPARE 引用不存在的表，
+-- 语句报错 → mysql 客户端中止 → 事务回滚，一行数据都不会写入。
+SET @qa_guard_sql = IF(@QA_TEST_INSTANCE = 1, 'DO 0',
+  'SELECT * FROM `__refused_qa_seed_without_QA_TEST_INSTANCE__`');
+PREPARE qa_guard FROM @qa_guard_sql;
+EXECUTE qa_guard;
+DEALLOCATE PREPARE qa_guard;
 -- 外键基准：seed 账号 id 9001（由 0b 段保证存在）
 -- 所有 created_by / assessor_id / triggered_by / updated_by 均引用 9001
 
@@ -25,9 +35,10 @@ DELETE FROM quota.t_quota_metric WHERE metric_code LIKE 'SEED_%';
 
 -- 0b) 依赖基准数据（新建库为空时补齐；回滚时最后删这几条）
 --     seed_admin(9001) 的哈希是占位串，只用于满足非空约束，不能登录。
---     user_admin(9002) 是可登录账号：口令 Admin@2026!（与 qa-tests/e2e/run_e2e.py 的默认值一致），
+--     user_admin(9002) 同样先落占位哈希（仓库里不放任何可登录的口令/哈希），
+--     需要登录时由执行者运行 qa-tests/set_qa_password.py（读 QA_USER/QA_PASS 现算 bcrypt）。
 --     角色 admin 命中六个后端里的 is_admin=(role_code=='admin')，绕过 perm 校验，管理端点不再 403。
---     ⚠ 仅供本机/CI 测试库；生产环境必须删掉这段（连带 role id 2），口令也不当作有效凭据。
+--     ⚠ 仅供本机/CI 测试库；生产环境必须删掉这段（连带 role id 2）。
 INSERT IGNORE INTO public.department (id, dept_code, dept_name, category, sort_order, status, org_id)
 VALUES (901, 'SEED_DEPT01', 'SEED_种子科室一', '临床', 1, 1, 1),
        (902, 'SEED_DEPT02', 'SEED_种子科室二', '临床', 2, 1, 1),
@@ -36,7 +47,7 @@ INSERT IGNORE INTO public.sys_role (id, role_code, role_name, description, is_sy
 VALUES (2, 'admin', '系统管理员', 'QA/E2E 全权限角色（is_admin 绕过权限点校验）', 1, 100);
 INSERT IGNORE INTO public.sys_user (id, username, password_hash, real_name, role_id, dept_id, status, login_fail_count, org_id)
 VALUES (9001, 'seed_admin', '$2b$12$seedplaceholderseedplaceholderseedplaceholderseedplacehol', 'SEED_种子管理员', 1, 901, 1, 0, 1),
-       (9002, 'user_admin', '$2b$12$HsHVnJxrZycV3i1PlYYqcORJj0oh/nuX2wl0owmRwEpZtmsOkWMCm', 'QA_管理员', 2, 901, 1, 0, 1);
+       (9002, 'user_admin', '$2b$12$seedplaceholderseedplaceholderseedplaceholderseedplacehol', 'QA_管理员', 2, 901, 1, 0, 1);
 INSERT IGNORE INTO admin.t_admin_physician (id, physician_code, practitioner_no, name, gender, hire_date, dept_id, status, created_by, is_deleted, org_id)
 VALUES (88, 'SEED_DOC01', 'SEED_PRAC01', 'SEED_医师甲', 1, '2015-01-01', 901, 1, 9001, 0, 1),
        (89, 'SEED_DOC02', 'SEED_PRAC02', 'SEED_医师乙', 1, '2016-01-01', 902, 1, 9001, 0, 1),

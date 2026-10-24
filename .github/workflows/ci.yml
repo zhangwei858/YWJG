@@ -48,6 +48,43 @@ jobs:
           path: services/*/frontend/dist/
           retention-days: 7
 
+  compose-config:
+    name: Compose 编排静态校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # config 只做语法/插值/路径校验，不校验口令强度；占位模板足以复现 README 的编排入口
+      - name: 用模板生成 env.conf
+        run: cp env.conf.example env.conf
+
+      - name: 校验 infra + 六服务 + 网关 compose
+        run: |
+          docker compose --env-file env.conf -f docker-compose.infra.yml config -q
+          for s in cooperation-main uaca-pre quota administration bern-drg data-front; do
+            docker compose --env-file env.conf -f "services/$s/docker-compose.yml" config -q
+          done
+          docker compose -f deploy/nginx-gateway/docker-compose.yml config -q
+
+  gateway-config:
+    name: 网关配置校验（nginx -t）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 证书只用于让 nginx -t 能读完 ssl_certificate 指令，校验完即随 runner 丢弃
+      - name: 生成临时自签证书
+        run: bash deploy/nginx-gateway/gen-self-signed.sh
+
+      - name: nginx -t（真实镜像解析 conf.d / include / 证书）
+        run: |
+          docker run --rm \
+            -v "$PWD/deploy/nginx-gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$PWD/deploy/nginx-gateway/proxy_params_common.conf:/etc/nginx/proxy_params_common.conf:ro" \
+            -v "$PWD/deploy/nginx-gateway/realip.conf:/etc/nginx/realip.conf:ro" \
+            -v "$PWD/deploy/nginx-gateway/certs:/etc/nginx/certs:ro" \
+            nginx:1.25.5-alpine nginx -t
+
   backend-smoke:
     name: 后端冒烟（${{ matrix.service }}）
     runs-on: ubuntu-latest
@@ -93,7 +130,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.0
+        # 固定补丁版本：浮动 tag 会让基线自检在不同 MySQL 小版本上漂移（INFRA-020）
+        image: mysql:8.0.40
         env:
           MYSQL_ROOT_PASSWORD: ci_root
           MYSQL_DATABASE: public
@@ -136,11 +174,36 @@ jobs:
       - name: 基线自检（结构、覆盖对账、视图、种子、例程、审计、迁移历史、跨库）
         run: python tools/mysql-migration/verify_baselines.py
 
+      - name: 审计分区滚动（UACA-034：先证能发现缺口，再补齐并复验）
+        run: |
+          set +e
+          python tools/mysql-migration/audit_partitions.py
+          code=$?
+          set -e
+          test "$code" = "1" || { echo "期望发现缺失分区并退出 1，实际 $code"; exit 1; }
+          python tools/mysql-migration/audit_partitions.py --apply
+          python tools/mysql-migration/audit_partitions.py
+
       - name: 静态 SQL 自检（AST 取字面量 SQL 交服务端 PREPARE）
         run: python tools/mysql-migration/check_service_sql.py --show 40
 
       - name: 动态 SQL 运行时扫掠（真调各服务只读函数）
         run: python tools/mysql-migration/sweep_read_paths.py --show 60
+
+      - name: QA 种子脚本实例守卫（INFRA-025）
+        env:
+          MYSQL_PWD: ci_root
+        run: |
+          set -e
+          # 反向用例：不带 @QA_TEST_INSTANCE 时必须报错退出（事务整体回滚，一行不写）
+          if mysql -h 127.0.0.1 -u root public < qa-tests/seed_test_data.sql 2>/tmp/seed_guard.err; then
+            echo "守卫失效：无标记仍执行成功"; exit 1
+          fi
+          grep -q "doesn't exist" /tmp/seed_guard.err
+          echo "OK：无标记被拒绝"
+          # 正向用例：带标记时种子应完整执行（证明守卫不是一刀切）
+          mysql -h 127.0.0.1 -u root --init-command="SET @QA_TEST_INSTANCE=1" public < qa-tests/seed_test_data.sql
+          echo "OK：带标记可执行"
 
   qa-tests:
     name: qa-tests（API 认证与接口正确性）

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "YWJG 医院医务监管系统架构全景",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "output": "ywjg-architecture.html",
+    "views": [
+      { "id": "data-flow", "label": "数据集成链路", "focus": ["his", "datafront", "mysql"], "note": "第三方系统建 CMS_V_* 视图 → data-front 增量同步 → ods_* 落地 → 各域消费。" },
+      { "id": "access", "label": "用户访问路径", "focus": ["users", "nginx", "biz", "uaca"], "note": "浏览器经 Nginx 网关统一反代到各微服务的 Vue3 前端与 /api/v1 接口。" },
+      { "id": "security", "label": "认证与审计", "focus": ["uaca", "redis", "mysql"], "note": "uaca 签发 JWT RS256 跨服务 SSO，触发器写 audit_log 审计。" }
+    ]
+  },
+  "components": [
+    { "id": "users", "type": "external", "label": "医院用户", "sublabel": "浏览器", "pos": [40, 280], "size": [120, 60] },
+    { "id": "nginx", "type": "cloud", "label": "Nginx 网关", "sublabel": "反代 /api/v1/*", "pos": [240, 280], "size": [150, 60] },
+    { "id": "uaca", "type": "security", "label": "用户中心 uaca-pre", "sublabel": "FastAPI :8002", "tag": "JWT RS256 SSO", "pos": [500, 60], "size": [180, 64] },
+    { "id": "biz", "type": "backend", "label": "业务微服务组", "sublabel": "门户/医政/质控/DRG", "tag": ":8001·8003·8004·8006", "pos": [500, 190], "size": [180, 80] },
+    { "id": "datafront", "type": "backend", "label": "数据集成 data-front", "sublabel": "FastAPI :8007", "tag": "APScheduler", "pos": [500, 340], "size": [180, 64] },
+    { "id": "redis", "type": "database", "label": "Redis", "sublabel": "令牌白名单·调度锁", "pos": [840, 60], "size": [150, 64] },
+    { "id": "mysql", "type": "database", "label": "MySQL 8.0 五域库", "sublabel": "public·admin·quota·drg·datafront", "tag": "136 表·151 触发器", "pos": [880, 210], "size": [240, 110] },
+    { "id": "his", "type": "external", "label": "HIS / LIS / EMR", "sublabel": "第三方业务系统", "pos": [800, 460], "size": [170, 64] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Docker Compose 内网部署", "wraps": ["nginx", "uaca", "biz", "datafront", "redis", "mysql"] },
+    { "kind": "security-group", "label": "services/ 六微服务 · Vue3 + FastAPI", "wraps": ["uaca", "biz", "datafront"] }
+  ],
+  "connections": [
+    { "id": "users-gateway", "from": "users", "to": "nginx", "label": "HTTPS", "variant": "emphasis" },
+    { "id": "gateway-uaca", "from": "nginx", "to": "uaca" },
+    { "id": "gateway-biz", "from": "nginx", "to": "biz" },
+    { "id": "gateway-datafront", "from": "nginx", "to": "datafront" },
+    { "id": "token-whitelist", "from": "uaca", "to": "redis", "label": "Refresh 7d 白名单轮换" },
+    { "id": "biz-db", "from": "biz", "to": "mysql", "label": "各域 SQL 读写 · 跨库只读" },
+    { "id": "sync-ods", "from": "datafront", "to": "mysql", "label": "UPDATE_DATE 水位增量 → ods_*", "fromSide": "right", "toSide": "bottom" },
+    { "id": "his-views", "from": "his", "to": "datafront", "label": "对接规范 CMS_V_* 视图", "variant": "emphasis", "fromSide": "left", "toSide": "bottom" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "功能点", "items": [
+      "医政：医师档案/资质/会诊/排班/不良事件/纠纷/培训",
+      "质控 quota：病历首页质控 · 国考指标",
+      "DRG bern-drg：入组异常 · 病组分析 · 病案报表",
+      "门户：驾驶舱 · 用户/角色/字典/审计"
+    ] },
+    { "dot": "emerald", "title": "数据流向", "items": [
+      "CMS_V_* 视图 → data-front 拉取 → datafront.ods_*（34 表）",
+      "各域跑批入自有表（ods_ba → t_drg_mr）· Excel 导入",
+      "消费端：驾驶舱 · 看板 · 报表 · 导出"
+    ] },
+    { "dot": "violet", "title": "安全与审计", "items": [
+      "JWT RS256 SSO · Access 30min / Refresh 7d",
+      "触发器写 public.audit_log · @app_user_id 定位操作人",
+      "身份证/手机号 AES-256-GCM 加密"
+    ] }
+  ]
+}

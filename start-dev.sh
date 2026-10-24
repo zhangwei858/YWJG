@@ -8,14 +8,18 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# 仓库根的 .venv：Linux/macOS 在 bin/，Windows(Git Bash) 在 Scripts/
-VENV="$SCRIPT_DIR/.venv"
+# 虚拟环境在 services/.venv（依赖清单与共享包都按 monorepo 装在那一层）；
+# 只有旧工作副本才在仓库根 .venv，保留回退探测（INFRA-004）。
+VENV="$SCRIPT_DIR/services/.venv"
+[ -x "$VENV/Scripts/python.exe" ] || [ -x "$VENV/bin/python" ] || VENV="$SCRIPT_DIR/.venv"
 if [ -x "$VENV/Scripts/python.exe" ]; then
   PYTHON="$VENV/Scripts/python.exe"
 elif [ -x "$VENV/bin/python" ]; then
   PYTHON="$VENV/bin/python"
 else
-  echo "[ERROR] 找不到 $VENV 虚拟环境（先 python -m venv .venv && 安装依赖）"
+  echo "[ERROR] 找不到虚拟环境（优先 services/.venv，回退仓库根 .venv）"
+  echo "        新建：python -m venv services/.venv"
+  echo "              services/.venv/Scripts/pip install -e packages/shared-python -r services/<服务>/backend/requirements.txt"
   exit 1
 fi
 LOG_DIR="$SCRIPT_DIR/.logs/dev"
@@ -95,7 +99,7 @@ case "$cmd" in
       echo "[ERROR] MySQL 连接失败（$(conf_get DB_HOST):$(conf_get DB_PORT), user=$(conf_get DB_USER)）"
       echo "  请先启动 MySQL：brew services start mysql@8.0"
       echo "  或用基础设施容器：docker compose -f docker-compose.infra.yml up -d mysql"
-      echo "  新库还需落地基线：.venv/Scripts/python.exe tools/mysql-migration/apply_baselines.py"
+      echo "  新库还需落地基线：$PYTHON tools/mysql-migration/apply_baselines.py"
       exit 1
     fi
     echo "[OK] MySQL 连接正常"

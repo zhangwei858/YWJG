@@ -1,7 +1,15 @@
 """T3 深挖：捕获 3 个页面实际发出的 XHR 与响应体（定位页面空数据根因）"""
-from playwright.sync_api import sync_playwright
 import json
+import os
+import sys
 import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 PAGES = [
     ("http://localhost:3004", "http://localhost:8004/api/v1/admin/auth/login",
@@ -14,7 +22,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     for base, login, routes in PAGES:
         req = urllib.request.Request(login, method="POST",
-            data=json.dumps({"username": "user_admin", "password": "Admin@2026!"}).encode(),
+            data=json.dumps({"username": QA_USER, "password": QA_PASS}).encode(),
             headers={"Content-Type": "application/json"})
         d = json.load(urllib.request.urlopen(req, timeout=10))
         d = d.get("data", d)

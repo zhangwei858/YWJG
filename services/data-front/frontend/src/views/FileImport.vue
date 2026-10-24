@@ -10,7 +10,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="仅文件导入型接口可上传（xlsx/xls/csv，≤50MB）；同一文件哈希重复上传将被幂等拒绝；列头与接口规范不符时逐条报错。"
+        title="仅文件导入型接口可上传（xlsx/csv，≤50MB；.xls 老格式请先另存为 xlsx）；同一文件哈希重复上传将被幂等拒绝；列头与接口规范不符时整批拒绝并给出原因。"
       />
 
       <!-- 上传区 -->
@@ -30,7 +30,7 @@
             :show-file-list="false"
             :auto-upload="false"
             :on-change="onFileChange"
-            accept=".xlsx,.xls,.csv"
+            accept=".xlsx,.csv"
           >
             <el-button icon="Upload">{{ selectedFile?.name || '选择文件' }}</el-button>
           </el-upload>
@@ -46,13 +46,12 @@
       </el-form>
 
       <!-- 导入结果 -->
-      <el-result
-        v-if="lastResult"
-        :icon="lastResult.status === 'success' ? 'success' : 'error'"
-        :title="`导入${lastResult.status === 'success' ? '成功' : '失败'}`"
-      >
+      <el-result v-if="lastResult" :icon="resultMeta.icon" :title="resultMeta.title">
         <template #sub-title>
-          <p>总行数 {{ lastResult.total_rows }} · 写入 {{ lastResult.inserted }} · 错误 {{ lastResult.error_rows }}</p>
+          <p v-if="lastResult.status === 'duplicate'">
+            该文件此前已导入成功（记录 #{{ lastResult.import_id }}），本次未重复写入
+          </p>
+          <p v-else>总行数 {{ lastResult.total ?? 0 }} · 写入 {{ lastResult.imported }}</p>
           <p v-if="lastResult.batch_id" class="text-secondary">批次号：{{ lastResult.batch_id }}</p>
         </template>
         <template #extra v-if="lastResult.errors?.length">
@@ -105,12 +104,18 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import type { UploadFile } from 'element-plus'
 import { listViews, type ViewDef } from '@/api/views'
-import { listImports, uploadImport, type ImportRecord, type ImportResult } from '@/api/imports'
+import {
+  listImports,
+  uploadImport,
+  type ImportRecord,
+  type ImportResult,
+  type ImportStatus,
+} from '@/api/imports'
 
 const fileViews = ref<ViewDef[]>([])
 const uploadViewCode = ref('')
@@ -128,16 +133,24 @@ function fmt(t: string): string {
   return t ? dayjs(t).format('MM-DD HH:mm:ss') : ''
 }
 
+// 台账里的状态只有解析中/已导入/已拒绝三种（导入是整批事务，不存在"部分成功"）
 const STATUS_NAMES: Record<string, string> = {
-  pending: '待处理', parsing: '解析中', success: '成功',
-  partial: '部分成功', failed: '失败', duplicate: '重复文件',
+  pending: '待处理', parsing: '解析中', imported: '已导入', rejected: '已拒绝',
 }
 const STATUS_TAGS: Record<string, string> = {
-  pending: 'info', parsing: 'primary', success: 'success',
-  partial: 'warning', failed: 'danger', duplicate: 'warning',
+  pending: 'info', parsing: 'primary', imported: 'success', rejected: 'danger',
 }
 function importStatusName(s: string) { return STATUS_NAMES[s] || s }
 function importStatusTag(s: string) { return STATUS_TAGS[s] || 'info' }
+
+const RESULT_META: Record<ImportStatus, { icon: 'success' | 'warning' | 'error'; title: string }> = {
+  imported: { icon: 'success', title: '导入成功' },
+  rejected: { icon: 'error', title: '整批拒绝（未写入任何行）' },
+  duplicate: { icon: 'warning', title: '重复文件（幂等跳过）' },
+}
+const resultMeta = computed(
+  () => (lastResult.value && RESULT_META[lastResult.value.status]) || { icon: 'info' as const, title: '' },
+)
 
 async function loadFileViews() {
   // 下拉选项需要全集，取满单页上限即可（文件导入型视图是个位数量级）
@@ -172,12 +185,12 @@ async function onUpload() {
   try {
     const res = await uploadImport(uploadViewCode.value, selectedFile.value)
     lastResult.value = res
-    if (res.status === 'success') {
-      ElMessage.success(`导入成功：写入 ${res.inserted} 行`)
-    } else if (res.status === 'partial') {
-      ElMessage.warning(`部分成功：${res.inserted} 行写入，${res.error_rows} 行错误`)
+    if (res.status === 'imported') {
+      ElMessage.success(`导入成功：写入 ${res.imported}/${res.total} 行`)
+    } else if (res.status === 'duplicate') {
+      ElMessage.warning('重复文件，已幂等跳过')
     } else {
-      ElMessage.error('导入失败，详见错误信息')
+      ElMessage.error('整批拒绝，详见错误信息')
     }
     selectedFile.value = null
     historyPage.value = 1

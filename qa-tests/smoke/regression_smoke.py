@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 
-QA_USER = "user_admin"
-QA_PASS = "Admin@2026!"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 # (服务名, 后端前缀, [只读接口路径, ...])
 SERVICES = [

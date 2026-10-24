@@ -18,20 +18,6 @@ class DepartmentBase(BaseModel):
     status: int = Field(1, ge=0, le=2)
 
 
-class DepartmentCreate(DepartmentBase):
-    pass
-
-
-class DepartmentUpdate(BaseModel):
-    dept_name: Optional[str] = None
-    parent_id: Optional[int] = None
-    category: Optional[str] = None
-    sort_order: Optional[int] = None
-    contact_phone: Optional[str] = None
-    contact_person: Optional[str] = None
-    status: Optional[int] = Field(None, ge=0, le=2)
-
-
 class DepartmentOut(DepartmentBase):
     id: int
     created_at: Optional[datetime] = None

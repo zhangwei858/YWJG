@@ -1,6 +1,6 @@
 # 前端构建（npm workspaces：构建上下文为仓库根目录）
 # docker-compose 中 context 需为 ../..，本文件路径 services/data-front/frontend/Dockerfile
-FROM node:20-alpine AS build
+FROM node:20.18.0-alpine AS build
 
 WORKDIR /app
 
@@ -27,8 +27,13 @@ ENV VITE_BASE=$VITE_BASE
 ENV VITE_APP_VERSION=$APP_VERSION
 RUN npm run build --workspace services/data-front/frontend
 
-FROM nginx:1.25-alpine
+FROM nginx:1.25.5-alpine
 COPY --from=build /app/services/data-front/frontend/dist /usr/share/nginx/html
 COPY services/data-front/frontend/nginx.conf /etc/nginx/conf.d/default.conf
+# 非 root 运行（INFRA-020）：官方镜像默认 root master。把 pid 指到可写的 /tmp，
+# 静态资源/缓存目录交给 nginx 用户，随后 USER nginx（端口 3007 非特权，无需额外 capability）。
+RUN sed -i -e '/^user /d' -e 's|^pid .*|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+    && chown -R nginx:nginx /var/cache/nginx /usr/share/nginx/html /etc/nginx/conf.d
+USER nginx
 EXPOSE 3007
 CMD ["nginx", "-g", "daemon off;"]

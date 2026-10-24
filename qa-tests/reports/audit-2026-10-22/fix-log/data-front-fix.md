@@ -236,3 +236,97 @@
 4. **进程内场景补 HTTP 面驱动不到的四件事**：租锁时间窗、降级文件存储的实例态、僵尸回收与 `next_run_at` 的调度器入口、源端列清单。判据不变：**被测函数是真的**，只把最外层"外部 HIS/时钟"换成夹具（`.logs/qa/b7b_engine.py`），与 B7a 同一口径；能在 HTTP 面上验的一律不许用场景代替（018/025/030/031/033 全部走真接口 + 真表独立重算）。
 5. **写路径探针统一标记并断言零残留**：本批新增 PUT 任务、POST 重载、POST 触发、连接 CRUD、映射 POST、generate-ddl、对账 POST 七类写口，探针统一 `QAB7B` 标记，`B7B-CLEAN…CLEAN5` 逐张台账表断言回到基线、17/19/21/22 四条任务与 3/17/19/21/22 五条视图种子还原、8 条种子 consume 批次存活；`public.audit_log` 只追加不删，清理脚本改为**报出本批新增行数**而不是抹掉痕迹（抹审计行等于毁现场）。
 6. **改了契约要回头重跑上一批的 harness，旧断言会"假失败"**：DF-025 把 `GET /imports`、`GET /batches` 从裸数组换成分页信封，B7a 的 `.logs/qa/b7_verify.mjs` 直接 `impList.map(...)` 撞 `TypeError`——这不是 B7a 的缺陷回归，是契约搬家。订正只动读取形状（`data.items` + `data.total`，并把 `limit=200` 换成 `page=1&page_size=200`），断言语义一条不减：`DF-003c` 仍要求"10 次上传只留 8 条、状态两态、`status==='imported'` 与 `error_msg` 互斥"，`DF-022d` 仍要求能按 `task_type=import` 筛出批次。改完全量重跑：**55/55 PASS · 0 FAIL**。同一轮还发现崩溃会把 5 条 `QAB7` 探针行留在 `datafront.ods_schedule` 里，而 harness 的基线闸门拒脏库——单独跑一次 `.logs/qa/b7_teardown.mjs`（引擎 `teardown` 场景，顺带还原 3/17/19/21/22 五条视图种子）即可复用，不要手删数据。**登记口径同步**：B7a harness 里 `register('DF-011'…)`/`register('DF-014'…)` 原本写"B7b 批"，现已改为点名 B7b 的收口断言（B7B-011a~e、B7B-014a~e），避免台账说"已修"而 harness 还在喊"待修"。
+
+# data-front 修复记录（2026-10-23 · B7c 批：前端契约 / 数据面）
+
+## 本轮切分与总体结论
+
+B7c 是 B7 的最后一段：DF-010（导入结果契约对不上）、DF-013（预览脱敏按子串）、DF-019（预览 `SELECT *` / 每页全表 COUNT / 深 OFFSET 无界）三条，加共享包 SHR-025（写死 `/auth/login`），以及 DF-009b 的口径决策。
+
+三条同一病灶：**界面/数据面拿去判断的"事实"，和服务端真正产出的那份"事实"不是同一个**。DF-010 前端读 `status==='success'/'partial'` 与 `total_rows/inserted/error_rows`，后端 B7a 已改成 `imported/rejected/duplicate` 与 `imported/total/errors/batch_id/import_id`——结果是**三个状态全部落到 else 分支**：成功显示"导入失败"，拒绝显示"导入失败"，重复文件也显示"导入失败"，而成功导入的行数永远是 `undefined`。DF-013 脱敏按 `yb`/`dh` 子串命中，把 `fybl`（费用比例）、`yblx`（医保类型）、`ybjg`（医保机构）、`jybls` 一起打成 `****`，真正的 `xm`/`bah`/`patient_id`/`sfzh` 反而明文——**该藏的没藏，该看的看不见**。DF-019 单页 `SELECT *` 打在 217 列的 `ods_ba` 上、每翻一页一次全表 `COUNT(*)`、`page=9999999999999` 照跑。SHR-025 是同一形状的第五个实例：服务端没有 `/auth/login`，store 却毫无条件地打过去，用户看到的是 404 而不是"本服务由门户登录"。
+
+三条的修法都按**单一事实来源**落：导入契约以后端返回体为准并把前端类型钉死；脱敏清单以 `information_schema` 取证出的真实列名为准（精确名单 + 字符类型闸门），不做子串猜测；预览的列、行数、可翻范围全部由服务端计算并随响应下发，前端只渲染。
+
+结果：live `.logs/qa/b7c_verify.mjs` **25/25 PASS · 0 FAIL · 1 registered**（DF-009b 为决策登记）；`pytest qa-tests/unit -q` **250 passed**（B7b 时 203，本批净增 47）；六份 SPA `vue-tsc --noEmit` 各 **exit=0 且零输出行**；B7a harness **55/55**、B7b harness **63/63** 全量复跑无回归。
+
+## 一、导入结果契约（DF-010）✅
+
+**根因**：B7a 把后端从"部分成功 + 逐行计数"改成"整批三态"（`engine/file_importer.py:233 import_file`，`:244` 回 `duplicate`、`:288` 回 `imported`、`:313` 回 `rejected`），但前端没跟着搬：`FileImport.vue:51/55` 仍判 `'success'/'partial'`、读 `total_rows/inserted/error_rows`，`STATUS_NAMES` 也只认 `success/partial/failed`。**契约搬家只搬了一半，比不搬更坏**——改前至少成功会显示成功，改后三态全落 else。
+
+**处置**：
+- 类型层先钉死：`services/data-front/frontend/src/api/imports.ts:20` 定义 `ImportStatus = 'imported' | 'rejected' | 'duplicate'`，`ImportResult` 逐字段对齐后端（`status/imported/total/errors/batch_id/import_id`），`total` 允许 `null`（duplicate 不解析文件）。
+- 展示层按三态各自成句：`FileImport.vue:146 RESULT_META` 给 `imported: success/导入成功`、`rejected: error/整批拒绝（未写入任何行）`、`duplicate: warning/重复文件（幂等跳过）`；`:54` 结果块改读 `total/imported`，duplicate 单独显示首次成功记录号（`import_id`），不再把"没解析"渲染成"0 行"。
+- 历史表状态码补齐 `imported/rejected`（`FileImport.vue:137 STATUS_NAMES`），否则导入历史列对每条新记录都显示原始英文码。
+- 上传接受列表收到 `.xlsx,.csv`（`FileImport.vue:33`）：服务端 DF-016 已把 `.xls` 明确拒绝（无 `xlrd`），前端不该再给这个选项。
+- 三态消息按状态分派（`FileImport.vue:188`），成功消息带上 `imported/total` 两个真值。
+
+**验证**：live `DF-010a`（成功返回六字段齐备）、`DF-010b`（`total_rows/inserted/error_rows` 三个改前字段**一个都不在**返回体里）、`DF-010c`（返回体字段集合与前端 `ImportResult` 声明逐项相等：多字段界面读不到、少字段是 `undefined`，两个方向都断言）、`DF-010d`（同哈希重传 → `duplicate` + `total=null` + 指向首次 `batch_id`）、`DF-010e`（坏文件 → `rejected`、`imported=0`、`total` 仍为解析到的行数、`errors` 非空）、`DF-010f`（源码闸门：`FileImport.vue` 里不再出现 `status === 'success'` / `'partial'` / `total_rows`）、`DF-010g`（前端类型的三态枚举与后端实现一致）、`DF-010h`（前端 `accept` 与后端 `_ALLOWED_EXT` 同步）。
+
+**残留**：只做了静态契约收口 + live 接口断言，**未跑浏览器交互**（上传按钮 → 结果卡片的三态渲染没有逐个点过），浏览器验收留给后续 e2e 批；`vue-tsc` 能保证字段名对，保证不了"文案是否读得懂"。
+
+## 二、预览脱敏（DF-013）✅
+
+**根因**：改前按列名**子串**命中（`yb`、`dh`、`xm`…）就整列打码。两个方向的错都在：① 误伤——`fybl/yblx/ybjg/ybjsdj/rybf/cybf/jybls/ybdm/zzys_yb_code/xmgg/diag_name` 等业务列因含子串被打成 `****`，预览页对 DIP/医保分析基本不可用；② 漏打——`patient_id/visit_id/bah/sfzh/psn_no/setl_id/mdtrt_id` 这些真正的个人标识一个都不含那些子串，全部明文出院。
+
+**处置**：
+- 清单改**精确列名**，按 `datafront` 真实 schema 取证：`services/data-front/backend/src/sql/preview.py:30 SENSITIVE_COLUMNS` 分四组（身份/就诊标识、患者与联系人姓名、电话、详细住址），`zzys_xm/ysxm` 等医生姓名列**不在内**（执业信息不是隐私，科室/医生维度分析要用）。
+- 加**字符类型闸门**（`sql/preview.py:53 is_sensitive`，`_TEXT_TYPES` 在 `:48`）：只有字符型列才谈得上"个人信息"。取证时发现 `ods_dip_case.dz` 是 `DECIMAL`，语义是**点数**而不是地址——同名不同义，按类型豁免。未知类型按 `is_sensitive` 的"给了类型但不在白名单"路径**不放行**（fail-closed）。
+- 分类打码（`sql/preview.py:61 mask_value`）：姓名保留首字（`张**`），详细住址只留前 6 字符、不足 6 字符整段 `****`，其余标识长值保留前 3 后 4、短值整段 `****`；非敏感列**保持原类型**（数字/日期不被 `str()` 成字符串），只对超长文本截断 120 字符。
+- 省/市/县三级粗粒度行政区**不脱敏**（区域分析要用），只打街道与完整地址——这条边界写进清单注释，免得下一轮有人"补全"。
+
+**验证**：新建 `qa-tests/unit/test_datafront_preview.py` **47 条**，正反两侧都锁：每个敏感列名逐个断言脱敏形态、业务列逐个断言原样通过、`dz` 的 DECIMAL 类型豁免、未知类型 fail-closed、非敏感值类型不变。live `DF-013a`（姓名/病案号/就诊号脱敏）、`DF-013b`（`dz` 原值 + `fybl/yblx` 原样）、`DF-013c`（`ods_ba` 六个身份字段全部脱敏）、`DF-013d`（`yb` 子串业务列不再误伤——这条是**改前必错**：改前 `ybjg` 整列 `****`）、`DF-013e`（医保标识 `psn_no/setl_id/mdtrt_id/zyh` 脱敏）、`DF-013f`（源码闸门：脱敏判定不再出现子串匹配）。
+
+**残留（流程约束，不是缺陷）**：精确名单是**当前 schema 的快照**。新增 ods 列若属个人信息，需要产品/安全复核后手工加入——这是刻意不做自动推断的代价，已写进清单注释。`df_field_map` 里配置的敏感源字段不在此列（ods 表结构才是唯一事实来源）。
+
+## 三、预览数据面（DF-019）✅
+
+**根因**：`SELECT *` 打在 217 列的 `ods_ba` 上（`dh` 是第 82 列、`dz` 第 90 列），单页响应可打爆网关；每翻一页一次全表 `COUNT(*)`；`page` 无下界、`page_size` 无上界，`page=9999999999999` 照跑深 OFFSET（全表扫 + 丢弃）。
+
+**处置**：
+- 服务端定边界：`sql/preview.py:22 PREVIEW_MAX_COLUMNS=80`、`:24 PREVIEW_MAX_OFFSET=10000`、`:26 COUNT_CACHE_TTL=30.0`。
+- **显式列投影**（`sql/preview.py:78 preview_columns` 取前 80 列并回报总列数；`:87 preview_rows` 按列名拼 `SELECT`，`*` 彻底消失）；`_id` 是各 ods 表首列，天然落在前 80 内，排序仍稳定。
+- **COUNT 短缓存**（`:99 count_rows`，按表 30 秒 TTL）：同步/导入落数后最多 30 秒看到旧值，换的是每翻一页少一次全表 COUNT；这是有意的取舍，不是 bug。
+- **入参与深翻页**：`api/v1/preview.py:22 page: Query(1, ge=1)`、`:23 page_size: Query(50, ge=1, le=200)`、`:29` 当 `offset > 10000` 直接 422 并说明原因（改前静默执行）。
+- **响应自描述**（`:44`）：除 `total/page/page_size/rows` 外，回 `columns`（服务端实际投影列）、`total_columns`、`columns_truncated`——前端不再自己猜有哪些列（改前用页内第一行的 key 当表头，空页就没有列）。
+- 前端：`api/preview.ts:23` 的 `PREVIEW_MAX_OFFSET` 与后端对齐；`DataPreview.vue:79` 引用同一常量，`:96 pageTotal` 把分页上限夹到 `OFFSET_MAX + pageSize`，`:49` 列被截断时给警告条而不是让用户以为表只有 80 列；换表时清空 `cols`（改前上一张表的表头会残留）。
+
+**验证**：live `DF-019a`（`ods_ba` 217 列 → 只投影 80、`total_columns=217`、`columns_truncated=true`）、`DF-019b`（响应行只剩投影列，`dh`/`dz` 不在内——`SELECT *` 已消失）、`DF-019c`（`total` 与 mysql2 独立 `COUNT(*)` 相等）、`DF-019d`（`page=2&page_size=1` 取到的正是真表 `_id` 降序第 2 行）、`DF-019e`（`page=9999999999999` / `page=0` / `page_size=201` 一律 422）、`DF-019f`（TTL 内插新行，`total` 不变）、`DF-019g`（等 31 秒后 `total` 回源看到新行）。单测另锁常量上下界、投影列数、SQL 不含 `*`、缓存窗口内外与按表隔离。
+
+## 四、共享认证（SHR-025）✅
+
+**根因**：`packages/shared/src/auth/index.ts` 无条件把登录打到 `/auth/login`。data-front 由统一门户下发 token，服务端**根本没有这个端点**——用户在 data-front 登录页点登录，拿到的是 404 "Not Found"，看不出"这个服务不提供本地账号"。
+
+**处置**：`createAuthStore(apiBase, options)` 增 `AuthStoreOptions.enableLocalLogin`（`auth/index.ts:43`），`:53` 只把显式 `false` 当关闭（默认仍为 true，六个 SPA 的行为不因共享包升级而变），`:114` 关闭时抛一句能读懂的话："当前服务不提供本地账号登录，请从统一门户进入"。data-front 在 `services/data-front/frontend/src/stores/auth.ts:7` 显式传 `false`。
+
+**验证**：live `SHR-025a` 真打 `/api/v1/df/auth/login` → **404**（坐实服务端确实没有这个端点，改前 store 就是往这里打）；`SHR-025b` 源码闸门断言选项存在、默认值语义正确、data-front 显式关闭。
+
+**残留**：登录页入口本身是否隐藏属路由/门户层，本批只保证"调了会得到明确报错"，不替门户决定 data-front 是否还有登录页。
+
+## 五、DF-009b 口径决策（不修，登记）
+
+导入是否改后台作业：**保持同步，登记为已决策**。理由：单文件 ≤50MB，解析与写库已在线程池/单事务内完成，接口超时内的耗时可控；改后台作业需要任务队列、进度回传、断点续传三套契约，而现有 `df_batch` + 监控页只能表达"开始/结束"，表达不了"第 37% 行"。等真有 >50MB 需求时，按"新功能"立项而不是当缺陷修。live harness 以 `register('DF-009b', …)` 落这条决策，不给"待修"计数。
+
+## 六、复验中真实发现（不在原审计清单里）
+
+| 编号 | 级别 | 发现 | 处置 |
+|---|---|---|---|
+| — | — | 脱敏清单漏了 `visit_id`（23 张 ods 表**每张都有**）与 `csd`（出生地） | 补进 `SENSITIVE_COLUMNS` 与地址集合，单测与 live 探针同步加列。这是"按子串改精确名单"时最容易发生的**反向漏项**——改前 `visit_id` 不含任何敏感子串，一直是明文 |
+| — | — | `ods_dip_case.dz` 是 `DECIMAL` 点数，与地址列同名 | 引入字符类型闸门，并加"未知类型 fail-closed"单测 |
+| — | — | 预览改前用页内第一行的 key 当表头 | 服务端回 `columns`，空页也有表头；换表清空旧列 |
+| — | — | 前端 `accept` 仍列 `.xls`，但服务端 DF-016 已明确拒绝 | 前端去掉 `.xls`，并加 `DF-010h` 断言两侧扩展名同步 |
+
+## 七、残留与下一批
+
+- **B7 单元残余清零**：DF-009b 已定案（不计未修）；台账 `data-front.md` 的未修仍为 **1**，即已移归 B8 infra 的 DF-012（env.conf 占位密钥 / 启动脚本弱校验），不属本单元。
+- **B8 infra**：DF-012（`env.conf` 占位密钥 + `start-prod.sh` 只校验长度）与 DF-028 残留（跨机部署必须 Redis 的启动强约束目前只 WARN），加 30 条 INFRA 项。
+- **迁移批**：DF-029（`df_connection UNIQUE(conn_name)` 与软删口径）、DF-030 同源的 `v_drg_mr_wide` 重建、DF-021（`org_id` 贯通）仍按原归属延后。
+- **前端浏览器验收**：DF-010 三态卡片与 DF-019 截断提示只做了类型/live 接口级验证，未点过真实上传与翻页；与 B7b 的 DF-027 一起留给 e2e 批。
+
+## 八、本批 harness 纪律
+
+1. **源码闸门要避开"同名合法用法"**：`DF-010f` 最初用 `/success/` 判前端是否还在读旧状态，结果把 Element Plus 的 `type: 'success'`（三态卡片本来就要用）一起判红。改成 `!/status === 'success'/` 后才对准真正的旧判定。**闸门正则写宽了会把正确实现判成回归**，这类假 FAIL 会逼人改错代码。
+2. **夹具要"生成一次、复用多次"**：xlsx 每次重新生成会写入新的内嵌时间戳，哈希就变了——"重复文件"场景因此永远走不到 duplicate 分支。改为 `goodXlsx` 生成一次复用，`DF-010d` 才真的命中幂等路径。
+3. **`information_schema` 查询别用 `DATABASE()` 兜底**：mysql2 连接没有默认库时 `DATABASE()` 为 NULL，`DF-019a` 的列数断言因此假失败。显式写 `table_schema='datafront'`。
+4. **断言不许有 `|| true`**：`DF-019d` 第一版是 `check(..., cond || true)`，形同虚设；且顺序错了（先查第 2 页、后插第 2 行）。改成先插入真第二行、再比对 `_id`，这条断言才有判别力。**写的时候就要问：改前会不会也 PASS？**
+5. **TTL 类断言要真的等**：COUNT 缓存 30 秒，`DF-019g` 实测等 31 秒。用假时钟不算数（live 验的是装配好的真实进程），等待时长写进 harness 注释避免下次有人"优化"掉。
+6. **探针零残留照旧**：本批写入 `ods_dip_case`/`ods_ba`/`ods_ba_index` 的 `QAB7` 探针、view-22 的映射与导入记录全部回收，五条视图种子回到 draft；跑完用引擎 `teardown` 复核，不手删。

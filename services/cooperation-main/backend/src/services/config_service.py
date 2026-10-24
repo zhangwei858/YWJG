@@ -1,17 +1,16 @@
-"""系统配置管理服务。
+"""系统配置查询服务。
 
 设计稿第6轮 §三 系统配置 API。
 所有 SQL 走原生参数化查询，禁止 ORM。
+
+写路径（update_config）已下线：`public.sys_config` 归 uaca-pre（约定 2.2 / 2.4 V-2），
+配置修改统一走 uaca-pre 的 `PUT /api/v1/uaca/system/configs/{key}`。
 """
 from __future__ import annotations
 
-import logging
 from typing import Any
 
-from ..core.exceptions import NotFoundError
 from ..database import db
-
-logger = logging.getLogger(__name__)
 
 
 async def list_configs(category: str | None = None) -> list[dict]:
@@ -46,26 +45,3 @@ async def list_configs(category: str | None = None) -> list[dict]:
         }
         for r in rows
     ]
-
-
-async def update_config(key: str, req_value: str, operator_id: int) -> dict:
-    """更新配置值。"""
-    existing = await db.fetchrow(
-        "SELECT id, config_key FROM sys_config WHERE config_key = $1 AND is_deleted = 0",
-        key,
-    )
-    if not existing:
-        raise NotFoundError(f"配置项不存在: {key}")
-
-    async with db.transaction() as conn:
-        await db.set_user_context(conn, operator_id, None, "sys_config")
-        await conn.execute(
-            """
-            UPDATE sys_config
-            SET config_value = $1, updated_at = NOW(), updated_by = $2
-            WHERE config_key = $3 AND is_deleted = 0
-            """,
-            req_value, operator_id, key,
-        )
-    logger.info("系统配置更新: key=%s", key)
-    return {"config_key": key, "config_value": req_value}

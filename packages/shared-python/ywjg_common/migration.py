@@ -29,6 +29,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -45,8 +46,12 @@ from .sqlbind import literal
 logger = logging.getLogger(__name__)
 
 # 全局迁移锁：跨服务串行（MySQL GET_LOCK 为会话级锁，连接断开自动释放）
+# 六个服务并发冷启动时，单次 60s 等待不够（V1/V2 合计约 700KB SQL、151 个触发器），
+# 默认放宽到 300s，并允许 MIGRATION_LOCK_TIMEOUT / _RETRIES / _BACKOFF 覆盖。
 _LOCK_NAME = "ywjg_migration"
-_LOCK_TIMEOUT = 60
+_LOCK_TIMEOUT_DEFAULT = 300
+_LOCK_RETRIES_DEFAULT = 3
+_LOCK_BACKOFF_DEFAULT = 5.0
 
 _FILE_PATTERN = re.compile(r"^V(\d+)__(.+)\.sql$", re.IGNORECASE)
 # 客户端指令：DELIMITER 变更（Runner 自己切分，服务端不认这条）
@@ -83,6 +88,61 @@ def baseline_force_from_env(var: str = "MIGRATION_BASELINE_FORCE") -> bool:
     自检口径覆盖不到时，才设 MIGRATION_BASELINE_FORCE=1 把它降级为 WARNING。
     """
     return (os.getenv(var) or "").strip().lower() in _TRUE_VALUES
+
+
+def _positive_from_env(var: str, default: float, cast=float) -> float:
+    raw = os.getenv(var)
+    if raw is None or not raw.strip():
+        return default
+    text = raw.strip()
+    try:
+        value = cast(text)
+    except ValueError:
+        # int("1.5") 也会落到这里：宁可启动失败，也不把半个配置带进锁逻辑
+        raise MigrationError(f"环境变量 {var} 必须是正数，当前值：{raw!r}") from None
+    if value <= 0:
+        raise MigrationError(f"环境变量 {var} 必须是正数，当前值：{raw!r}")
+    return value
+
+
+def lock_config() -> tuple[int, int, float]:
+    """迁移锁配置：(等待秒数, 重试次数, 退避秒数)。
+
+    默认 300s × 3 次（总量足以覆盖六服务串行冷启动）；可用
+    MIGRATION_LOCK_TIMEOUT / MIGRATION_LOCK_RETRIES / MIGRATION_LOCK_BACKOFF 覆盖。
+    """
+    return (
+        int(_positive_from_env("MIGRATION_LOCK_TIMEOUT", _LOCK_TIMEOUT_DEFAULT, int)),
+        int(_positive_from_env("MIGRATION_LOCK_RETRIES", _LOCK_RETRIES_DEFAULT, int)),
+        _positive_from_env("MIGRATION_LOCK_BACKOFF", _LOCK_BACKOFF_DEFAULT, float),
+    )
+
+
+async def acquire_lock(conn) -> None:
+    """获取全局迁移锁；等待超时按退避重试，全部失败才终止启动。"""
+    timeout, retries, backoff = lock_config()
+    last = ""
+    for attempt in range(1, retries + 1):
+        rows = await _execute(
+            conn, f"SELECT GET_LOCK('{_LOCK_NAME}', {timeout}) AS ok", fetch=True)
+        # SHR-034：GET_LOCK 可能返回 NULL（连接被 kill/异常），直接 int(None) 会
+        # 抛 TypeError 且绕过 MigrationError 的"启动失败"语义
+        if not rows:
+            last = "锁查询无结果，检查数据库连接"
+        else:
+            locked = list(rows[0].values())[0]
+            if locked is None:
+                last = "GET_LOCK 返回 NULL（连接异常或被中断）"
+            elif int(locked) == 1:
+                return
+            else:
+                last = f"等待 {timeout}s 超时"
+        if attempt < retries:
+            logger.warning("未取得迁移锁 %s（第 %d/%d 次：%s），%.0fs 后重试",
+                           _LOCK_NAME, attempt, retries, last, backoff)
+            await asyncio.sleep(backoff)
+    raise MigrationError(
+        f"未取得迁移锁 {_LOCK_NAME}（已重试 {retries} 次，最后一次：{last}）")
 
 
 def _history_table(service: str) -> str:
@@ -270,19 +330,7 @@ async def run(service: str, sql_dir: Path | str,
     )
     try:
         await _ensure_domains(conn, settings.db_domains)
-        rows = await _execute(
-            conn, f"SELECT GET_LOCK('{_LOCK_NAME}', {int(_LOCK_TIMEOUT)}) AS ok", fetch=True)
-        # SHR-034：GET_LOCK 可能返回 NULL（连接被 kill/异常），直接 int(None) 会
-        # 抛 TypeError 且绕过 MigrationError 的"启动失败"语义
-        if not rows:
-            raise MigrationError(
-                f"未取得迁移锁 {_LOCK_NAME}（锁查询无结果，检查数据库连接）")
-        locked = list(rows[0].values())[0]
-        if locked is None:
-            raise MigrationError(
-                f"未取得迁移锁 {_LOCK_NAME}：GET_LOCK 返回 NULL（连接异常或被中断）")
-        if int(locked) != 1:
-            raise MigrationError(f"未取得迁移锁 {_LOCK_NAME}（超时 {_LOCK_TIMEOUT}s）")
+        await acquire_lock(conn)
         try:
             return await _run_locked(conn, service, migrations, baseline_version, force)
         finally:

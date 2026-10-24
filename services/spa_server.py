@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SPA 静态文件服务器：支持 HTML5 History 路由回退 + API 代理。
+"""SPA 静态文件服务器：支持 HTML5 History 路由回退 + API 代理（仅开发环境使用）。
 
 用法：
     python spa_server.py <port> <directory> [host] [--proxy <path_prefix>:<backend_url> ...]
@@ -7,8 +7,9 @@
 示例：
     python spa_server.py 3001 ./dist --proxy /api/v1/cooperation:http://localhost:8001
 
-所有非文件请求统一回退到 index.html，由前端 Vue Router 处理客户端路由。
-/api 开头的请求代理到后端服务。
+所有非文件请求统一回退到 index.html，由前端 Vue Router 处理客户端路由；
+`/api/` 开头的请求只走代理，代理前缀未命中时返回 404 JSON，绝不回落成 HTML。
+代理后端不可达时返回固定 JSON 502，异常详情只写日志。
 """
 from __future__ import annotations
 
@@ -18,11 +19,19 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 mimetypes.init()
 
 PROXY_RULES: list[tuple[str, str]] = []
+PROXY_TIMEOUT = 30.0
+API_PREFIX = '/api/'
+
+
+def is_api_path(path: str) -> bool:
+    """API 路径只认代理，不参与 SPA 回退。"""
+    clean = path.split('?', 1)[0].split('#', 1)[0]
+    return clean == '/api' or clean.startswith(API_PREFIX)
 
 
 def parse_args(argv: list[str]) -> tuple[int, str, str, list[tuple[str, str]]]:
@@ -41,7 +50,7 @@ def parse_args(argv: list[str]) -> tuple[int, str, str, list[tuple[str, str]]]:
             if len(parts) >= 2:
                 proxies.append((parts[0], parts[1] + (':' + parts[2] if len(parts) > 2 else '')))
             else:
-                print(f"错误: --proxy 格式应为 <path_prefix>:<backend_url>")
+                print("错误: --proxy 格式应为 <path_prefix>:<backend_url>")
                 sys.exit(1)
         elif args[i] == '--port':
             i += 1
@@ -66,24 +75,61 @@ def parse_args(argv: list[str]) -> tuple[int, str, str, list[tuple[str, str]]]:
 
 
 class SPAServerHandler(SimpleHTTPRequestHandler):
-    """覆盖 translate_path，对未找到文件的请求回退到 index.html。"""
+    """静态文件 + History 回退 + API 代理（不回显目录列表与内部异常）。"""
+
+    # 响应头不再带 SimpleHTTP/<python 版本>
+    server_version = 'spa'
+    sys_version = ''
+
+    def version_string(self) -> str:
+        return self.server_version
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self._cache_control_sent = False
+        super().send_response(code, message)
+
+    def send_header(self, keyword: str, value: str) -> None:
+        if keyword.lower() == 'cache-control':
+            self._cache_control_sent = True
+        super().send_header(keyword, value)
+
+    def end_headers(self) -> None:
+        # 后端已自带 Cache-Control 时不重复追加
+        if not getattr(self, '_cache_control_sent', False):
+            self.send_header('Cache-Control', 'no-cache')
+        super().end_headers()
 
     def translate_path(self, path: str) -> str:
-        if path == '/':
-            path = '/index.html'
-        elif not path.startswith('/assets/') and not os.path.exists(os.path.join(self.directory, path.lstrip('/'))):
-            path = '/index.html'
+        if is_api_path(path):
+            return super().translate_path(path)
+        clean = path.split('?', 1)[0].split('#', 1)[0]
+        if clean in ('', '/'):
+            return super().translate_path('/index.html')
+        if not clean.startswith('/assets/'):
+            target = os.path.join(self.directory, clean.lstrip('/'))
+            if not os.path.exists(target):
+                return super().translate_path('/index.html')
         return super().translate_path(path)
+
+    def list_directory(self, path):  # noqa: D401 - 关闭目录列表
+        self._send_json(404, {'code': 404, 'message': 'not found'})
+        return None
 
     def do_GET(self) -> None:
         if self._find_proxy(self.path):
             self._proxy_request('GET')
+        elif is_api_path(self.path):
+            self._send_json(404, {'code': 404, 'message': 'not found'})
         else:
             super().do_GET()
 
-    def end_headers(self) -> None:
-        self.send_header('Cache-Control', 'no-cache')
-        super().end_headers()
+    def do_HEAD(self) -> None:
+        if self._find_proxy(self.path):
+            self._proxy_request('HEAD')
+        elif is_api_path(self.path):
+            self._send_json(404, {'code': 404, 'message': 'not found'}, body=False)
+        else:
+            super().do_HEAD()
 
     def _find_proxy(self, path: str) -> str | None:
         """查找匹配的代理后端 URL（忽略 query string）。"""
@@ -94,51 +140,55 @@ class SPAServerHandler(SimpleHTTPRequestHandler):
         return None
 
     def do_POST(self) -> None:
-        if self._find_proxy(self.path):
-            self._proxy_request('POST')
-        else:
-            self.send_error(405, "Method Not Allowed")
+        self._dispatch_write('POST')
 
     def do_PUT(self) -> None:
-        if self._find_proxy(self.path):
-            self._proxy_request('PUT')
-        else:
-            self.send_error(405, "Method Not Allowed")
+        self._dispatch_write('PUT')
 
     def do_DELETE(self) -> None:
-        if self._find_proxy(self.path):
-            self._proxy_request('DELETE')
-        else:
-            self.send_error(405, "Method Not Allowed")
+        self._dispatch_write('DELETE')
 
     def do_PATCH(self) -> None:
-        if self._find_proxy(self.path):
-            self._proxy_request('PATCH')
-        else:
-            self.send_error(405, "Method Not Allowed")
+        self._dispatch_write('PATCH')
 
     def do_OPTIONS(self) -> None:
+        self._dispatch_write('OPTIONS')
+
+    def _dispatch_write(self, method: str) -> None:
         if self._find_proxy(self.path):
-            self._proxy_request('OPTIONS')
+            self._proxy_request(method)
         else:
-            self.send_error(405, "Method Not Allowed")
+            self._send_json(405, {'code': 405, 'message': 'method not allowed'},
+                            body=method != 'HEAD')
+
+    def _send_json(self, code: int, payload: dict, body: bool = True) -> None:
+        data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        if body:
+            self.wfile.write(data)
 
     def _proxy_request(self, method: str) -> None:
         """将请求代理到后端。"""
         backend = self._find_proxy(self.path)
         if not backend:
-            self.send_error(404, "Not found")
+            self._send_json(404, {'code': 404, 'message': 'not found'},
+                            body=method != 'HEAD')
             return
 
         # 读取请求体
-        content_length = int(self.headers.get('Content-Length', 0))
+        content_length = int(self.headers.get('Content-Length', 0) or 0)
         body = self.rfile.read(content_length) if content_length > 0 else None
 
         # 构造后端 URL：完整路径透传（前端和后端路径一致）
         backend_url = backend + self.path
 
-        # 转发 headers（排除 hop-by-hop）
-        exclude = {'host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive'}
+        # 转发 headers（排除 hop-by-hop 与 Accept-Encoding：让后端返回 identity，
+        # 避免压缩体被 urllib 原样带回却丢掉 Content-Encoding）
+        exclude = {'host', 'content-length', 'transfer-encoding', 'connection',
+                   'keep-alive', 'accept-encoding'}
         headers = {k: v for k, v in self.headers.items() if k.lower() not in exclude}
 
         try:
@@ -146,20 +196,39 @@ class SPAServerHandler(SimpleHTTPRequestHandler):
             for k, v in headers.items():
                 req.add_header(k, v)
 
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=PROXY_TIMEOUT) as resp:
+                payload = resp.read()
                 self.send_response(resp.status)
+                # Content-Length 由下面按实际 payload 重写；Server/Date 也由本服务器生成，
+                # 原样转发会出现重复头（Node 客户端直接以 Duplicate Content-Length 拒收）。
+                skip = {'transfer-encoding', 'connection', 'content-encoding',
+                        'content-length', 'server', 'date'}
                 for key, val in resp.getheaders():
-                    if key.lower() not in {'transfer-encoding', 'connection', 'content-encoding'}:
+                    if key.lower() not in skip:
                         self.send_header(key, val)
+                self.send_header('Content-Length', str(len(payload)))
                 self.end_headers()
-                self.wfile.write(resp.read())
-        except urllib.error.HTTPError as e:
-            self.send_response(e.code)
-            self.send_header('Content-Type', 'application/json')
+                if method != 'HEAD':
+                    self.wfile.write(payload)
+        except urllib.error.HTTPError as exc:
+            payload = exc.read()
+            self.send_response(exc.code)
+            self.send_header('Content-Type', exc.headers.get('Content-Type', 'application/json'))
+            self.send_header('Content-Length', str(len(payload)))
             self.end_headers()
-            self.wfile.write(e.read())
-        except Exception as e:
-            self.send_error(502, f"Bad gateway: {e}")
+            if method != 'HEAD':
+                self.wfile.write(payload)
+        except Exception as exc:  # 详情仅写日志，不回显给客户端
+            self.log_error('proxy error %s %s -> %s: %s', method, self.path, backend, exc)
+            self._send_json(502, {'code': 502, 'message': 'bad gateway'},
+                            body=method != 'HEAD')
+
+
+class SPAServer(ThreadingHTTPServer):
+    """每连接一线程：慢接口不阻塞同源静态资源。"""
+
+    daemon_threads = True
+    allow_reuse_address = True
 
 
 def main() -> None:
@@ -206,7 +275,7 @@ def main() -> None:
         ".wasm": "application/wasm",
     })
 
-    server = HTTPServer((host, port), SPAServerHandler)
+    server = SPAServer((host, port), SPAServerHandler)
     print(f"SPA Server: http://{host}:{port}  (根目录: {directory})")
     if proxies:
         print(f"API 代理: {proxies}")

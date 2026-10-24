@@ -1,11 +1,10 @@
-"""科室管理 API。"""
+"""科室管理 API（只读：写操作归 administration 的 `/api/v1/admin/departments`）。"""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
-from ...schemas.department import DepartmentCreate, DepartmentUpdate
 from ...services import department_service
 
 router = APIRouter(prefix="/departments")
@@ -35,15 +34,6 @@ async def summary(
     return success(await department_service.get_department_summary(user.org_id))
 
 
-@router.post("")
-async def create(
-    req: DepartmentCreate,
-    user: CurrentUser = Depends(require_permission("department:create")),
-):
-    result = await department_service.create_department(req, user.user_id, user.org_id)
-    return success(result.model_dump(), "创建成功")
-
-
 @router.get("/{dept_id}")
 async def get(
     dept_id: int,
@@ -51,25 +41,6 @@ async def get(
 ):
     result = await department_service.get_department(dept_id, user.org_id)
     return success(result.model_dump())
-
-
-@router.put("/{dept_id}")
-async def update(
-    dept_id: int,
-    req: DepartmentUpdate,
-    user: CurrentUser = Depends(require_permission("department:update")),
-):
-    result = await department_service.update_department(dept_id, req, user.user_id, user.org_id)
-    return success(result.model_dump(), "更新成功")
-
-
-@router.delete("/{dept_id}")
-async def delete(
-    dept_id: int,
-    user: CurrentUser = Depends(require_permission("department:delete")),
-):
-    await department_service.delete_department(dept_id, user.user_id, user.org_id)
-    return success(None, "已删除")
 
 
 @router.get("/{dept_id}/physicians")

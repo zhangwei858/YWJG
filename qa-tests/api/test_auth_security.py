@@ -9,16 +9,21 @@ import httpx
 import pytest
 
 from conftest import PUBLIC_PATH_KEYWORDS, SERVICES
+from qa_creds import creds
 
 COOP = SERVICES["cooperation-main"]
 LOGIN = "/api/v1/cooperation/auth/login"
+
+# 真实登录凭据只从 QA_USER/QA_PASS 取；未提供时整模块 skip（负向用例不依赖口令，但同模块一起跳过）
+_CREDS = creds()
+pytestmark = pytest.mark.skipif(_CREDS is None, reason="QA_USER/QA_PASS 未设置（测试实例凭据）")
 
 
 # ---------- 登录接口 ----------
 
 class TestLogin:
     def test_login_success_returns_jwt(self):
-        r = httpx.post(f"{COOP}{LOGIN}", json={"username": "user_admin", "password": "Admin@2026!"}, timeout=10)
+        r = httpx.post(f"{COOP}{LOGIN}", json={"username": _CREDS[0], "password": _CREDS[1]}, timeout=10)
         assert r.status_code == 200
         body = r.json()
         assert body["code"] == 200
@@ -56,7 +61,7 @@ class TestLogin:
             assert "access_token" not in r.text, f"注入串 {p} 不应返回 token"
 
     def test_login_response_no_password_leak(self):
-        r = httpx.post(f"{COOP}{LOGIN}", json={"username": "user_admin", "password": "Admin@2026!"}, timeout=10)
+        r = httpx.post(f"{COOP}{LOGIN}", json={"username": _CREDS[0], "password": _CREDS[1]}, timeout=10)
         low = r.text.lower()
         assert "password_hash" not in low, "响应不应包含 password_hash"
         assert "hash" not in low, "响应不应包含 hash 字段"

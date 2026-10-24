@@ -24,9 +24,9 @@ async def get_connection(db, conn_id: int):
 
 
 async def get_connection_by_name(db, conn_name: str):
-    """同名预检：表上一直没有 UNIQUE(conn_name)，同名连接（DF-029）靠这里挡。
+    """同名预检：与 uk_conn_name_alive 同口径（只看活跃行，软删后同名可重建）。
 
-    加唯一键要先解决软删行占位，故仍归迁移批。
+    唯一键是绕过接口/并发写入的兜底，这里的预检负责给出可读的冲突提示。
     """
     return await db.fetchrow(
         """

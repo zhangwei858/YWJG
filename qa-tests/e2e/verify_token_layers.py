@@ -7,12 +7,15 @@
 """
 import json
 import os
+import sys
 import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-QA_USER = os.environ.get("QA_USER", "user_admin")
-QA_PASS = os.environ.get("QA_PASS", "Admin@2026!")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 QUOTA_BACKEND = "http://localhost:8003/api/v1/quota"
 

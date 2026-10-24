@@ -8,9 +8,16 @@
 场景 C（直接访问 + 残留无效 token，无 opener）：一轮校验后跳门户登录页，无循环
 """
 import json
+import os
+import sys
 import urllib.request
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 QUOTA = "http://localhost:3003"
 PORTAL = "http://localhost:3001"
@@ -20,7 +27,7 @@ FAKE_TOKEN = "eyJhbGciOiJSUzI1NiJ9.invalid.invalid"
 
 
 def real_token() -> tuple[str, str]:
-    body = json.dumps({"username": "user_admin", "password": "Admin@2026!"}).encode()
+    body = json.dumps({"username": QA_USER, "password": QA_PASS}).encode()
     req = urllib.request.Request(f"{BACKEND}/auth/login", data=body,
                                  headers={"Content-Type": "application/json"})
     d = json.loads(urllib.request.urlopen(req, timeout=10).read())["data"]
@@ -29,12 +36,12 @@ def real_token() -> tuple[str, str]:
 
 # 在页面内伪造门户行为：opener 存在 + 周期 postMessage（同窗口 self-post 会触发 message 事件）
 INJECT_PORTAL = """
-([token, intervalMs]) => {
+([token, intervalMs, username]) => {
   window.__sent = 0;
   window.__stopPortal = setInterval(() => {
     window.__sent += 1;
     window.postMessage({ type: 'SSO_AUTH', token, refresh_token: 'rt-invalid',
-                         username: 'user_admin', real_name: '管理员' }, '*');
+                         username, real_name: '管理员' }, '*');
   }, intervalMs);
 }
 """
@@ -54,7 +61,7 @@ def main():
         page.goto(f"{QUOTA}/", wait_until="domcontentloaded")
         page.evaluate("localStorage.clear()")
         page.goto(f"{QUOTA}/analytics/overview", wait_until="domcontentloaded")
-        page.evaluate(INJECT_PORTAL, [FAKE_TOKEN, 500])
+        page.evaluate(INJECT_PORTAL, [FAKE_TOKEN, 500, QA_USER])
         urls = []
         for _ in range(12):
             page.wait_for_timeout(1000)
@@ -86,8 +93,8 @@ def main():
         page.goto(f"{QUOTA}/analytics/overview", wait_until="domcontentloaded")
         page.wait_for_timeout(1000)  # 守卫等待中
         page.evaluate(
-            "([t, r]) => window.postMessage({type:'SSO_AUTH', token:t, refresh_token:r,"
-            " username:'user_admin', real_name:'管理员'}, '*')", [access, refresh])
+            "([t, r, u]) => window.postMessage({type:'SSO_AUTH', token:t, refresh_token:r,"
+            " username:u, real_name:'管理员'}, '*')", [access, refresh, QA_USER])
         page.wait_for_timeout(4000)
         in_app = "analytics/overview" in page.url and "/login" not in page.url
         results.append({

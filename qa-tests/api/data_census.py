@@ -3,11 +3,14 @@
 """
 import json
 import os
+import sys
 import urllib.request
 
 REPORTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reports")
-QA_USER = "user_admin"
-QA_PASS = "Admin@2026!"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 # 每板块核心列表端点（对应该板块首页/核心列表页依赖）
 CENSUS = {

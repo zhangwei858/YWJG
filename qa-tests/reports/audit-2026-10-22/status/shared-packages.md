@@ -13,14 +13,14 @@
 - 已修✅(A0 修复批) **1**（SHR-017：审计请求上下文收口，`audit_context.py` + `database.py` 复位清单）
 - 声明已修(未复核) **0**
 - 已修✅(B1 二轮) **9**（SHR-020/022/023/026/027/029/033/035/036，含 CM-023 转呈项与 SHR-002 消费缺口、SHR-003 本地副本、SHR-024 留问一并收口）
-- 未修 **1**（SHR-025：按待修项 7 归 B7 data-front，本批不动）
+- 未修 **0**（SHR-025 已随 B7c 收口：`createAuthStore` 增 `enableLocalLogin`，data-front 显式关闭本地登录）
 - 未修(转呈) **0**（CM-023 已由 B1 二轮修复）
 - 延后-其他批 **0**（SHR-024：fix-log 漏登条目；写入侧降噪实质已由 B3/V3 触发器覆盖，**B3 fix-log §14 已正式认领 SHR-024↔UACA-020**）
 - 已闭合✅(B3 认领) **1**（SHR-024，与 UACA-020 同因；B1e 另在 `待修清单` 第 5 项定案"共享失败路径保留裸更新"）
 - 已修✅(B2 发送侧/共享登出) **1 + 2 项待修清单闭口**（SHR-011 的 Portal 发送侧；待修项 4「SHR-010/011 发送侧」与本台账新增第 12 项「登出请求不带 Authorization」；另闭 B1 fix-log §四.6 遗留"登录 AT 不带 epoch"）
 - **共享层改动登记（随 B7b data-front，不新增编号）**：①`ywjg_common/redis_client.py:219 set_if_absent`/`:232 renew`/`:244 compare_delete` 新增**租约三原语**——Redis 路径 Lua 比较-再删除/比较-再续期，降级路径复用 SHR-005 的同机共享文件存储、两条路径同语义，且**租约键豁免容量淘汰**（锁键被挤掉等于把正在跑的批次让给第二个 worker）；六服务现成可用，data-front 调度器是第一个消费方（DF-008/DF-028 残留的跨机面仍需 Redis → B8）。②`ywjg_common/exceptions.py:221-234` 兜底 500 由 `logger.exception` 记完整堆栈并把 `trace_id` 同写进 `data.trace_id` 与 `X-Trace-Id`，`audit_context.py:190 dispatch` 成为 trace_id 的唯一服务端生成点（客户端传来的号不采信）——六服务同批受益。③`packages/shared/src/request/index.ts:254` 只转发 `X-Trace-Id`，前端错误提示可直接展示关联号。④`ywjg_common/config.py:191` 新增 `df_sync_lock_ttl`（默认 900s）与 `DF_SYNC_QUEUE_WAIT`（默认 300s）两项配置。验证：`.logs/qa/b7b_verify.mjs` **63/63 PASS**、`qa-tests/unit/test_shared_lease_lock.py` **11 条**（第二持有者拿不到、TTL 后复得、只有持有者能续/能删、超容量时锁键豁免、文件往返后租约标记仍在、豁免不干扰过期清扫）、`test_shared_exceptions.py` 补 5 个用例函数（trace_id 同源/逐请求不同/4xx 也带头/请求外无号/500 形状）、全量 `pytest qa-tests/unit -q` **203 passed**；六份 SPA `vue-tsc --noEmit` 各 exit=0。详见 `fix-log/data-front-fix.md` B7b 章 §二/§三。
 
-- 合计（按逐条状态表列计）：复核通过 19 + 已修✅ 13 + 复核不符→已修✅(B3) 1 + 已闭合✅(B3) 1 + 复核通过→证据失效(B1 二轮更正) 1 + 未修 1 = **36**
+- 合计（按逐条状态表列计）：复核通过 19 + 已修✅ 14 + 复核不符→已修✅(B3) 1 + 已闭合✅(B3) 1 + 复核通过→证据失效(B1 二轮更正) 1 + 未修 0 = **36**
 
   > 更正说明：复核阶段 `ARGUS.md` 本单元行写"通过/已修 25 + 未修 11 + 延后 1"= 37，SHR-024 被同时计入"未修 11"与"延后 1"；本次按逐条状态表重算并已在总控表订正。
 
@@ -52,7 +52,7 @@
 | SHR-022 | P2 | 密码过期不强制 | 已修✅(B1二轮) | 全仓 grep `need_change_password`：仍只有类型定义/赋值（uaca UACA-012 亦仅计算标志位），无任何 403 拦截/强制改密分支 → **B1 二轮**：`guard.py:34-38` 豁免清单 + `:154` 过期账号 403「密码已过期，请先修改密码」；live：探针账号六个业务接口全 403、`/auth/me` 与 `/auth/refresh` 仍 200 |
 | SHR-023 | P2 | 登录文案泄漏账号存在 | 已修✅(B1二轮) | `auth_service.py:65` 不存在用户"用户名或密码错误" vs `:98` 存在用户"…剩余尝试 N 次"——文案差异仍在，账户枚举面未消除 → **B1 二轮**：两分支统一 401「用户名或密码错误」+ 不存在用户走 `burn_password_verify` 恒时；live：8001/8002 文案逐字一致且不含剩余次数（`b1a_verify.py` 24 项 0 失败） |
 | SHR-024 | P2 | 登录失败写审计放大 | 已闭合✅(B1二轮) | fix-log 已修/未修两表均无此条（**台账补记**）。现状：失败路径共享代码未改（`auth_service.py:82` 仍裸 db.execute 无上下文），但 B3 `V3` UACA-020 触发器降噪：仅 login_fail_count/locked_until/last_login_at 变化不再写全行审计。live：V3 应用（10:48）后 system/sys_user 新行（id 394-427）快照均为业务列（email/role_id 等）变化、JSON 键不含敏感列，无纯心跳/计数行 → 审计膨胀主因已封；归 B3 批账，**已由 `fix-log/uaca-pre-fix.md` §14 正式认领映射（SHR-024↔UACA-020）**；共享失败路径裸更新是否随之降噪仍待 B1 统一 refresh 收敛时一并处理 → **B1 二轮闭合留问**：共享失败路径仍只写 `locked_until/login_fail_count`（`auth_service.py:81-83`），落在 `trg_audit_sys_user_upd` 非实质变更白名单内；live：一次真实错误密码登录后 `audit_log(target_type='sys_user')` 增量 0，同刻真表 `login_fail_count` 0→1 证明 UPDATE 确已发生 |
-| SHR-025 | P2 | createAuthStore 假设有 /auth/login | 未修（延后-B7） | `shared/src/auth/index.ts:45-46` 仍写死 `/auth/login`；live：`8007/openapi.json` auth 路径仅 me/refresh/logout（df 无 login 现状未变，本地登录调用仍 404） |
+| SHR-025 | P2 | createAuthStore 假设有 /auth/login | 已修✅(B7c) | `shared/src/auth/index.ts:43-53` 增 `AuthStoreOptions.enableLocalLogin`（默认 true，其余五服务行为不变），`:114-116` 关闭时 `login()` 直接抛出明确错误、不再打不存在的端点；`services/data-front/frontend/src/stores/auth.ts:7` 显式 `{ enableLocalLogin: false }`。live：SHR-025a `8007/openapi.json` 无 `/auth/login`、`POST /api/v1/df/auth/login` → 404；SHR-025b 源码闸门；六 SPA `vue-tsc --noEmit` 全清（默认值保证其他调用点零改动）。 |
 | SHR-026 | P2 | 多标签页刷新互踢 | 已修✅(B1二轮) | `request/index.ts:30` 单飞锁仍是模块内 Map（跨标签不共享）；`:133-134` 会话死时仍无条件 removeItem——无 Web Locks/BroadcastChannel 接入，现状与审计一致 → **B1 二轮**：`request/index.ts:82-100` `withTabLock()`(Web Locks)+排锁后重读 AT；真实浏览器同源两上下文并发 8 请求 → `auth/me 401` 8 条而 `auth/refresh` 恰好 1 条、8/8 成功 |
 | SHR-027 | P2 | 网络错误当会话死亡 | 已修✅(B1二轮) | `:56-58` `catch { return null }` 仍不区分超时/5xx 与凭据无效；`:128-134` null 即清 token 走死亡流程（第三层等待仅覆盖门户子窗口场景） → **B1 二轮**：`session-safety.ts` 三态 `RefreshOutcome` + `request/index.ts:190-199` transient 保留会话 + `auth/index.ts:129-151` `sessionAlive()`；真实断连（只停 8002）后 AT/RT jti 不变、恢复服务后同一旧 RT 刷新 200 |
 | SHR-028 | P2 | 共享包测试陈旧 | 复核通过→证据失效(B1二轮更正) | 本复核实跑：`services/.venv/bin/python -m pytest tests -q` → **44 passed 0 failed**；`test_infra.py` 断言已改 `db.default_db`，新增 `test_sqlbind_migration.py`/`conftest.py` 在册 → **B1 二轮更正**：所引 `pytest tests -q → 44 passed` 落在 `.gitignore:83` 的 `tests/` 里，新克隆不可复现；回归用例已迁入入库路径 `qa-tests/unit/`（本轮 **65 passed**）+ `shared_session_safety.test.ts` 12 passed |
@@ -74,7 +74,7 @@
 4. **SHR-010/011 Portal 发送侧（已完成·B2）**：Portal.vue `handleLogout` 已接 `broadcastLogoutToChildren`、500ms interval 已可按 key 停（登出与 `onUnmounted` 双路径停发）、`:281` 的"读不到就回退捕获旧 token"注入路径已改为"读不到即停表"。原建议里的"一次性注入 + ACK 停发"**未采用**：门户静默刷新会轮换 AT、子窗口重载也需要重新注入，保留 500ms 循环但让它只在有凭据时发，比 ACK 更贴合现有令牌轮换模型；浏览器实测登出后循环确已停（`SSO_LOGOUT` 之后 `SSO_AUTH` 0 条）。
 5. **SHR-024 台账补记（已完成·B3）**：fix-log 漏登本条；写入侧降噪实质已由 V3/UACA-020 覆盖，**B3 `fix-log/uaca-pre-fix.md` §14 已正式认领映射（SHR-024↔UACA-020）**；共享失败路径代码是否保留裸更新仍待 B1 统一 refresh 收敛时处理 → **B1e 定案：保留裸更新**。失败登录没有已认证主体可归因（`@app_user_id` 无从取值），而 V3 触发器已把"仅心跳列变化"排除出全行审计，B1 二轮的行为化断言（`audit_log` 40→40 而 `login_fail_count` +1）正是走这条 `auth_service.py:78-87` 的裸 UPDATE 路径 → 降噪与自增两个语义都已被覆盖，无需再加会话变量。
 6. **本地副本轮换未同步（已完成·B1 二轮，声明面 B1e 收口）**：`data-front/backend/src/api/v1/auth.py` 与 `uaca-pre/backend/src/services/auth_service.py` 的 refresh 仍各自实现（grep 无 consume/原子消费痕迹）——共享层 SHR-003/005 修复不自动传导，需各批收敛到 `redis_client.consume`。 → data-front 已改为转发共享实现（`api/v1/auth.py:39-42`）；uaca 保留本地实现（sys_user 登录态写路径 owner）但原子消费已同步。**B1e 补其声明面**：uaca 与共享两处 refresh 的 SELECT/签出参数逐字对齐（`u.org_id` + `LEFT JOIN … AND r.is_deleted=0` + `extra={"org_id","epoch"}`），live 双端口（8001 共享 / 8002 本地副本）各跑同一套 27 项断言全 PASS，防止"只修共享包"的假收敛。
-7. **SHR-025（B7）**：`createAuthStore` 增 `enableLocalLogin` 选项或 df 关本地登录。
+7. ✅B7c **SHR-025**：`createAuthStore` 增 `enableLocalLogin` 选项，data-front 显式关闭本地登录。
 8. **前端会话健壮性簇（已完成·B1 二轮）**：SHR-026（Web Locks 跨标签串行）、SHR-027（区分网络错误/凭据无效）、SHR-035（rejectedTokens TTL/LRU）、SHR-036（login 失败不清现有会话）。
 9. **其余共享层 P2/P3 挂账（已完成·B1 二轮）**：SHR-020（baseline 存在性自检+--force）、SHR-022（过期密码 403 拦截，需全局依赖位）、SHR-023（统一文案+dummy bcrypt）、SHR-029（预哈希）、SHR-033（核心声明冲突断言）。
 10. **环境项（B8/infra，非代码）**：env.conf `ENCRYPTION_KEY` 仍占位值（复核中实际触发 dev 兜底 CRITICAL 告警，行为符合 SHR-014 修复设计）；`REDIS_ENABLED=false` 下跨机部署仍必须 Redis——启动 WARN 已有，生产切换归 infra 批。

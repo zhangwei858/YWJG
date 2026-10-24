@@ -10,7 +10,12 @@
 用法：./qa-tests/.venv/bin/python qa-tests/api/test_refresh_rotation.py
 """
 import json
+import os
+import sys
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
 
 BASE = "http://localhost:8001/api/v1/cooperation"
 
@@ -33,7 +38,8 @@ def main():
     ok = True
 
     # 1. 登录
-    status, data = post("/auth/login", {"username": "user_admin", "password": "Admin@2026!"})
+    user, pwd = require_creds()
+    status, data = post("/auth/login", {"username": user, "password": pwd})
     assert status == 200, f"登录失败: {status} {data}"
     rt1 = data["data"]["refresh_token"]
     print(f"[1] 登录 OK，refresh1={rt1[:20]}...")

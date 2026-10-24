@@ -21,6 +21,10 @@ Q4 探针集（`.logs/qa/b5_q4_lib.py`，`QA_B5Q4_` 前缀 + 保留 id 段 95001
 
 两条本轮踩到并纠正的**harness 自身**问题（不是代码缺陷，但记下来防止误判）：①静态闸门按整文件字符串匹配会被修复注释里的"改前写法"原文骗出假 FAIL（`timedelta(days=30)`、`t_drg_cn_catalog` 都只出现在说明注释里），已统一加 `code_only()` 先剥 `#`/`--` 行；②`schema_check.py` 同样不剥注释，QUOTA-012 的注释裸写 `JOIN department` 被记 2 条 ERROR（跨库引用未加限定），修法是把注释里的表名写成 `` `public`.`department` `` 全限定形式——**闸门保持严格，改的是措辞**。
 
+## B9 收尾轮次（2026-10-24，跨单元 CSV 收敛）
+
+`utils/export.ts` 原为 quota 自持副本且**无公式注入防护**（BERNDRG-032 跨单元登记）。B9 把五个 SPA 统一为 `export * from '@ywjg/shared/export'`，权威实现落在 `packages/shared/src/utils/export.ts`（`escapeCell` 对首字符 `= + - @` 前置 `'`，保留 BOM/CRLF/引号转义），本单元四处导出页（`medicalAnalytics` / `singleDisease` / 等 4 个 view）经 wrapper 零改动受益。验证见 `fix-log/b9-fix.md`（`.logs/qa/b9_verify.mjs` 52/52 PASS，含转译后真函数 13 条行为用例）；本单元前端 `vue-tsc --noEmit` exit=0。零 DDL、无迁移版本变更（历史表仍 version=5）。
+
 ## 汇总
 
 | 状态 | 计数 | 编号 |
@@ -28,13 +32,15 @@ Q4 探针集（`.logs/qa/b5_q4_lib.py`，`QA_B5Q4_` 前缀 + 保留 id 段 95001
 | 未修 | 0 | — （本单元未修清零） |
 | 已修✅(本单元 · B5 Q1/Q2/Q3/Q4) | 25 | 001 002 003 004 005 006 007 008 009 010 011 012 014 015 016 018 021 023 024 025 026 028 029 031 033（Q3：001 002 003 005；Q4：008 009 010 012 015 018 024 025 026 028 029 033；031 为 Q2 live 复验新发现、033 为 Q3 新登记） |
 | 已修✅(本单元 · Q4 期间新登记并同批修) | 1 | 034（drg-structure 期间未过滤 + 目录表 INNER JOIN） |
+| 已修✅(本单元 · B9 新登记) | 1 | 035（CSV 导出公式注入防护，跨单元 BERNDRG-032） |
 | 已修✅(共享层 · B2 docs_urls) | 1 | 022 |
+| 已修✅(M1 · 迁移查证) | 1 | 013（`t_drg_cn_catalog` 建表归属查证：由 bern-drg V1 在共享 `drg` schema 建，quota V3 只负责 `t_drg_cn_drg/weight`；且 QUOTA-029/034 后 quota 已无任何引用，fresh install 不再依赖它） |
 | 未确认 | 2 | 027 030 |
 | 延后-产品 | 4 | 017 019 020 032（032 为 Q2 新登记） |
-| 延后-迁移 | 1 | 013 |
+| 延后-迁移 | 0 | —（013 已由 M1 查证关闭） |
 | 延后-其他批 | 0 | — |
 
-> 计数口径：本单元共 34 条 = 25 + 1（034） + 1（022 共享层） + 2（未确认） + 4（延后-产品） + 1（延后-迁移）。
+> 计数口径：本单元共 35 条 = 25 + 1（034） + 1（035） + 1（022 共享层） + 1（013） + 2（未确认） + 4（延后-产品）。**M1 后已修 29 / 延后-迁移 0**。
 
 ## 逐条状态表
 
@@ -52,7 +58,7 @@ Q4 探针集（`.logs/qa/b5_q4_lib.py`，`QA_B5Q4_` 前缀 + 保留 id 段 95001
 | QUOTA-010 | P1 | PH assessment 硬编码模拟历史趋势 | 已修✅(本单元·Q4) | `assessment_service.py:90-116 get_indicator` 里按 base_score 递减编造的 4 期走势数组**删除**（不是加"演示数据"标注——三级公立医院绩效考核数据对外报送，伪造走势是错数而非演示），只回显 `t_quota_ph_score` 当期实分，`:110-115` 留注释说明真实历史只能来自逐期落库；前端 `api/assessment.ts` 的 `history` 字段声明同步删除（无消费方不留死字段，闸门 G5）。live G2：六个指标详情响应 0 处 `history`；G3 逐值=库（73.8/83.1/1802）；G4 静态闸门断言 `'模拟历史趋势'` 与 `"history"` 字面量各 0 处 |
 | QUOTA-011 | P1 | dept 父子成环无检测（A↔B 互指） | 已修✅(本单元) | 写侧 `department_service.py:94-107 _assert_parent_valid`：自指 / 父不存在 / 父落在自身子树（`DEPARTMENT_SUBTREE` 递归 CTE）三类各 422；读侧 `:197-226 _promote_cycle_roots` 对**存量**环保底——先 BFS 标可达，再把不可达分量里最小 id 断父链升为根并 `logger.warning`，避免整条子树从树里静默消失。live Q1-7：`PUT d1 {"parent_id": d2}`（d2 是 d1 下级）→ 422 且库内 parent_id 仍 NULL；Q1-12：绕过接口用 SQL 造 A↔B 后 `/departments` 树内节点数=库内有效数（6=6）且环节点出现在根层 |
 | QUOTA-012 | P1 | record_qc 接受不存在 dept + inner-join 错位 | 已修✅(本单元·Q4) | 读侧统一口径：`record_qc_service.py:190` 计数保持不 JOIN、`:225` 明细从 INNER 改 `LEFT JOIN \`public\`.\`department\` … AND d.is_deleted = 0`——科室软删/历史悬空 ID 时 dept_name 留空但记录仍出现在 items，total 与逐页条数不再对不上（改前实测 total=3、明细=1）。写侧补存在性校验：`:19-26 _DEPARTMENT_EXISTS/_ensure_department_exists`（带 `is_deleted=0`），create `:262`、update `:318` 各前置一次；`api/v1/record_qc.py:33/:56` 两侧 `department_id` 都加 `ge=1`，堵住用 0/负数绕过校验写进悬空归属。live F1 total=3=明细、F2 空科室名 2 条+有效科室 1 条、F5/F6 不存在(900123)与软删科室 POST 均 422「科室不存在」且库内探针行数仍=3、F9/F10 PUT 悬空/软删 422 且同请求内的 score 未部分生效、F7 合法科室仍 200（校验没把正常写入拦死） |
-| QUOTA-013 | P2 | V3 缺 t_drg_cn_catalog 建表 → fresh install 500 | 延后-迁移 | V1/V3 grep 均无 `t_drg_cn_catalog` 建表（迁移链缺口原样）；live 库中该表存在（手工建）故当前 active 分支可用。修复归属：补 V4 建表+seed，属迁移批 |
+| QUOTA-013 | P2 | V3 缺 t_drg_cn_catalog 建表 → fresh install 500 | 已修✅(M1·迁移查证) | **归属查证而非补建**：`t_drg_cn_catalog` 由 bern-drg `V1__mysql_baseline.sql:57` 在共享 `drg` schema 建（`CREATE TABLE IF NOT EXISTS`），quota V3 的职责是 `t_drg_cn_drg/t_drg_cn_drg_weight`；五域库共享 `drg` schema，全栈 fresh install 由 bern-drg 迁移链负责该表。复核期"手工建"的现场结论因此不成立为缺口。且 QUOTA-029/034 后 quota 已把目录 JOIN 全部换到 `t_drg_cn_drg`（`grep t_drg_cn_catalog services/quota/backend/src` 仅剩一条注释），fresh install 即使没有该表也不会 500。live（`.logs/qa/m1_verify.mjs`）：013a `drg.t_drg_cn_catalog` 存在、013b `drg.t_drg_cn_drg` 存在。 |
 | QUOTA-014 | P2 | create/update metric 丢弃 direction/description/data_source | 已修✅(本单元) | 根因是**契约从未有列**：PG 存档与 V1 都没有 `direction`，"适中"分支永远不可达。V5 补 `t_quota_metric.direction VARCHAR(16)`；`create_metric`(:101-125) INSERT 落 direction/definition/calculation_formula/data_source，`update_metric`(:147-162) 改走 `build_metric_update`(:127-145) 动态 SET（原 `COALESCE($5-$7)` 恒传 None → target/warning 永远改不动）。schema 侧 `MetricCreate.direction` 用 `Literal[三值]` 强制契约。live Q2-1/5/6 四字段落库且部分更新不串列、Q2-2 非法导向 422 定位到 `direction`、Q2-4 存量 NULL 仍走编码推断 |
 | QUOTA-015 | P2 | qc_date 任意字符串 500 + 泄漏 1292 | 已修✅(本单元·Q4) | 校验放在**入参层**：`api/v1/record_qc.py:19-30 _qc_date_or_raise()` 按声明格式 `strptime(v,"%Y-%m-%d")` 判定，非法即 `ValueError("qc_date 格式必须为 YYYY-MM-DD")`；`CaseCreate`(:47) 与 `CaseUpdate`(:70) 各挂一个 `field_validator("qc_date")`（Update 侧 `None` 直通，部分更新不受影响）。原来 `'2026-13-45'` 一路走到 INSERT 撞 MySQL 1292 冒 500 并把库内原文透出。live F11 三种非法值（`2026-13-45`/`abc`/`2024-02-30`，末条专挑"格式对但日历不存在"）：422 + `errors[].field="qc_date"` + 响应体不含 `1292/incorrect datetime/truncated/pymysql/INSERT INTO` 任一关键词 + 库内探针行数仍 0；F12 PUT 非法值 422 且库内 `qc_date` 保持 `2024-01-15`；F13 静态闸门断言两个 validator 都在 |
 | QUOTA-016 | P2 | depts get/update/delete 无 org_id 过滤（IDOR） | 已修✅(本单元) | 归属谓词内联进每条语句而非拼串，避免三处口径漂移：`sql/departments.py` 的 GET(:34-40)/SUBTREE(:18-32)/HAS_CHILDREN(:46-50)/SOFT_DELETE(:91-97)/SUMMARY(:107-125)/build_update 的 WHERE 一律带 `($n IS NULL OR org_id = $n OR org_id IS NULL)`，`api/v1/departments.py` 把 `user.org_id` 透传到 service，服务侧 `_get_scoped`(:37-43) 统一前置存在性。live Q1-8：org_id=2 的探针科室对本机构 token 的 GET/PUT/DELETE 全 404 且库内 `is_deleted=0/status=1` 未动、扁平列表不含他机构科室；Q1-9 summary 同口径 |
@@ -75,6 +81,7 @@ Q4 探针集（`.logs/qa/b5_q4_lib.py`，`QA_B5Q4_` 前缀 + 保留 id 段 95001
 
 | QUOTA-033 | P2 | 国考 PF010 与单病种列表 keywords 口径分裂（多词病种恒漏计） | 已修✅(本单元·Q4) | 统一到**拆词**侧：新增片段常量 `_SD_HIT`(:153-161，`EXISTS(SELECT 1 FROM t_drg_single_disease sd JOIN JSON_TABLE(CONCAT('["',REPLACE(sd.keywords,',','","'),'"]')) … WHERE sd.is_deleted=0 AND TRIM(sd.keywords)<>'' AND f.dx_name LIKE '%' || TRIM(jt.kw) || '%')`)，国考侧三处引用它——`_GUOKAO_AGG_COLUMNS`(:814/:815 的 sd_total/sd_deaths) 与 `get_guokao` 的单病种分母(:903)，整串写法 `f.dx_name LIKE '%' || sd.keywords || '%'` 全文清除（闸门 H8）。口径选择说明写在 :147-152：**单病种列表/详情是从目录出发 LEFT JOIN 病例、国考是从病例出发算分母，方向相反所以不共用同一个 Python 常量，共用的是同一条拆词规则（逗号分隔 + TRIM + LIKE），三处必须同步改**。为什么选拆词而不是整串：`t_drg_single_disease.keywords` 的既有数据就是逗号分隔多关键词（探针目录 `心肌梗死,STEMI`），整串匹配会让这类目录项**永远 0 命中**，是漏计而非另一种合理口径。live D4 判别性最强：同批探针整串口径命中 8 例 vs 拆词 13 例，接口 2024-02=100.0 与拆词重算相等；D5 断言 `QA_B5_STEMI` 那条（诊断名只含 STEMI）确实进了 PF010 分母；A3（Q3 侧）证明多词目录被拆开匹配。回归：`.logs/qa/b5_q3_verify.py::sd_expected_guokao` 从整串口径改为拆词口径后 Q3 48/48 PASS，PF010 全年 8 例→9 例、66.67% |
 | QUOTA-034 | P2 | drg-structure 期间参数不过滤 + 目录表 INNER JOIN 行膨胀 | 已修✅(本单元·Q4，**live 复验新登记**) | Q4 灌探针时暴露：`get_drg_structure_report`(:1992) 两个分支都不带期间条件，`?month_key=` 只回显在 period 字段上；而 `t_drg_group` 按 `analysis_period` 逐期存快照，同一 DRG 会返回多行（探针 `QA_B5_E1` 在 2024-01/2024-02 各一行 → 列表 4 行里它有 2 行）。另一半是 QUOTA-029 的目录表 INNER JOIN：`t_drg_cn_catalog` 唯一键含 `manual_version`，跨版本会把同一 DRG 成倍复制。修法：`args`/`period_pred`(:2002-2008) 与 `LIMIT/OFFSET` 占位符编号按实参个数现算，active 用 `AND g.analysis_period = $1`、inactive 的 NOT EXISTS 子查询同样带期间（:2040-2042/:2050/:2061），两分支谓词同源（闸门 H7 断言各 1 处定义）。live E1 如实记录"不传期间=返回全部期间快照"的现状语义、E2 按期过滤后 total 与 codes=重算（2024-01=E1+E2 / 2024-02=E1+E3）、E5/E5b 分页 total 与页长解耦且逐页互斥拼起来=全量、E6 inactive 随期间变化（全部=E4；2024-01=E3+E4；2024-02=E2+E4）。归属本单元，级别 P2（报表口径错数，非崩溃） |
+| QUOTA-035 | P2 | 前端 CSV 导出未防公式注入（B9 新登记，跨单元 BERNDRG-032） | 已修✅(本单元·B9) | quota 的 `frontend/src/utils/export.ts` 原为自持副本且无 `=+-@` 防护。B9 统一为 `export * from '@ywjg/shared/export'`，权威 `packages/shared/src/utils/export.ts:5 escapeCell` 前置 `'` 并保留 BOM/CRLF/引号转义；四处导出调用点无需改动。行为闸门在 Node 里转译执行真函数，13 条用例全 PASS（危险前缀 / 逗号 / 引号 / 换行 / 数字原样） |
 
 ## 待修清单（P0→P3，修复归属）
 
@@ -91,7 +98,7 @@ Q4 探针集（`.logs/qa/b5_q4_lib.py`，`QA_B5Q4_` 前缀 + 保留 id 段 95001
 - ~~QUOTA-014 / 016 / 021~~ **已修（B5 Q1/Q2）**。
 - ~~QUOTA-015 qc_date 入参层校验~~、~~QUOTA-018 分项求和/平均统一走 `_mr_num`/`_mr_comp_sum`/`_mr_avg`~~、~~QUOTA-033 keywords 口径统一到拆词~~ **已修（B5 Q4，live 复验）**；018 的"avg/avg vs sum/sum"已按 sum/sum 收口并在注释声明，若产品要另一种终值再另开。
 - ~~QUOTA-034 drg-structure 期间不过滤 + 目录表 INNER JOIN 行膨胀~~ **Q4 期间新登记并同批修（live 复验）**。
-- QUOTA-013 【延后-迁移】V4 建表 t_drg_cn_catalog/t_drg_cn_drg(+weight) 入迁移链 + fresh-install smoke。
+- ~~QUOTA-013【延后-迁移】V4 建表 t_drg_cn_catalog/t_drg_cn_drg(+weight) 入迁移链 + fresh-install smoke~~ **M1 查证关闭**：`t_drg_cn_catalog` 属 bern-drg V1（共享 `drg` schema），quota V3 的 `t_drg_cn_drg/weight` 已在链内；QUOTA-029/034 后 quota 不再引用 catalog，无需补表。
 - QUOTA-017/019/020/032 【延后-产品】分母口径统一、quality/homepage_qc 数据入口去留（019 seed 部分转迁移批）、指标分类词表统一（032 新增）。
 
 **P3**

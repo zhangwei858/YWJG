@@ -6,9 +6,12 @@
 > **B3 修复批回写（2026-10-22 15:55-17:20，分支 `fix/audit-2026-1022`）**：逐条 live + 真表重算见
 > `fix-log/uaca-pre-fix.md`（30 项断言全 PASS）；本表已把复核阶段的"静态"判定升级为真实写操作复验结论。
 
+> **B9 收尾（2026-10-24）**：新增 UACA-040（本单元前端 CSV 导出无公式防护，跨单元 BERNDRG-032），与其余四个 SPA 统一为 `export * from '@ywjg/shared/export'`，权威实现 `packages/shared/src/utils/export.ts`。`.logs/qa/b9_verify.mjs` 52/52 PASS（含转译后真函数 13 条行为用例），本单元前端 `vue-tsc --noEmit` exit=0。ADMIN-006 所需的 `training:question:manage` 已由 V6 播种（见 UACA-004 补充），T-1 关闭。
+
 ## 汇总
 
-- **B3 后：已修✅ **35** / 部分修复 **0** / 未修 **0** / 未确认 **0** / 延后-产品 **2**（016、024 剩余）/ 延后-迁移 **1**（034）/ 延后-其他批 **1**（028 institution 主数据归 cooperation）/ 复核不符 **1**（跨单元 SHR-012，见下）
+- **B3 后：已修✅ **36** / 部分修复 **0** / 未修 **0** / 未确认 **0** / 延后-产品 **2**（016、024 剩余）/ 延后-迁移 **1**（034）/ 延后-其他批 **1**（028 institution 主数据归 cooperation）/ 复核不符 **1**（跨单元 SHR-012，见下）；本单元条数 **40**（复核 39 + B9 新登记 040）
+- **M1 后：已修✅ **37** / 延后-产品 **2** / 延后-迁移 **0**（034 已落地）/ 延后-其他批 **1**；UACA-034 的分区滚动由 `audit_partitions.py` + CI 闸门 + live `--apply` 收口。
 - 复核阶段原始计数（26 已修 / 6 部分 / 5 未修 / 2 延后）已被 B3 全部吸收：未修 5→0、部分修复 6→0（024 转延后-产品、028 转延后-其他批）、已修残留闭 2 条（012 前端强制改密、021 共享拦截器 detail 归一）
 - 特别核对结论：
   - **UACA-001**：V3 触发器写侧脱敏 + 存量清洗 + 共享/本地读侧白名单**三层均已覆盖**，live `audit_log` 含 `password_hash` 行数 = 0、含 bcrypt 密文行数 = 0（SELECT 佐证）。
@@ -52,12 +55,13 @@
 | UACA-031 | P2 | 重置密码不解锁不清过期 | 已修✅ | reset/change UPDATE 均带 `login_fail_count=0, locked_until=NULL, password_expired_at=+90d`（user_service.py:400-410,428-438）（静态） |
 | UACA-032 | P2 | dept_id 不校验且无法置空 | 已修✅ | `_validate_role_and_dept`（0/不存在均 422）+ `model_fields_set` 区分未传/显式 null，"dept_id":null 可清空（user_service.py:296-345）（静态） |
 | UACA-033 | P2 | 手机号/邮箱无格式校验 | 已修✅ | `_validate_contact_info`：`^1[3-9]\d{9}$` + email 正则 + trim，create/update 均调用（user_service.py:55-66,257,299）（静态） |
-| UACA-034 | P3 | 审计分区仓库漂移/无滚动策略 | 延后-迁移 | grep 全仓无 `ADD PARTITION`；live partitions 仍 p202608/09/12/202701/pmax（缺 p202610/11，人工漂移未收敛）；需运维迁移脚本按月滚动+归档告警 |
+| UACA-034 | P3 | 审计分区仓库漂移/无滚动策略 | 已修✅(M1·迁移批) | `tools/mysql-migration/audit_partitions.py` 改为**逐月边界集合**判定（只看最大边界会漏中间洞），缺失边界切"边界大于它的第一个现有分区"而非只切 pmax，并给出旧命名 WARNING；CI 新增"先证能发现缺口（干跑 exit 1）→ `--apply` → 复验 exit 0"三步。live：2026-10-24 对 `public.audit_log` 应用后边界 = 09-01/10-01/**11-01**/12-01/2027-01-01 + pmax（改前缺 11-01），`.logs/qa/m1_verify.mjs` 034a~034c 独立重算"本月/下月各有专属分区 + 无中间洞 + 判定对缺边界敏感" |
 | UACA-035 | P3 | 深分页无上限 | 已修✅(B3 闭残留) | 审计查询 page>1000 → 422（复核时已验）；**B3**：`api/v1/users.py:22-30` `_MAX_PAGE` + `Query(1, ge=1, le=_MAX_PAGE)`（与审计同口径）。live：`GET /users?page=1001` → 422、`page=1000` → 200。keyset/COUNT 缓存未做（性能项，非正确性） |
 | UACA-036 | P3 | sys_role.is_deleted JOIN 口径不一 | 已修✅ | user_service（_fetch_user_row/list/count）、auth_service login(:79)/me(:282) JOIN 全部补 `r.is_deleted=0`，与 dependencies.py:123 口径一致 |
 | UACA-037 | P3 | role_code 可空串 | 已修✅(B3) | `api/v1/roles.py:28` 补 Pydantic `pattern=^[a-z][a-z0-9_]{1,31}$`（小写字母开头、仅小写字母/数字/下划线、2-32 位）+ 名称非空白校验；:92-95 保留空白/admin 保留字拦截。live：`''`/`'a'`(过短)/`'Abc'`(大写)/`'1abc'`(数字开头)/`'ab-cd'`(连字符) **五种非法形态全部 422** |
 | UACA-038 | P3 | status=2 与"禁用"文案混淆 | 已修✅ | `schemas/user.py:36` ge=0 le=1；`change_user_status` 显式拒绝 status=2（"锁定由系统自动管理"）；锁定只走 locked_until，重置即解锁 |
 | UACA-039 | P3 | reset-password 用 query 传 user_id | 已修✅(B3) | `api/v1/users.py:127` 改 `POST /users/{user_id}/reset-password` 路径参数（与其余 REST 端点同构）。live：路径参数 → 200、旧 `?user_id=` query → **405**（不再静默 422）；真表重算 `password_hash` 变更 + `login_fail_count=0` + `locked_until=NULL` + `password_expired_at=+90d`。前端改密/重置入口随 UACA-012 的 ChangePassword.vue 落地 |
+| UACA-040 | P2 | 前端 CSV 导出未防公式注入（B9 新登记，跨单元 BERNDRG-032） | 已修✅(B9) | uaca-pre 的 `frontend/src/utils/export.ts` 原为自持副本且无 `=+-@` 防护。B9 统一为 `export * from '@ywjg/shared/export'`；权威 `packages/shared/src/utils/export.ts` 的 `escapeCell` 前置 `'`，保留 BOM/CRLF/引号转义。行为闸门在 Node 里转译执行真函数 13 条用例全 PASS；本单元 `vue-tsc --noEmit` exit=0 |
 
 ## 待修清单（B3 修复批后：仅剩跨单元/延后项）
 
@@ -66,7 +70,7 @@
   - UACA-014 剩余（nonce/state 一次性校验）→ B1/B2（与 SHR-010/011 发送侧同批）。
   - UACA-021 剩余（409/422 处理器上共享包，使其余五服务同契约）→ B1。
   - UACA-028 剩余（`institution` id=1 基线播种）→ B2（cooperation 域）。
-- **延后**：UACA-016（产品）、UACA-024 剩余（产品）、UACA-034（迁移滚动分区）。
+- **延后**：UACA-016（产品）、UACA-024 剩余（产品）。~~UACA-034（迁移滚动分区）~~ → **已由 M1 落地**（`audit_partitions.py` 边界集合判定 + CI 三步闸门 + live `--apply`，m1 034a~034c）。
 - 小项：**UACA-018 残留**（已完成·A0）—— `core/audit_context.py` 与 14 处 `apply_audit_session` 调用整体删除（roles 3 / dict 3 / user 6 / config 1 / auth 1），请求上下文改由共享 `AuditContextMiddleware` 采集、`set_user_context` 一次写满八项会话变量（dict/config 等未传角色的写路径因此自动带上 `user_role`）；登录路径无 token，用 `set_user_context(..., role=row["role_code"])` 覆盖。
 
 ## 风险与遗留

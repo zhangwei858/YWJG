@@ -92,7 +92,7 @@ async def create_connection(
         raise ValidationError("新建连接必须填写密码")
     dup = await conn_sql.get_connection_by_name(db, c.conn_name)
     if dup:
-        raise ConflictError(f"连接名已存在：{c.conn_name}（表上无唯一键，同名会让视图指向不确定的连接）")
+        raise ConflictError(f"连接名已存在：{c.conn_name}（活跃连接的名称唯一，软删后可重建）")
     row = await conn_sql.create_connection(
         db, conn_name=c.conn_name, db_type=c.db_type, host=c.host, port=c.port,
         service_name=c.service_name, username=c.username,

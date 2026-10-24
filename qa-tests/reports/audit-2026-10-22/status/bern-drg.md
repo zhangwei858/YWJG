@@ -6,7 +6,7 @@
 
 ## B6 修复轮次（2026-10-23，本单元未修清零）
 
-harness **`.logs/qa/b6_verify.mjs` 87/87 PASS · 0 FAIL · 1 登记待修（BERNDRG-030）**（本批末尾在不重新灌数的前提下复跑一次仍 87/87）；`.logs/qa/b6_anchor_gate.mjs`（本批台账 file:line 自审闸门）**36/36 可解析 · 0 FAIL**；单元 `qa-tests/unit` 93 passed；`qa-tests/schema_check.py` ERROR=0 / KNOWN-VIOLATION=5 / WARN=0（exit 0）；bern-drg 前端 `vue-tsc --noEmit` exit=0。零 DDL、无迁移版本变更。逐条断言与实测值见 `fix-log/bern-drg-fix.md`。
+harness **`.logs/qa/b6_verify.mjs` 87/87 PASS · 0 FAIL · 1 登记待修（BERNDRG-030）**（本批末尾在不重新灌数的前提下复跑一次仍 87/87）；`.logs/qa/b6_anchor_gate.mjs`（本批台账 file:line 自审闸门）**36/36 可解析 · 0 FAIL**；单元 `qa-tests/unit` 93 passed；`qa-tests/schema_check.py` ERROR=0 / KNOWN-VIOLATION=5 / WARN=0（exit 0）；bern-drg 前端 `vue-tsc --noEmit` exit=0。零 DDL、无迁移版本变更。逐条断言与实测值见 `fix-log/bern-drg-fix.md`。**M1 迁移批后（2026-10-24）**：`V5` 重建视图剔除软删病案，harness `scope()` 默认改存活口径并重写 014b/030 为"全量≠存活"判别式，**88/88 PASS · 0 登记待修**。
 
 **工具形态（用户定案）**：B6 起新 harness 全部用 **Node** 写（`.logs/qa/b6_*.mjs`），`mysql2` 进 devDependencies 做真表独立重算；`.logs/qa/b5_*` Python harness 保留复用、不移植。三件套：`b6_lib.mjs`（登录/调用/重算工具）、`b6_seed.mjs`（先回收再灌，可重复执行）、`b6_verify.mjs`（87 条断言）。
 
@@ -19,7 +19,7 @@ harness **`.logs/qa/b6_verify.mjs` 87/87 PASS · 0 FAIL · 1 登记待修（BERN
 ④ 静态闸门沿用 B5 Q4 纪律：`codeOnly()` 先剥 `<!-- -->`/`/* */`/`--`/`//` 行再匹配，避免"注释里引用改前写法"造成假 FAIL；BERNDRG-017 进一步升级为**行为闸门**——把 `utils/export.ts` 里的 `escapeCell` 原函数抽出来在 Node 里执行（只剥 TS 标注，不重写逻辑），抽不到函数即 FAIL，避免"字符串匹配过了但行为不对"。
 
 **本轮 live 复验新登记并同批修掉**：BERNDRG-024（`record_id` 悬空时详情不可读）、025（环比"上期"用 `timedelta(days=30)`，3 月 1 日回退落到 1 月）、028（安全指标分子用 `MAX(命中)` 的 0/1 标志而非例数，多例同病案只计 1）、029（`%`/`_` 未转义当通配符，keyword 放一个 `%` 就全表返回）、031（异常列表科室列漏 JOIN 科室字典，列表显示科室码而详情显示科室名——本轮最后一轮 87/87 前补修）。
-**新登记但本轮不修**：026（延后-产品，手术次均分母口径与 020 同族）、030（延后-迁移层，软删病案进入统计口径）。
+**新登记但本轮不修**：026（延后-产品，手术次均分母口径与 020 同族）、030（当时延后-迁移层，软删病案进入统计口径——**已由 M1 迁移批落地**，见 `V5__drg_mr_wide_exclude_deleted.sql`；`b6_verify.mjs` 随之改为存活口径后 88/88）。
 **编号说明**：BERNDRG-027 为空号（登记过程中该现象最终并入 024/028 两条，编号未回收，保留备查）。
 
 ## 汇总
@@ -28,9 +28,10 @@ harness **`.logs/qa/b6_verify.mjs` 87/87 PASS · 0 FAIL · 1 登记待修（BERN
 |---|---|---|
 | 未修 | **0** | — （本单元未修 22→0，残余清零） |
 | 已修✅(B6) | **27** | 001 002 003 004 005 006 007 008 009 010 011 012 013 014 015 016 017 018 019 021 022 023 + 024 025 028 029 031（后 5 条为本轮 live 复验新登记并同批修） |
+| 已修✅(M1·迁移批) | **1** | 030（`V5__drg_mr_wide_exclude_deleted.sql` 重建 `v_drg_mr_wide` 末尾加 `WHERE COALESCE(mr.is_deleted,0)=0`，live 030a~030e） |
 | 延后-产品 | 2 | 020（cost_control 占比口径）、026（手术次均分母口径，与 020 同族） |
-| 延后-迁移 | 1 | 030（软删病案进入统计口径，需重建 `v_drg_mr_wide`） |
-| 合计 | **30** | 复核 23 条 + B6 新登记 7 条（024/025/026/028/029/030/031；027 空号） |
+| 延后-迁移 | 0 | —（030 已由 M1 落地） |
+| 合计 | **30** | 复核 23 条 + B6 新登记 7 条（024/025/026/028/029/030/031；027 空号）；M1 后 28 已修 + 2 延后-产品 |
 
 ## 逐条状态表
 
@@ -65,13 +66,13 @@ harness **`.logs/qa/b6_verify.mjs` 87/87 PASS · 0 FAIL · 1 登记待修（BERN
 | BERNDRG-027 | — | 空号 | 不适用 | 登记过程中该现象最终并入 024/028，编号未回收，保留备查。 |
 | BERNDRG-028 | P1 | 安全指标分子是 0/1 标志不是例数（B6 新登记） | 已修✅(B6) | `excel_reports_service.py:224` 分子改 `SUM(命中)` 计例数。live：命中 2 例（非手术人群另有 1 例不计），与分母 surgeries=2 同集合。 |
 | BERNDRG-029 | P1 | LIKE 的 `%`/`_` 未转义当通配符（B6 新登记） | 已修✅(B6) | :142/:949 及 `sql/anomalies.py:102` 全部走共享 `LIKE_ESCAPE_SQL`/`like_contains`（CM-023 同族）。live 7 条：病案号 `%`/`_` 各只命中 1 例、正常前缀检索 10=重算未受影响、诊断编码前缀 `%` 只命中 `QAB6%Z`、病组关键词 `%` 只命中含 `%` 的诊断名、关键词 `_` 同样转义、推理关键词 `%` 只命中目录名真含 `%` 的 5 组（未转义会灌满 674 行全表）。 |
-| BERNDRG-030 | P1 | 软删病案进入统计口径（B6 新登记） | 延后-迁移 | 单点修法只有重建 `v_drg_mr_wide`（101KB 生成 DDL，`medical_record_fact` 不暴露 `is_deleted`），下游约 24 个服务点与 quota 服务共用视图链，不在本批动。live 证据（`register` 形态，每轮必现）：`/statistics.case_count=13`，剔除软删应为 12（差 1 = 探针 960010）。归 B9/迁移决策。 |
+| BERNDRG-030 | P1 | 软删病案进入统计口径（B6 新登记） | 已修✅(M1·迁移批) | 新迁移 `db/migration/V5__drg_mr_wide_exclude_deleted.sql`（已应用，迁移台账第 5 版）整段重建 `drg.v_drg_mr_wide`：主体 SELECT 与 V1 逐字一致，仅末尾追加 `WHERE COALESCE(mr.is_deleted,0)=0`；下游 `medical_record_fact`、bern-drg 与 quota 全部统计口径同源受益。live（`.logs/qa/m1_verify.mjs`）：030a 软删探针 960010 在视图内 0 行；030b `medical_record_fact` 计数=基表活跃行 12（基表全量 14）；030c 修复可观测（差 2）；030d `:8006 /drg/statistics.case_count=12`=独立重算；030e `:8003` 总览出院人次=12。`.logs/qa/b6_verify.mjs` 同步把存活口径写进 `scope()` 后 **88/88 PASS**（014b/030 均断言"全量集合 ≠ 存活集合"，保留改前必错的判别力）。 |
 | BERNDRG-031 | P2 | 异常列表科室列回显科室码（B6 新登记） | 已修✅(B6) | `sql/anomalies.py:154` 列表侧补 `LEFT JOIN t_drg_dept_dict`（`dept_code` 有唯一键，不会放大行数）、:148 `COALESCE(dept_name, CONCAT('未知科室(',码,')'))` 与详情/报表侧同源。live：列表 `dept_name='QAB6_测试内科'` 与详情一致、9 条里裸码泄漏 0。 |
 
 ## 跨单元遗留（不在本单元关单）
 
-- **BERNDRG-032（建议归 B9/各单元）**：`utils/export.ts` 是各 SPA 各自一份（共享包无 CSV helper），本轮只补了 bern-drg；administration / quota / uaca-pre 三份副本仍无 `=+-@` 公式防护。登记后由各批或 B9 统一收敛，不阻塞本批。
-- 软删口径（030）与视图链重建一并归 B9 迁移决策。
+- **BERNDRG-032（已关闭·B9）**：`utils/export.ts` 原为各 SPA 各自一份（共享包无 CSV helper），B6 只补了 bern-drg。B9 已收敛为共享实现 `packages/shared/src/utils/export.ts`（`escapeCell` 对 `=+-@` 前置 `'`，BOM/CRLF/引号转义），五个 SPA 的 wrapper 全部改为 `export * from '@ywjg/shared/export'`；bern-drg 自身行为闸门（B6 起执行真函数）在 B9 复核仍全 PASS。按"归属单元各计一条"的口径已分别登记为 **ADMIN-024 / QUOTA-035 / UACA-040**（bern-drg 本单元已在 017 计入，不重复计数）。
+- 软删口径（030）已由 M1 迁移批在视图层收口（`V5__drg_mr_wide_exclude_deleted.sql`），随迁移台账第 5 版应用。
 
 ## 复核备注（历史，2026-10-22 复核阶段）
 
