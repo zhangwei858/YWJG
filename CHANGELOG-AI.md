@@ -20,6 +20,22 @@
 
 ---
 
+## 2026-10-25 20:10 | 清理 | 冗余审计第二批：3 张死表尾迁移删除 + schema 文档真库重生成
+
+- 原因：冗余审计确认 quota.ph_assessment_indicators / ph_assessment_scores（PG 原型"病案首页考核指标"，MySQL 化后由 t_quota_ph_ind / t_quota_ph_score 取代）与 drg.t_drg_perf_ind_ext（指标延伸原型，t_drg_perf_ind 单表承载）三表 0 行、全平台应用代码零引用，仅迁移基线残留 CREATE。审计另勘误：t_drg_main 并非 t_drg_mr 的同源双表——前者是"每病案一行 DRG 结果"表（58,617 行 / 622 个 distinct drg_code），consume 在写、group_analysis 以 DISTINCT 消费，两表语义不同，不删。
+- 改动：
+  - **`services/quota/backend/db/migration/V6__drop_dead_ph_assessment_tables.sql`（新建）**：幂等 DROP 两张 ph_assessment 表。V1 基线里的 CREATE 按校验和不可变约定保留，新环境重放先建后删终态一致。
+  - **`services/bern-drg/backend/db/migration/V9__drop_dead_perf_ind_ext.sql`（新建）**：幂等 DROP t_drg_perf_ind_ext，表上 V2 建的 4 个触发器（3 审计 + 1 updated_at）随 DROP 自动消失。
+  - **`docs/数据库结构说明.md`**：gen_schema_doc.py --inplace 对真库重生成。净变化 = 恰好删 3 张死表章节、补 2 个此前漏登章节（V6 的 mv_drg_mr_wide 与 v_drg_mr_wide_src），其余大段 diff 为生成器排序换位，表头集合核对无其它增删。
+- 验证（127.0.0.1:3308 真库 + user_admin token 实测）：
+  - `apply_baselines.py --services quota,bern-drg`（与启动同一 Runner）→ "quota 应用版本 [6]、bern-drg 应用版本 [9]"。
+  - information_schema：3 表 exists=0、ext 触发器 0 个；在用侧 t_quota_ph_ind 76 行 / t_quota_ph_score 76 行 / t_drg_perf_ind 56 行原样。
+  - 回归：quota/drg /health 200；quota export hqms_single_disease → 200；drg export drg_active → 200、quality/indicators → 200（token 过期重新登录后测）。
+  - `gen_schema_doc.py` 输出表头 before=138 after=137，comm 对比 removed=3 死表、added=2 视图，无其它差异。
+- 未动：t_drg_main/t_drg_mr（勘误为非双表）；quota V3 目录脚本一字节未动；同字节复制与功能级双实现合并留待后续批次。
+
+---
+
 ## 2026-10-25 19:00 | 重构 | 冗余审计第一批：死代码全量删除（19 文件删 + 11 文件改，零功能变动）
 
 - 原因：2026-10-25 全盘冗余审计（8 个功能级双实现簇、18 个孤端点、15 个死前端文件、3 张死表、40 处同字节复制）完成后，按既定顺序「先删死代码（零风险）→ 再并孤端点 → 最后业务拍板」执行第一批。删除对象全部经双向证据核实：前端零导入/零调用、后端零前端消费者且非共享库引用。
