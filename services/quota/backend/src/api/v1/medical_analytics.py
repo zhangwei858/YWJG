@@ -284,24 +284,9 @@ async def get_medical_service_report(
     return success(result)
 
 
-@router.get("/indicator-reports/drg-structure")
-async def get_drg_structure_report(
-    month_key: str | None = Query(None, max_length=7, description="月份，如 2023-06"),
-    status: str = Query("active", description="active=已开展 inactive=未开展"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(15, ge=1, le=100),
-    user: CurrentUser = Depends(require_permission("analytics")),
-):
-    """DRG疾病结构报表：已开展/未开展DRG列表。"""
-    result = await medical_analytics_service.get_drg_structure_report(
-        month_key, status=status, page=page, page_size=page_size,
-    )
-    return success(result)
-
-
 @router.get("/indicator-reports/export")
 async def export_indicator_reports(
-    report_type: str = Query(..., description="cost_control|medical_service|drg_active|drg_inactive|hqms_single_disease"),
+    report_type: str = Query(..., description="cost_control|medical_service|hqms_single_disease"),
     month_key: str | None = Query(None, max_length=7),
     user: CurrentUser = Depends(require_permission("analytics")),
 ):

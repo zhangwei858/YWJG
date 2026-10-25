@@ -20,6 +20,26 @@
 
 ---
 
+## 2026-10-25 19:00 | 重构 | 冗余审计第一批：死代码全量删除（19 文件删 + 11 文件改，零功能变动）
+
+- 原因：2026-10-25 全盘冗余审计（8 个功能级双实现簇、18 个孤端点、15 个死前端文件、3 张死表、40 处同字节复制）完成后，按既定顺序「先删死代码（零风险）→ 再并孤端点 → 最后业务拍板」执行第一批。删除对象全部经双向证据核实：前端零导入/零调用、后端零前端消费者且非共享库引用。
+- 改动：
+  - 前端删 11 文件（全零消费者）：`services/quota/frontend/src/api/{quality,user,role,dict,audit,system}.ts`、`services/administration/frontend/src/api/{role,dict,audit,system}.ts`、`services/administration/frontend/src/views/UserList.vue`（死页面未挂路由）。
+  - 前端改 3 文件：`services/quota/frontend/src/api/medicalAnalytics.ts` 删 `DrgStructureItem`+`getDrgStructureReport`（零导入）；`services/administration/frontend/src/api/quality.ts` 删质量分析段（QualityIndicator 等 4 接口 + 4 函数，督导/不良/医德在用保留）；`services/bern-drg/frontend/src/api/quality.ts` 重写为仅保留质量看板 4 函数（督导/不良/医德 20 函数删，bern 无对应页面）。
+  - 后端删 8 文件：`services/quota/backend/src/api/v1/quality.py`+`services/quality_service.py`+`schemas/quality_dashboard.py`；`services/administration/backend/src/api/v1/qc_alerts.py`+`services/qc_alerts_service.py`；`services/cooperation-main/backend/src/api/v1/system.py`+`services/config_service.py`+`api/v1/audit_logs.py`。
+  - 路由收敛：quota `api/v1/__init__.py` 去 quality；admin `api/v1/__init__.py` 去 qc_alerts；coop `api/v1/__init__.py` 收敛为 login/auth_org/institutions/dashboard，`src/main.py` 显式 `import audit_service`（原先经 audit_logs 路由传递的写库 configure 注入保留）。
+  - 双实现簇内剪枝（保留在用侧、删孤儿侧）：quota `medical_analytics.py` 删 GET `/indicator-reports/drg-structure`、service 删 `get_drg_structure_report` 及 export 的 drg 分支，未知 `report_type` 显式 `ParamError` 422（原静默 `return []`，与 bern 的 BERNDRG-012 同行为）；bern `medical_analytics_service.py` 删 `get_cost_control_report`/`get_medical_service_report` 及 export 的 cost_control|medical_service 分支（注释称已迁移 quota、代码未删的残留）。
+  - `qa-tests/api/data_census.py`：coop 板块 `audit-logs` 端点条目移除（uaca 自有条目保留）。
+- 验证（6 后端全部跑新代码，127.0.0.1:3308 真库 + user_admin 登录 token 实测）：
+  - `py_compile` 通过；quota/admin/drg 三个前端 build 全部成功（26.55s / 17.13s / 14.47s）。
+  - 6 后端 `/health` 全 200。
+  - 已删端点 404 ×9：quota `/quality/indicators|data(GET+POST)|trends|dept-summary`、`/medical-analytics/indicator-reports/drg-structure`、coop `/audit-logs`、`/system/configs`、admin `/qc-alerts/alerts`。
+  - 在用端点 200 ×8：quota `/medical-analytics/quality/{summary,alerts,trends}`、`/disease-groups`、`/surgery-level-query`、coop `/dashboard/overview`、`/institutions`、`/dashboard/leader`。
+  - export 调度：quota `cost_control`/`hqms_single_disease` → 200、`drg_active` → 422；bern 反之（drg_active → 200、cost_control → 422）。
+- 未动：功能级双实现簇的合并（医疗质量 4 套、单病种 3 套、科室主数据、用户管理等）与死表（quota.ph_assessment_indicators/scores、drg.t_drg_perf_ind_ext）均未动，留待后续批次/业务拍板；quota `V3__mysql_cn_drg_catalog_tables.sql` 一字节未动；bern QualityDashboard 使用的 `/quality/*` 与 quota QualityMonitoring 使用的 `/medical-analytics/quality/*` 均保留在用侧。
+
+---
+
 ## 2026-10-25 14:20 | 修复 | 全链路点击验收：排班 405 / 单病种超时 / 跨应用刷新互踢 / 医疗安全 14s 四处根因清零
 
 - 原因：真实数据灌入后按用户视角逐页点击，发现“很多页面数据报错”。用 Playwright 77 页交互扫描 + 295 个接口矩阵复现，归并为四个根因：① 排班页「我的排班」调 `/schedules/my-schedule`，后端却注册成 `/my-t_admin_schedule`（codemod 残留）→ FastAPI 落到 `/{schedule_id}` 返回 405；② `excel-reports/single-disease` 用 `JOIN rules ON TRUE` + JSON_TABLE 做 55 规则 × 5.8 万病案笛卡尔，实测 26–41s，超过 axios 30s → 页面直接打不开；③ 门户同时打开多个子应用时各自到期，同源 Web Locks 无法跨端口互斥，各自用同一份 refresh_token 轮换，后到者用已作废 RT 被判会话死亡 → 三个子应用同时掉登录、接口集体 401，这是“大面积报错”的主因；④ `excel-reports/medical-safety` 单条 SQL 里 48 个 `COUNT(DISTINCT CASE WHEN 40 列 OR LIKE)`，5.8 万病案 × 约 2200 次 LIKE，实测 13.5s，首屏长时间白屏。

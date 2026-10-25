@@ -14,6 +14,7 @@ from .core.exceptions import register_exception_handlers
 from .database import db
 from .redis_client import redis_client
 from .api.v1 import router as v1_router
+from .services import audit_service  # noqa: F401  审计写库 configure 注入（原先经由 audit_logs 路由传递）
 
 _settings = get_settings()
 # Runtime version: read from /app/VERSION (written by Dockerfile at build time).

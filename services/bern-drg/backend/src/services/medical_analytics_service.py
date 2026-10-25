@@ -655,88 +655,6 @@ def _cost_indicator_value(ind: dict, stats: dict) -> Optional[float]:
     return None
 
 
-async def get_cost_control_report(month_key: Optional[str] = None) -> dict:
-    """费用控制指标报表：本期 vs 上期，含环比。"""
-    current_stats = await _calc_period_stats(month_key)
-    prev_month = None
-    if month_key:
-        try:
-            from datetime import datetime, timedelta
-            cur_dt = datetime.strptime(month_key, "%Y-%m")
-            # BERNDRG-025：改前是 `dt - timedelta(days=30)`，2025-03-01 回退 30 天落到
-            # 2025-01-30 → 上期被报成 1 月，2 月整月跳过且环比失真。
-            # 取当月 1 号再回退 1 天 = 上月最后一天，格式化后恒等于上一自然月。
-            prev_month = (cur_dt.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
-        except ValueError:
-            pass
-    prev_stats = await _calc_period_stats(prev_month) if prev_month else {}
-
-    # 口径未定项（登记 BERNDRG-026，延后-产品，与 BERNDRG-020 同族）：
-    # "次均手术治疗费用 / 次均手术用一次性医用材料费用"两项的 formula 写的是"÷ 手术患者数"，
-    # 实现取的是 _calc_period_stats 的统一次均值（÷ 出院人数）。
-    # 改分母属口径决策，不在本轮缺陷修复范围内，先如实标注。
-    indicators = []
-    for ind in COST_CONTROL_INDICATORS:
-        value = _cost_indicator_value(ind, current_stats)
-        prev_value = _cost_indicator_value(ind, prev_stats)
-
-        # 环比计算
-        mom_change = None
-        if value is not None and prev_value is not None and prev_value != 0:
-            mom_change = round((value - prev_value) / abs(prev_value) * 100, 2)
-
-        indicators.append({
-            "type": ind["type"],
-            "name": ind["name"],
-            "current_value": round(value, 2) if value is not None else None,
-            "previous_value": round(prev_value, 2) if prev_value is not None else None,
-            "same_period_value": None,
-            "mom_change": mom_change,
-            "benchmark": ind.get("benchmark"),
-        })
-
-    return {
-        "period": {"current": month_key, "previous": prev_month},
-        "total_cases": current_stats["total"],
-        "indicators": indicators,
-    }
-
-
-async def get_medical_service_report(month_key: Optional[str] = None) -> dict:
-    """医疗服务与安全指标报表。"""
-    stats = await _calc_period_stats(month_key)
-
-    indicators = []
-    for ind in MEDICAL_SERVICE_INDICATORS:
-        if "病例数" in ind["name"]:
-            value = float(stats["total"])
-        elif "微创手术占比" in ind["name"]:
-            value = _pct(stats["minimal"], stats["surgeries"])
-        elif "四级手术占比" in ind["name"]:
-            value = _pct(stats["level4"], stats["surgeries"])
-        elif "I类切口" in ind["name"]:
-            # 简化：暂无I类切口数据源，暂返回0
-            value = 0.0
-        else:
-            value = None
-
-        indicators.append({
-            "type": ind["type"],
-            "name": ind["name"],
-            "current_value": round(value, 2) if value is not None else None,
-            "previous_value": None,
-            "same_period_value": None,
-            "mom_change": None,
-            "benchmark": ind.get("benchmark"),
-        })
-
-    return {
-        "period": {"current": month_key},
-        "total_cases": stats["total"],
-        "indicators": indicators,
-    }
-
-
 async def get_drg_structure_report(
     month_key: Optional[str] = None,
     status: str = "active",
@@ -844,31 +762,7 @@ async def get_drg_structure_report(
 
 async def export_indicators_report(report_type: str, month_key: Optional[str] = None) -> list[dict]:
     """通用导出：返回扁平化数据列表。"""
-    if report_type == "cost_control":
-        result = await get_cost_control_report(month_key)
-        return [
-            {
-                "指标类型": ind["type"],
-                "指标名称": ind["name"],
-                "本期值": ind["current_value"],
-                "上期值": ind["previous_value"],
-                "环比(%)": ind["mom_change"],
-                "标杆值": ind["benchmark"],
-            }
-            for ind in result["indicators"]
-        ]
-    elif report_type == "medical_service":
-        result = await get_medical_service_report(month_key)
-        return [
-            {
-                "指标类型": ind["type"],
-                "指标名称": ind["name"],
-                "本期值": ind["current_value"],
-                "标杆值": ind["benchmark"],
-            }
-            for ind in result["indicators"]
-        ]
-    elif report_type in ("drg_active", "drg_inactive"):
+    if report_type in ("drg_active", "drg_inactive"):
         # 导出需全量：page_size 传大值绕过默认分页（默认 15 仅适合页面展示）
         result = await get_drg_structure_report(
             month_key, status=report_type.replace("drg_", ""), page_size=1_000_000

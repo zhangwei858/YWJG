@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from . import (
     login, physicians, education, departments, credentials, residencies,
     schedules, supervisions, virtues, notices, policies, consultations,
-    ward_rounds, drug_usage, qc_alerts, incidents, surgeries, med_admin,
+    ward_rounds, drug_usage, incidents, surgeries, med_admin,
     users, mdt, complaints, core_systems, training, risk_alerts, assessments,
     surveys, new_tech, committees,
 )
@@ -23,7 +23,6 @@ router.include_router(policies.router)
 router.include_router(consultations.router)
 router.include_router(ward_rounds.router)
 router.include_router(drug_usage.router)
-router.include_router(qc_alerts.router)
 router.include_router(incidents.router)
 router.include_router(surgeries.router)
 router.include_router(med_admin.router)

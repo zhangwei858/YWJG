@@ -16,7 +16,7 @@ QA_USER, QA_PASS = require_creds()
 CENSUS = {
     "cooperation-main": (8001, "/api/v1/cooperation", [
         "/dashboard/overview", "/dashboard/pending-tasks", "/dashboard/alerts?limit=5",
-        "/dashboard/leader", "/institutions?page=1&page_size=1", "/audit-logs?page=1&page_size=1",
+        "/dashboard/leader", "/institutions?page=1&page_size=1",
     ]),
     "uaca-pre": (8002, "/api/v1/uaca", [
         "/users?page=1&page_size=1", "/roles?page=1&page_size=1", "/dicts?page=1&page_size=1",

@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
+from ..core.exceptions import ParamError
 from ..database import db
 
 logger = logging.getLogger(__name__)
@@ -2023,109 +2024,6 @@ async def get_medical_service_report(month_key: Optional[str] = None) -> dict:
     }
 
 
-async def get_drg_structure_report(
-    month_key: Optional[str] = None,
-    status: str = "active",
-    page: int = 1,
-    page_size: int = 15,
-) -> dict:
-    """DRG疾病结构报表：已开展/未开展。"""
-    offset = (page - 1) * page_size
-
-    # QUOTA-034：`t_drg_group` 按 analysis_period 逐期存快照，改前两分支都不带期间条件，
-    # 传 ?month_key=2025-06 只是把入参回显在 period 字段上，实际返回全部期间（同一 DRG 多行）。
-    # 期间谓词与 LIMIT/OFFSET 共用一个 args，占位符编号按实参个数现算。
-    args: list[Any] = []
-    period_pred = ""
-    if month_key:
-        args.append(month_key)
-        period_pred = " AND g.analysis_period = $1"
-    ps_idx = len(args) + 1
-    off_idx = len(args) + 2
-
-    if status == "active":
-        # 本院有病例的DRG。
-        # QUOTA-029：改前 cc_mcc_type 从未 SELECT（t_drg_group 也没有该列）→ disease_type 恒 ""。
-        # 取 t_drg_cn_drg（uk_drg_code 一对一，不会行膨胀）补 cc_mcc_type 与 mdc_name；
-        # 原来的 t_drg_cn_catalog JOIN 只为拿 mdc_name，但该表唯一键含 manual_version，
-        # 同一 drg_code 跨版本会成倍复制行（QUOTA-034），且 INNER JOIN 会让目录缺失的在组
-        # DRG 整行消失——两处都由换表解决。
-        rows = await db.fetch(f"""
-            SELECT g.drg_code, g.drg_name, g.weight_total AS weight,
-                   g.case_count, g.avg_length_of_stay, g.avg_cost,
-                   g.risk_level,
-                   g.mdc_code,
-                   d.mdc_name,
-                   d.cc_mcc_type
-            FROM drg.t_drg_group g
-            LEFT JOIN drg.t_drg_cn_drg d ON d.drg_code = g.drg_code AND d.is_deleted = 0
-            WHERE g.is_deleted = 0{period_pred}
-            ORDER BY g.weight_total DESC
-            LIMIT ${ps_idx} OFFSET ${off_idx}
-        """, *args, page_size, offset)
-
-        total = await db.fetchval(
-            f"SELECT COUNT(*) FROM drg.t_drg_group g WHERE g.is_deleted = 0{period_pred}",
-            *args,
-        )
-        total = int(total or 0)
-    else:
-        # 本院无病例的DRG（按同一期间口径：该期无在组记录即视为未开展）
-        d_period_pred = ""
-        if month_key:
-            d_period_pred = " AND g.analysis_period = $1"
-        rows = await db.fetch(f"""
-            SELECT d.drg_code, d.drg_name, w.weight_rw AS weight,
-                   NULL AS case_count, NULL AS avg_length_of_stay,
-                   NULL AS avg_cost, NULL AS risk_level,
-                   d.mdc_code, m.mdc_name, d.cc_mcc_type
-            FROM drg.t_drg_cn_drg d
-            LEFT JOIN drg.t_drg_cn_drg_weight w ON w.drg_code = d.drg_code
-            LEFT JOIN drg.t_drg_cn_mdc m ON m.mdc_code = d.mdc_code
-            WHERE d.is_deleted = 0
-              AND NOT EXISTS (
-                SELECT 1 FROM drg.t_drg_group g
-                WHERE g.drg_code = d.drg_code AND g.is_deleted = 0{d_period_pred}
-              )
-            ORDER BY d.drg_code
-            LIMIT ${ps_idx} OFFSET ${off_idx}
-        """, *args, page_size, offset)
-
-        total = await db.fetchval(f"""
-            SELECT COUNT(*) FROM drg.t_drg_cn_drg d
-            WHERE d.is_deleted = 0
-              AND NOT EXISTS (
-                SELECT 1 FROM drg.t_drg_group g
-                WHERE g.drg_code = d.drg_code AND g.is_deleted = 0{d_period_pred}
-              )
-        """, *args)
-        if total is None:
-            total = 0
-        total = int(total)
-
-    items = []
-    for r in rows:
-        risk_map = {1: "低风险", 2: "中风险", 3: "高风险"}
-        items.append({
-            "drg_code": r["drg_code"],
-            "drg_name": r["drg_name"],
-            "weight": float(r["weight"]) if r["weight"] else None,
-            "disease_type": r.get("cc_mcc_type") or "",
-            "total_weight": float(r["weight"]) if r["weight"] else None,
-            "case_count": int(r["case_count"]) if r["case_count"] else 0,
-            "avg_los": round(float(r["avg_length_of_stay"]), 2) if r["avg_length_of_stay"] else None,
-            "avg_cost": round(float(r["avg_cost"]), 2) if r["avg_cost"] else None,
-            "risk_level": risk_map.get(int(r["risk_level"]), "未知") if r["risk_level"] else "未知",
-        })
-
-    return {
-        "period": month_key,
-        "status": status,
-        "total": total,
-        "items": items,
-    }
-
-
 async def export_indicators_report(report_type: str, month_key: Optional[str] = None) -> list[dict]:
     """通用导出：返回扁平化数据列表。"""
     if report_type == "cost_control":
@@ -2152,23 +2050,6 @@ async def export_indicators_report(report_type: str, month_key: Optional[str] = 
             }
             for ind in result["indicators"]
         ]
-    elif report_type in ("drg_active", "drg_inactive"):
-        # 导出需全量：page_size 传大值绕过默认分页（默认 15 仅适合页面展示）
-        result = await get_drg_structure_report(
-            month_key, status=report_type.replace("drg_", ""), page_size=1_000_000
-        )
-        return [
-            {
-                "DRG编码": it["drg_code"],
-                "DRG名称": it["drg_name"],
-                "权重": it["weight"],
-                "病例数": it["case_count"],
-                "例均住院日": it["avg_los"],
-                "例均费用": it["avg_cost"],
-                "风险等级": it["risk_level"],
-            }
-            for it in result["items"]
-        ]
     elif report_type == "hqms_single_disease":
         result = await get_hqms_single_disease_report(month_key)
         return [
@@ -2189,7 +2070,9 @@ async def export_indicators_report(report_type: str, month_key: Optional[str] = 
             }
             for it in result["items"]
         ]
-    return []
+    # 与 bern-drg 同服务端同行为：未知 report_type 显式 422，不静默返回空列表
+    # （改前静默 return []，调用方无法区分"这期真没数据"和"类型写错了"）。
+    raise ParamError(f"未知报表类型: {report_type}")
 
 
 # ============================================================
