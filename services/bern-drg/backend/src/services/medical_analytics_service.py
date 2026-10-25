@@ -587,11 +587,15 @@ async def _calc_period_stats(month_key: Optional[str]) -> dict:
         SELECT COUNT(*) AS cnt
         FROM v_drg_mr_wide mr
         WHERE mr.`出院时间` REGEXP '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$'{mvi_where}
-          AND EXISTS (
+          AND (EXISTS (
             SELECT 1 FROM t_drg_surgery_catalog s
-            WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
-              AND (s.procedure_name = mr.`主要手术操作名称` OR s.procedure_code = mr.`主要手术操作编码`)
-          )
+            WHERE s.procedure_name = mr.`主要手术操作名称`
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+          ) OR EXISTS (
+            SELECT 1 FROM t_drg_surgery_catalog s
+            WHERE s.procedure_code = mr.`主要手术操作编码`
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+          ))
     """, *mvi_args)
     minimal = int(mvi_row["cnt"]) if mvi_row else 0
 

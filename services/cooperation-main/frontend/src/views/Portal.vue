@@ -167,7 +167,13 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import { getLeaderDashboard, getAlerts } from '@/api/dashboard'
-import { broadcastLogoutToChildren } from '@ywjg/shared/sso'
+import {
+  broadcastLogoutToChildren,
+  SSO_ALLOWED_ORIGINS,
+  SSO_REFRESH_FAILED,
+  SSO_REFRESH_REQUEST,
+} from '@ywjg/shared/sso'
+import { refreshSession } from '@ywjg/shared/request'
 import {
   DocumentChecked, Check, TrendCharts, Warning, DataAnalysis, Reading,
   Management, Tickets, Odometer, Connection,
@@ -283,6 +289,81 @@ function stopAllAuthTimers() {
   for (const key of [...serviceTimers.keys()]) stopAuthTimer(key)
 }
 
+/** 子服务 origin（与 openService 使用同一份 APP_URLS） */
+function serviceOrigin(key: string): string | null {
+  const s = services.find((x) => x.key === key)
+  if (!s) return null
+  try {
+    return new URL(s.url, window.location.origin).origin
+  } catch {
+    return null
+  }
+}
+
+/** 把门户当前 token 推给某个子窗口（重发循环与刷新后即时广播共用） */
+function sendAuthTo(key: string, win: Window) {
+  const origin = serviceOrigin(key)
+  const at = localStorage.getItem('access_token')
+  if (!origin || !at) return
+  try {
+    win.postMessage(
+      {
+        type: 'SSO_AUTH',
+        token: at,
+        refresh_token: localStorage.getItem('refresh_token') || '',
+        username: auth.user?.username || '',
+        real_name: auth.user?.real_name || '',
+      },
+      origin,
+    )
+  } catch {}
+}
+
+function broadcastAuth() {
+  for (const [key, win] of serviceWindows) {
+    if (!win.closed) sendAuthTo(key, win)
+  }
+}
+
+// 子应用刷新请求合并成一次：与门户自身 401 的刷新共用 request 层的单飞锁
+let portalRefreshInflight: Promise<void> | null = null
+
+function handleChildRefresh(failedToken: string) {
+  if (portalRefreshInflight) return
+  portalRefreshInflight = refreshSession('/api/v1/cooperation', failedToken)
+    .then((outcome) => {
+      if (outcome.kind === 'ok') {
+        // 门户 localStorage 已由 request 层写入轮换后的新 token，立即广播，
+        // 不等 500ms 定时器——子应用正在等新值重放原请求
+        broadcastAuth()
+      } else if (outcome.kind === 'fatal') {
+        for (const win of serviceWindows.values()) {
+          try {
+            win.postMessage({ type: SSO_REFRESH_FAILED }, '*')
+          } catch {}
+        }
+      }
+      // transient（网络/5xx/限流）：不广播失败，子应用超时后自行兜底重试
+    })
+    .finally(() => {
+      portalRefreshInflight = null
+    })
+}
+
+/**
+ * 子应用请求门户统一刷新。
+ * 只接受白名单 origin，且发送方必须是本页 window.open 出来的子窗口——
+ * 防止任意页面借 opener 关系驱动门户轮换 refresh_token。
+ */
+function handleServiceMessage(event: MessageEvent) {
+  if (!SSO_ALLOWED_ORIGINS.has(event.origin)) return
+  if (![...serviceWindows.values()].some((w) => w === event.source)) return
+  const data = event.data
+  if (data && data.type === SSO_REFRESH_REQUEST) {
+    handleChildRefresh(String(data.failedToken || ''))
+  }
+}
+
 function openService(s: Svc) {
   if (!localStorage.getItem('access_token')) { ElMessage.warning('请先登录'); router.push('/login'); return }
 
@@ -293,14 +374,8 @@ function openService(s: Svc) {
   // 子窗口才能收到新 token，避免轮换分歧导致子窗口会话被吊销。
   // 读不到即为已登出：此时停止重发，绝不回退到打开窗口时捕获的旧值
   const sendAuth = (win: Window) => {
-    const at = localStorage.getItem('access_token')
-    if (!at) { stopAuthTimer(s.key); return }
-    try {
-      win.postMessage(
-        { type: 'SSO_AUTH', token: at, refresh_token: localStorage.getItem('refresh_token') || '', username: auth.user?.username || '', real_name: auth.user?.real_name || '' },
-        u.origin,
-      )
-    } catch {}
+    if (!localStorage.getItem('access_token')) { stopAuthTimer(s.key); return }
+    sendAuthTo(s.key, win)
   }
 
   const startResendLoop = (win: Window) => {
@@ -396,11 +471,13 @@ onMounted(() => {
   timer = setInterval(tick, 30000)
   loadDashboard()
   nextTick(() => { window.addEventListener('resize', handleResize) })
+  window.addEventListener('message', handleServiceMessage)
 })
 onUnmounted(() => {
   if (timer !== null) { clearInterval(timer); timer = null }
   stopAllAuthTimers()
   window.removeEventListener('resize', handleResize)
+  window.removeEventListener('message', handleServiceMessage)
   incidentChart?.dispose()
 })
 

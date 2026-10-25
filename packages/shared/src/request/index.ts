@@ -19,6 +19,7 @@ import {
   isChildApp,
   markTokenRejected,
   redirectToPortalLogin,
+  requestPortalRefresh,
   waitForSsoRefresh,
 } from '../sso'
 import { bumpTokenEpoch } from '../auth/token-epoch'
@@ -94,6 +95,14 @@ function refreshAccessToken(apiBase: string, failedToken?: string): Promise<Refr
     .finally(() => refreshInflight.delete(apiBase))
   refreshInflight.set(apiBase, p)
   return p
+}
+
+/**
+ * 门户处理子应用刷新请求时复用这条单飞链路：与门户自身 401 的刷新合并成一次，
+ * 避免"子应用刚轮换、门户又拿旧 RT 再刷"的二次竞态。
+ */
+export function refreshSession(apiBase: string, failedToken?: string): Promise<RefreshOutcome> {
+  return refreshAccessToken(apiBase, failedToken)
 }
 
 async function runRefresh(apiBase: string, failedToken?: string): Promise<RefreshOutcome> {
@@ -184,6 +193,14 @@ export function createRequest(apiBase: string) {
             if (failedToken && currentToken && failedToken !== currentToken) {
               // 其他并发请求已完成刷新：直接用新 token 重放，无需再刷
               return replay(currentToken)
+            }
+
+            // 门户打开的子应用：先请门户统一刷新。跨源子应用各有独立 localStorage，
+            // Web Locks 管不到；各自轮换同一 RT 只有一个能成功（后端单次消费）。
+            if (isChildApp() && window.opener) {
+              const rescued = await requestPortalRefresh(failedToken)
+              const fresh = localStorage.getItem('access_token')
+              if (rescued && fresh && fresh !== failedToken) return replay(fresh)
             }
 
             const outcome = await refreshAccessToken(apiBase, failedToken)

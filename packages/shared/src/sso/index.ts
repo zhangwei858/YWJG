@@ -108,8 +108,71 @@ export function isTrustedSsoMessage(event: MessageEvent): boolean {
   return true
 }
 
-/** SSO 消息类型（门户 ↔ 子应用协议，Portal 侧发送） */
-export type SsoMessageType = 'SSO_AUTH' | 'SSO_LOGOUT'
+/** SSO 消息类型（门户 ↔ 子应用协议） */
+export const SSO_REFRESH_REQUEST = 'SSO_REFRESH_REQUEST'
+export const SSO_REFRESH_FAILED = 'SSO_REFRESH_FAILED'
+
+export type SsoMessageType =
+  | 'SSO_AUTH'
+  | 'SSO_LOGOUT'
+  | typeof SSO_REFRESH_REQUEST
+  | typeof SSO_REFRESH_FAILED
+
+/** 门户已明确否决刷新（RT 失效）：等待中的子应用立即按会话死亡处理 */
+let portalRefreshRejected = false
+let portalRefreshInflight: { failedToken: string; promise: Promise<boolean> } | null = null
+
+/**
+ * 子应用请门户统一刷新 token。
+ *
+ * 跨源子应用（:3003/:3004/:3006）各有独立 localStorage，Web Locks 只在同源生效；
+ * 各自拿同一枚 refresh_token 并发调 /auth/refresh 时，后端轮换是单次消费——只有一个
+ * 能成功，其余 401 掉登录。门户是 token 的唯一持有/广播方，由它串行刷新再广播，
+ * 从根上消除竞态。
+ *
+ * 返回 true 表示本地已拿到与 failedToken 不同的新 AT。
+ */
+export function requestPortalRefresh(
+  failedToken: string,
+  timeoutMs: number = SSO_WAIT_FROM_PORTAL_MS,
+): Promise<boolean> {
+  const current = localStorage.getItem('access_token')
+  if (current && current !== failedToken) return Promise.resolve(true)
+  const portal = window.opener
+  if (!portal) return Promise.resolve(false)
+  if (portalRefreshInflight && portalRefreshInflight.failedToken === failedToken) {
+    return portalRefreshInflight.promise
+  }
+
+  portalRefreshRejected = false
+  const promise = new Promise<boolean>((resolve) => {
+    const startedAt = Date.now()
+    const timer = setInterval(() => {
+      const token = localStorage.getItem('access_token')
+      if (portalRefreshRejected) {
+        clearInterval(timer)
+        resolve(false)
+      } else if (token && token !== failedToken) {
+        clearInterval(timer)
+        resolve(true)
+      } else if (Date.now() - startedAt >= timeoutMs) {
+        clearInterval(timer)
+        resolve(false)
+      }
+    }, 100)
+    try {
+      portal.postMessage({ type: SSO_REFRESH_REQUEST, failedToken }, '*')
+    } catch {
+      clearInterval(timer)
+      resolve(false)
+    }
+  })
+  portalRefreshInflight = { failedToken, promise }
+  promise.finally(() => {
+    if (portalRefreshInflight?.promise === promise) portalRefreshInflight = null
+  })
+  return promise
+}
 
 export function initSSOLogin(): void {
   // 监听门户 postMessage 注入 token
@@ -134,6 +197,12 @@ export function initSSOLogin(): void {
     } else if (event.data && event.data.type === 'SSO_LOGOUT') {
       // SHR-011：门户广播登出——子窗口立即清理本地凭据并标记已否决，
       // 后续任何重放注入都会被拒；同时通知路由守卫/重定向逻辑（清空即触发）
+      const token = localStorage.getItem('access_token')
+      if (token) markTokenRejected(token)
+      clearSSOToken()
+    } else if (event.data && event.data.type === SSO_REFRESH_FAILED) {
+      // 门户刷新被后端否决：本会话已死，结束 requestPortalRefresh 的等待
+      portalRefreshRejected = true
       const token = localStorage.getItem('access_token')
       if (token) markTokenRejected(token)
       clearSSOToken()

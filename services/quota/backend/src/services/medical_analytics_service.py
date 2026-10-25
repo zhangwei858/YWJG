@@ -294,11 +294,16 @@ async def get_overview(
         ),
         mvi AS (
             SELECT f.id,
-                   COUNT(DISTINCT s.id) AS is_minimal
+                   MAX(CASE WHEN EXISTS (
+                       SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
+                       WHERE s.procedure_name = f.surgery_name
+                         AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+                   ) OR EXISTS (
+                       SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
+                       WHERE s.procedure_code = f.surgery_code
+                         AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+                   ) THEN 1 ELSE 0 END) AS is_minimal
             FROM filtered f
-            LEFT JOIN `drg`.`t_drg_surgery_catalog` s
-                ON s.is_minimally_invasive = 1 AND s.is_deleted = 0
-                AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
             GROUP BY f.id
         )
         {union_sql}
@@ -631,7 +636,7 @@ SELECT dept_code, dept_name, month_key,
            NULLIF(mr.`是否为日间手术`, '') AS day_surgery
     FROM `drg`.`v_drg_mr_wide` mr
     LEFT JOIN `drg`.`t_drg_dept_dict` d ON d.dept_code = mr.`出院科别` AND d.is_deleted = 0
-    WHERE mr.`出院时间` REGEXP '^[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}$') fact
+    WHERE mr.`出院时间` REGEXP '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$') fact
     GROUP BY dept_code, dept_name, month_key
 ) dept_stats
         WHERE 1 = 1 {where}
@@ -651,11 +656,15 @@ SELECT dept_code, dept_name, month_key,
         f"""
         SELECT f.dept_code, COUNT(*) AS minimal
         FROM `drg`.`medical_record_fact` f
-        WHERE EXISTS (
+        WHERE (EXISTS (
             SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
-            WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
-              AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
-        ){mvi_where}
+            WHERE s.procedure_name = f.surgery_name
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+        ) OR EXISTS (
+            SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
+            WHERE s.procedure_code = f.surgery_code
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+        )){mvi_where}
         GROUP BY f.dept_code
         """,
         *mvi_args,
@@ -804,11 +813,15 @@ _GUOKAO_AGG_COLUMNS = f"""
             COALESCE(SUM(CASE WHEN f.surgery_level = '4' THEN 1 ELSE 0 END), 0) AS level4,
             COALESCE(SUM(CASE WHEN f.day_surgery = '1' THEN 1 ELSE 0 END), 0) AS day_surgery,
             ROUND(AVG(f.los_days), 1) AS avg_los,
-            COALESCE(SUM(CASE WHEN EXISTS (
+            COALESCE(SUM(CASE WHEN (EXISTS (
                 SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
-                WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
-                  AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
-            ) THEN 1 ELSE 0 END), 0) AS minimal,
+                WHERE s.procedure_name = f.surgery_name
+                  AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+            ) OR EXISTS (
+                SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
+                WHERE s.procedure_code = f.surgery_code
+                  AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+            )) THEN 1 ELSE 0 END), 0) AS minimal,
             COALESCE(SUM(CASE WHEN f.dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_total,
             COALESCE(SUM(CASE WHEN f.is_death AND f.dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_deaths,
             COALESCE(SUM(CASE WHEN {_SD_HIT} THEN 1 ELSE 0 END), 0) AS sd_total,
@@ -864,11 +877,15 @@ async def get_guokao(month_key: Optional[str] = None) -> dict:
         SELECT COUNT(*) AS minimal
         FROM `drg`.`medical_record_fact` f
         WHERE 1=1 {where}
-          AND EXISTS (
+          AND (EXISTS (
             SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
-            WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
-              AND (s.procedure_name = f.surgery_name OR s.procedure_code = f.surgery_code)
-          )
+            WHERE s.procedure_name = f.surgery_name
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+          ) OR EXISTS (
+            SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
+            WHERE s.procedure_code = f.surgery_code
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+          ))
         """,
         *args,
     )
@@ -1484,22 +1501,35 @@ async def get_single_diseases(
     having = "HAVING case_count > 0" if only_with_cases else ""
 
     agg_sql = f"""
-        SELECT sd.disease_code, sd.disease_name, sd.system_name,
-               COALESCE(SUM(CASE WHEN f.dx_name IS NOT NULL THEN 1 ELSE 0 END), 0) AS case_count,
-               ROUND(AVG(f.los_days), 1) AS avg_los,
-               ROUND(AVG(f.total_cost), 0) AS avg_cost,
-               COALESCE(SUM(CASE WHEN f.is_death THEN 1 ELSE 0 END), 0) AS death_count
-        FROM `drg`.`t_drg_single_disease` sd
-        LEFT JOIN `drg`.`medical_record_fact` f ON f.dx_name IS NOT NULL
-            AND EXISTS (
-                SELECT 1 FROM JSON_TABLE(
-                    CONCAT('["', REPLACE(sd.keywords, ',', '","'), '"]'),
-                    '$[*]' COLUMNS(kw VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')
-                ) AS jt
-                WHERE f.dx_name LIKE '%' || TRIM(jt.kw) || '%'
-            )
-        WHERE {' AND '.join(where_clauses)}
-        GROUP BY sd.disease_code, sd.disease_name, sd.system_name
+        SELECT disease_code, disease_name, system_name,
+               SUM(cnt) AS case_count,
+               ROUND(SUM(los_sum) / NULLIF(SUM(los_cnt), 0), 1) AS avg_los,
+               ROUND(SUM(cost_sum) / NULLIF(SUM(cost_cnt), 0), 0) AS avg_cost,
+               SUM(death_cnt) AS death_count
+        FROM (
+            -- 先按 dx_name 汇总病案（约 4000 组）再与病种关键词 LIKE，
+            -- 避免 40 个病种 × 5.8 万病案逐对解析 JSON_TABLE（12.5s → 0.9s）
+            SELECT DISTINCT sd.disease_code, sd.disease_name, sd.system_name,
+                   dx.dx_name, dx.cnt, dx.los_cnt, dx.los_sum,
+                   dx.cost_cnt, dx.cost_sum, dx.death_cnt
+            FROM `drg`.`t_drg_single_disease` sd,
+            JSON_TABLE(
+                CONCAT('["', REPLACE(sd.keywords, ',', '","'), '"]'),
+                '$[*]' COLUMNS(kw VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci PATH '$')
+            ) AS jt
+            JOIN (
+                SELECT dx_name,
+                       COUNT(*) AS cnt,
+                       COUNT(los_days) AS los_cnt, SUM(los_days) AS los_sum,
+                       COUNT(total_cost) AS cost_cnt, SUM(total_cost) AS cost_sum,
+                       SUM(CASE WHEN is_death THEN 1 ELSE 0 END) AS death_cnt
+                FROM `drg`.`medical_record_fact`
+                WHERE dx_name IS NOT NULL
+                GROUP BY dx_name
+            ) dx ON dx.dx_name LIKE CONCAT('%', TRIM(jt.kw), '%')
+            WHERE {' AND '.join(where_clauses)}
+        ) m
+        GROUP BY disease_code, disease_name, system_name
         {having}
     """
 
@@ -1508,7 +1538,7 @@ async def get_single_diseases(
 
     offset = max(0, (page - 1) * page_size)
     rows = await db.fetch(
-        f"{agg_sql} ORDER BY {sort_expr} {order_dir}, sd.disease_code"
+        f"{agg_sql} ORDER BY {sort_expr} {order_dir}, disease_code"
         f" LIMIT ${idx} OFFSET ${idx + 1}",
         *args,
         page_size,
@@ -1859,11 +1889,15 @@ async def _calc_period_stats(month_key: Optional[str]) -> dict:
         SELECT COUNT(*) AS cnt
         FROM `drg`.`v_drg_mr_wide` mr
         WHERE mr.`出院时间` REGEXP '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$'{mvi_where}
-          AND EXISTS (
+          AND (EXISTS (
             SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
-            WHERE s.is_minimally_invasive = 1 AND s.is_deleted = 0
-              AND (s.procedure_name = mr.`主要手术操作名称` OR s.procedure_code = mr.`主要手术操作编码`)
-          )
+            WHERE s.procedure_name = mr.`主要手术操作名称`
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+          ) OR EXISTS (
+            SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
+            WHERE s.procedure_code = mr.`主要手术操作编码`
+              AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
+          ))
     """, *mvi_args)
     minimal = int(mvi_row["cnt"]) if mvi_row else 0
 

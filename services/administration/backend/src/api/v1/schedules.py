@@ -41,7 +41,7 @@ async def list_schedules(
     return success(result)
 
 
-@router.get("/my-t_admin_schedule")
+@router.get("/my-schedule")
 async def my_schedule(
     user: CurrentUser = Depends(require_permission("t_admin_schedule:read")),
 ):

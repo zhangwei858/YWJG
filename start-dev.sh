@@ -143,13 +143,15 @@ case "$cmd" in
       fi
 
       DIST_DIR="$SCRIPT_DIR/services/$name/frontend/dist"
+      # 后端地址用 127.0.0.1：Windows 上 localhost 先解析 ::1，后端只监听 IPv4，
+      # 每次代理都要等 IPv6 连接超时（实测 +2s/请求）。
       case "$name" in
-        cooperation-main) PROXY="/api/v1/cooperation:http://localhost:8001" ;;
-        uaca-pre)         PROXY="/api/v1/uaca:http://localhost:8002" ;;
-        quota)            PROXY="/api/v1/quota:http://localhost:8003" ;;
-        administration)   PROXY="/api/v1/admin:http://localhost:8004" ;;
-        bern-drg)         PROXY="/api/v1/drg:http://localhost:8006 --proxy /api/v1/quota:http://localhost:8003" ;;
-        data-front)       PROXY="/api/v1/df:http://localhost:8007" ;;
+        cooperation-main) PROXY="/api/v1/cooperation:http://127.0.0.1:8001" ;;
+        uaca-pre)         PROXY="/api/v1/uaca:http://127.0.0.1:8002" ;;
+        quota)            PROXY="/api/v1/quota:http://127.0.0.1:8003" ;;
+        administration)   PROXY="/api/v1/admin:http://127.0.0.1:8004" ;;
+        bern-drg)         PROXY="/api/v1/drg:http://127.0.0.1:8006 --proxy /api/v1/quota:http://127.0.0.1:8003" ;;
+        data-front)       PROXY="/api/v1/df:http://127.0.0.1:8007" ;;
       esac
 
       "$PYTHON" "$SCRIPT_DIR/services/spa_server.py" "$port" "$DIST_DIR" --proxy $PROXY >"$log" 2>&1 &

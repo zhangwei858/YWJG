@@ -20,6 +20,50 @@
 
 ---
 
+## 2026-10-25 14:20 | 修复 | 全链路点击验收：排班 405 / 单病种超时 / 跨应用刷新互踢 / 医疗安全 14s 四处根因清零
+
+- 原因：真实数据灌入后按用户视角逐页点击，发现“很多页面数据报错”。用 Playwright 77 页交互扫描 + 295 个接口矩阵复现，归并为四个根因：① 排班页「我的排班」调 `/schedules/my-schedule`，后端却注册成 `/my-t_admin_schedule`（codemod 残留）→ FastAPI 落到 `/{schedule_id}` 返回 405；② `excel-reports/single-disease` 用 `JOIN rules ON TRUE` + JSON_TABLE 做 55 规则 × 5.8 万病案笛卡尔，实测 26–41s，超过 axios 30s → 页面直接打不开；③ 门户同时打开多个子应用时各自到期，同源 Web Locks 无法跨端口互斥，各自用同一份 refresh_token 轮换，后到者用已作废 RT 被判会话死亡 → 三个子应用同时掉登录、接口集体 401，这是“大面积报错”的主因；④ `excel-reports/medical-safety` 单条 SQL 里 48 个 `COUNT(DISTINCT CASE WHEN 40 列 OR LIKE)`，5.8 万病案 × 约 2200 次 LIKE，实测 13.5s，首屏长时间白屏。
+- 改动：
+  - **`services/administration/backend/src/api/v1/schedules.py`**：`/my-t_admin_schedule` → `/my-schedule`，与前端调用、`api_endpoints.json`、`verify_boards_data.mjs` 对齐。
+  - **`services/bern-drg/backend/src/services/excel_reports_service.py`**：单病种质量改为“先取 55 条规则，再按规则生成一段 UNION ALL”，每条只扫自己命中的病案，前缀 LIKE 走 `idx_mv_dx/idx_mv_oper`；口径保持既有优先级（`icd_dx` 非空时只按诊断匹配，`icd_oper` 不参与限制）。医疗安全改为“分母/手术数一次扫宽表 + 分子按指标 UNION ALL 查 `t_drg_diag`（走 `idx_t_drg_diag_code` 前缀索引）+ 手术人群 oper_level 用 CTE 只聚合一次”，48 项指标逐科室例数不变。
+  - **`services/bern-drg/backend/db/migration/V8__mv_drg_mr_wide_dx_oper_index.sql`（新建）**：把原型阶段手工建的 `idx_mv_dx`（`出院主要诊断编码` 前 16 位）与 `idx_mv_oper`（`主要手术操作编码` 前 16 位）固化为幂等迁移。
+  - **`packages/shared/src/sso/index.ts`**：新增 `SSO_REFRESH_REQUEST / SSO_REFRESH_FAILED` 协议与 `requestPortalRefresh()`——子应用 401 时不再自己轮换 RT，而是请门户刷新；门户回灌新 token 后子应用重放原请求；门户判定 refresh 凭据已死时回 `SSO_REFRESH_FAILED`，子应用清 token 并走登录页。
+  - **`packages/shared/src/request/index.ts`**：子应用（`isChildApp() && window.opener`）第一层 401 先请求门户救援，失败再退回本应用单飞刷新；导出 `refreshSession()` 供门户复用同一把锁。
+  - **`services/cooperation-main/frontend/src/views/Portal.vue`**：接管子窗口刷新——校验消息 origin 与 `event.source` 必须是本门户打开的子窗口；单飞调用 `refreshSession('/api/v1/cooperation')`；成功则把新 token 广播给所有子窗口，`fatal` 则广播 `SSO_REFRESH_FAILED`，`transient` 不响应。
+  - **`qa-tests/api/test_schedules.py`、`qa-tests/api/test_excel_reports.py`（新建）**：排班 my-schedule 200 回归、单病种 <5s、医疗安全 <6s（含 48 指标契约）。
+  - **`qa-tests/e2e/verify_single_disease.mjs`、`verify_medical_safety.mjs`（新建，Node）**：绕过宽表直接查 `t_drg_mr/t_drg_diag/t_drg_oper/t_drg_fee` 逐规则、逐科室 × 48 指标独立重算，并与接口逐项比对。
+  - **`qa-tests/e2e/verify_sso_refresh_race.py`（新建）**：真实浏览器从门户点击打开 3003/3004/3006，把门户与三个子应用的 access_token 同时改成失效值、保留 RT，再刷新子窗口，要求停留本应用、`/auth/me` 仍 200。
+  - **`qa-tests/e2e/verify_fixed_pages.py`（新建）**：排班页切「我的排班/住院总医师」tab 与单病种/医疗安全页首屏的页面级回归。
+- 验证：
+  - 修复前复现：`verify_sso_refresh_race.py` 三个子应用全 `[FAIL] me=401 at=`（空 token）；单病种 26.4s；排班 my-schedule 405；医疗安全 13.5–14.4s。
+  - 修复后：`pytest qa-tests/api` **29 passed**；`verify_single_disease.mjs` → 接口 1501ms、55 条规则中 49 个非空病种与真表逐项一致；`verify_medical_safety.mjs` → 35 个科室 × 48 指标与旧实现/真表逐项一致（0 差异）、查询 2.6s；接口实测 medical-safety 13554ms → **2124ms**、single-disease → **2308ms**；月份过滤（month_key=2026-09）复算 total=6312 / 手术=4249 / S01=14 / S12=175，与基表一致；`verify_sso_refresh_race.py` 三个子应用全部 `[OK] me=200` 且拿到新 AT；页面回归 `verify_fixed_pages.py`：排班 2635ms、单病种 3910ms、医疗安全 7291ms，均 0 个 4xx/5xx/错误提示。
+  - 全量交互扫描（77 页，含 tab/只读按钮/翻页）：异常 2 页，均为脚本点击 disabled/被遮挡按钮的 2.5s 超时，无任何接口错误或错误提示；data-front 之前 7 页 networkidle 超时确认为扫描时后端重启的瞬时现象，复测三页均正常。
+- 未动：`quota` 总览（仍约 6.3s，功能正确，本批不动）、数据库结构与数据、`start-dev.sh`/`spa_server.py`/`medical_analytics_service.py` 等上一批已存在的未提交改动；`.secrets.local` 与 `env.conf` 未改。**未提交、未推送。**
+
+## 2026-10-25 03:35 | 功能 | dhrm 5.8 万结算数据灌入全板块 + 统计口径性能/正确性收口
+
+- 原因：用户要求用 `外部对接文档/dhrm` 的 5.8 万条患者结算数据把每个板块填成真实内容。灌数后发现两类问题：① `drg.v_drg_mr_wide` 是 814 列现场聚合视图，单次扫描 25s，quota 总览 175s、bern 医疗质量 171s；② `get_dept_stats` 的 f-string SQL 里 `{4}`/`{1,2}` 被当成格式字段吃掉，出院时间正则损坏 → 该板块恒返回 0 行（不是无数据，是查询写错）。
+- 改动：
+  - **`tools/import_dhrm_settlement.py`（新建）**：解析 dhrm 结算文件 → `datafront.ods_*` 与 `drg.t_drg_mr/t_drg_diag/t_drg_oper/t_drg_fee`（5.8 万病案）；末尾 `CALL drg.sp_refresh_mv_drg_mr_wide()`，写完病案必须整表重算物化视图。
+  - **`tools/import_dhrm_boards.py`（新建）**：平台主数据（机构/科室/医师/账号）、38 张 DRG 目录、administration 24 步、quota 6 步、data-front 演示数据；业务“人”列统一经 `_uid_for()` 由 `physician_id` 换 `sys_user.id`（`applicant_id/reporter_id/inspector_id/created_by` 语义是账号而非医师）；演示医师账号复用 user_admin 的 bcrypt 口令哈希。
+  - **`services/bern-drg/backend/db/migration/V6__drg_mr_wide_mv.sql`（新建，已应用）**：原视图体保留为 `v_drg_mr_wide_src`，物化到 `drg.mv_drg_mr_wide`（主键 + 科室/出院时间前缀索引），`v_drg_mr_wide` 改读 MV，`sp_refresh_mv_drg_mr_wide()` 单事务重算。扫描 25s → 0.35s。
+  - **`services/bern-drg/backend/db/migration/V7__surg_catalog_name_index.sql`（新建，已应用）**：`idx_surg_catalog_name(procedure_name(191))`，幂等检查显式写 `table_schema='drg'`（迁移会话默认库是 public，用 `DATABASE()` 会恒为 0）。
+  - **`services/quota/…/medical_analytics_service.py`、`services/bern-drg/…/{excel_reports_service,medical_analytics_service}.py`**：微创判定由单条 `EXISTS(procedure_name=X OR procedure_code=Y)`（无法走索引，约 14s）拆成两条各自命中索引的 `EXISTS`；quota 总览的 `mvi` CTE 同步改 `MAX(CASE WHEN EXISTS… OR EXISTS… END)`。
+  - **`services/quota/…/medical_analytics_service.py`**：`get_dept_stats` 的出院时间正则改 `{{4}}/{{1,2}}` 转义（修复恒空）；`get_single_diseases` 改为先按 `dx_name` 聚合病案再与病种关键词 LIKE，12.5s → 0.9s，40 个病种逐字段与旧 SQL 结果一致。
+  - **`services/administration/backend/src/services/schedule_service.py`**：`my_schedule` 补 `t_admin_physician` 关联并返回 `physician_name/physician_code`（原来该两列恒为空串）。
+  - **`tools/verify_boards_data.mjs`（新建）**：遍历六服务 OpenAPI 的全部无路径参数 GET，统计真实行数/延迟；“我的申请/会诊/上报”用医师账号、“我的排班/督查”用科主任账号验证（admin 账号无 physician_id，用它测这些面板天然为空）。
+- 验证：`node tools/verify_boards_data.mjs` → **139 个端点：134 有数据 / 5 缺必填参数跳过 / 0 空 / 0 异常**；5 个跳过端点补参实测均返回数据（coop search `内科`=4、quota `cost_control` 导出=7 行、drg `report_type=medical_quality` 导出=8137B、`report_type=cost_control`=1069B、`quality/trends` 需用 drg 指标编码）。独立重算（直接查 `drg.t_drg_mr` / `drg.t_drg_oper`，不经接口视图）：出院 58647、手术 39758、四级 3646（9.17%）、微创 3834（9.64%）、死亡 59（0.10%）、非医嘱离院 2211（3.77%）、平均住院日 7.2、次均费用 9196，与 `/medical-analytics/overview` 逐项一致。延迟：quota 总览 175s→6.5s、filters 51s→1.1s、dept-stats 32s→1.8s（且由 0 行恢复 35 行）、single-diseases 25s→1.8s；bern 医疗质量 171s→3.9s；drg 统计 0.8s、明细 1.8s。仍慢：bern 单病种 28.7s、医疗安全 14.6s（ICD 前缀匹配 46 指标 × 40 诊断列，结果正确，未在本批重构）。
+- 未动：前端源码、其余服务业务逻辑、V1~V5 迁移字节；`public` 库结构与审计日志；`.secrets.local` 未改。运行中的服务用 `DB_HOST=127.0.0.1 DB_PORT=3308` 环境变量手工重启，未改 `env.conf`。**未提交、未推送**。
+
+## 2026-10-24 19:49 | 修复 | 本地化运行：start-dev 代理改 127.0.0.1（消除 2s/请求）+ SPA 生产构建改本地构建
+
+- 原因：本地起完整栈（六后端 + 六前端）验收时发现两处只影响本地运行的问题：① `spa_server` 代理目标写的是 `http://localhost:800X`，本机 Windows 先把 localhost 解析成 `::1`，而后端只监听 IPv4，每个代理请求都要等 IPv6 连接超时——实测直连后端 8ms、经代理 2085ms；② `start-dev.sh` 服务的是 `npm run build` 产物，会加载 `frontend/.env.production`，门户卡片按网关子路径 `/drg/`、`/admin/` 打开，在本地独立端口下 404。
+- 改动：
+  - **`start-dev.sh`**：六个 SPA 的 `--proxy` 目标由 `http://localhost:800X` 改为 `http://127.0.0.1:800X`（含 bern-drg 的 quota 第二代理），并加注释说明 Windows 解析差异。
+  - **`services/spa_server.py`**：仅更新用法示例里的代理地址为 `127.0.0.1`。
+- 验证：十二个端口全 200（8001/8002/8003/8004/8006/8007 + 3001/3002/3003/3004/3006/3007）；登录经 :3001 代理 → 200；13 条跨服务 GET 经各自前端代理全 200，延迟 **13–190ms**（改前 2062–2267ms）；三条 SPA 深链接回退均返回 index.html；`node .logs/qa/b2_portal_sso_verify.py` 风格的真实浏览器验收 **15/15 PASS**（门户登录、SSO 注入、登出广播与旧 AT 401、重登新 token 采纳）；六份 SPA 资源 `index-*.js` 均 200（约 1.25MB）。
+- 未动：任何业务源码、后端逻辑、迁移、网关与容器配置；`.env.production` 保持生产网关口径不变。**未提交、未推送**。
+
 ## 2026-10-24 17:37 | 清理 | M2 环境清理：库内探针回收 + `.logs` 一次性产物与明文令牌清除
 
 - 原因：M1 迁移批收尾后按用户要求清理代码/验证环境——b6 复盘探针（14 病案 + 分项费用/手术/诊断 + 异常/病组/科室）仍在 3308 验证库；`.logs/qa` 积压一批一次性探查脚本、临时日志与三份明文令牌文件（`b9_token.txt` 等），`.logs` 根目录还留有与在跑进程不符的陈旧 `audit-*.pid/.log`。

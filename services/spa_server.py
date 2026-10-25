@@ -5,7 +5,7 @@
     python spa_server.py <port> <directory> [host] [--proxy <path_prefix>:<backend_url> ...]
 
 示例：
-    python spa_server.py 3001 ./dist --proxy /api/v1/cooperation:http://localhost:8001
+    python spa_server.py 3001 ./dist --proxy /api/v1/cooperation:http://127.0.0.1:8001
 
 所有非文件请求统一回退到 index.html，由前端 Vue Router 处理客户端路由；
 `/api/` 开头的请求只走代理，代理前缀未命中时返回 404 JSON，绝不回落成 HTML。

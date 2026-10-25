@@ -163,8 +163,10 @@ async def my_schedule(user_id: int) -> list[dict]:
         """
         SELECT s.id, s.physician_id, s.dept_id, s.schedule_date, s.shift_type,
                s.status, s.substitute_id, s.remark,
+               p.name AS physician_name, p.physician_code,
                d.dept_name, p2.name AS substitute_name
         FROM t_admin_schedule s
+        LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
         LEFT JOIN `public`.`department` d ON s.dept_id = d.id
         LEFT JOIN t_admin_physician p2 ON s.substitute_id = p2.id
         WHERE s.physician_id = $1 AND s.is_deleted = 0
