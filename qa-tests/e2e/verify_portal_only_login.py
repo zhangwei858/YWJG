@@ -7,9 +7,16 @@ D 门户已登录时访问 /login?redirect=子服务URL → 落门户首页（�
 E 子服务 /login 路由已不存在（404 兜底页），未残留旧登录页
 """
 import json
+import os
+import sys
 import urllib.request
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 PORTAL = "http://localhost:3001"
 QUOTA = "http://localhost:3003"
@@ -17,7 +24,7 @@ BACKEND = "http://localhost:8003/api/v1/quota"
 
 
 def real_token() -> tuple[str, str]:
-    body = json.dumps({"username": "user_admin", "password": "Admin@2026!"}).encode()
+    body = json.dumps({"username": QA_USER, "password": QA_PASS}).encode()
     req = urllib.request.Request(f"{BACKEND}/auth/login", data=body,
                                  headers={"Content-Type": "application/json"})
     d = json.loads(urllib.request.urlopen(req, timeout=10).read())["data"]
@@ -72,8 +79,8 @@ def main():
         page.evaluate("localStorage.clear()")
         page.goto(f"{QUOTA}/qc/homepage-qc", wait_until="domcontentloaded")
         page.wait_for_timeout(1200)  # 守卫等待窗口内注入
-        page.evaluate("([a, r]) => window.postMessage({type:'SSO_AUTH', token:a, refresh_token:r,"
-                      " username:'user_admin', real_name:'管理员'}, '*')", [access, refresh])
+        page.evaluate("([a, r, u]) => window.postMessage({type:'SSO_AUTH', token:a, refresh_token:r,"
+                      " username:u, real_name:'管理员'}, '*')", [access, refresh, QA_USER])
         page.wait_for_timeout(4000)
         ok = "homepage-qc" in page.url and "/login" not in page.url
         results.append({"case": "C-sso-inject-recover", "ok": ok, "final": page.url})

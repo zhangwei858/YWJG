@@ -173,7 +173,7 @@ export interface GuokaoIndicatorDetail {
   orientation?: string
   computable: number
   monthly: Array<{ month: string; value: number | null }>
-  dept_distribution: Array<{ dept_code: string; dept_name: string; count: number }>
+  dept_distribution: Array<{ dept_code: string; dept_name: string; count: number; value: number | null }>
 }
 
 /** 获取国考指标总览 */
@@ -257,7 +257,10 @@ export function getQualityAlerts(params?: {
 
 /** 获取质量趋势 */
 export function getQualityTrends(params?: { months?: number }) {
-  return request.get<{ trends: QualityTrendItem[] }>('/medical-analytics/quality/trends', { params })
+  return request.get<{ trends: QualityTrendItem[]; high_cost_threshold: number | null }>(
+    '/medical-analytics/quality/trends',
+    { params },
+  )
 }
 
 // =====================================================
@@ -404,19 +407,6 @@ export interface IndicatorRow {
   benchmark: number | null
 }
 
-/** DRG结构报表项 */
-export interface DrgStructureItem {
-  drg_code: string
-  drg_name: string
-  weight: number | null
-  disease_type: string
-  total_weight: number | null
-  case_count: number
-  avg_los: number | null
-  avg_cost: number | null
-  risk_level: string
-}
-
 /** 费用控制指标报表 */
 export function getCostControlReport(params?: { month_key?: string }) {
   return request.get<{ period: Record<string, string>; total_cases: number; indicators: IndicatorRow[] }>('/medical-analytics/indicator-reports/cost-control', { params })
@@ -425,11 +415,6 @@ export function getCostControlReport(params?: { month_key?: string }) {
 /** 医疗服务与安全指标报表 */
 export function getMedicalServiceReport(params?: { month_key?: string }) {
   return request.get<{ period: Record<string, string>; total_cases: number; indicators: IndicatorRow[] }>('/medical-analytics/indicator-reports/medical-service', { params })
-}
-
-/** DRG疾病结构报表（已开展/未开展） */
-export function getDrgStructureReport(params: { month_key?: string; status: 'active' | 'inactive'; page?: number; page_size?: number }) {
-  return request.get<{ period: string | null; status: string; total: number; items: DrgStructureItem[] }>('/medical-analytics/indicator-reports/drg-structure', { params })
 }
 
 /** 导出指标报表 */

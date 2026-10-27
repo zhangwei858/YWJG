@@ -55,7 +55,7 @@
             <el-table-column label="上次状态" width="90">
               <template #default="{ row }">
                 <template v-if="row.last_status">
-                  <el-tag size="small" :type="batchStatusTag(row.last_status)">{{ row.last_status }}</el-tag>
+                  <el-tag size="small" :type="batchStatusTag(row.last_status)">{{ statusName(row.last_status) }}</el-tag>
                 </template>
                 <span v-else class="text-secondary">-</span>
               </template>
@@ -63,6 +63,12 @@
             <el-table-column label="上次执行" width="130">
               <template #default="{ row }">
                 <span class="text-secondary" style="font-size: 12px">{{ fmt(row.last_run_at) }}</span>
+              </template>
+            </el-table-column>
+            <!-- DF-031：next_run_at 改前只读不写，这一列永远空着，看不出调度器有没有把它排上 -->
+            <el-table-column label="下次执行" width="130">
+              <template #default="{ row }">
+                <span class="text-secondary" style="font-size: 12px">{{ fmt(row.next_run_at) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="150" fixed="right">
@@ -116,7 +122,7 @@
             <el-table-column label="上次状态" width="90">
               <template #default="{ row }">
                 <template v-if="row.last_status">
-                  <el-tag size="small" :type="batchStatusTag(row.last_status)">{{ row.last_status }}</el-tag>
+                  <el-tag size="small" :type="batchStatusTag(row.last_status)">{{ statusName(row.last_status) }}</el-tag>
                 </template>
                 <span v-else class="text-secondary">-</span>
               </template>
@@ -160,8 +166,9 @@
         <el-form-item label="重叠策略">
           <el-select v-model="syncForm.overlap_policy" style="width: 100%">
             <el-option label="跳过（上轮未完成则本轮不执行）" value="skip" />
-            <el-option label="排队（上轮完成后立即补跑）" value="queue" />
+            <el-option label="排队（等待上轮放锁，超过 DF_SYNC_QUEUE_WAIT 则本轮跳过）" value="queue" />
           </el-select>
+          <div class="text-secondary" style="font-size: 12px">等待上限为服务端配置，超时同样记一条 skipped 批次</div>
         </el-form-item>
         <el-form-item label="优先级">
           <el-slider v-model="syncForm.priority" :min="1" :max="9" show-stops style="width: 100%" />
@@ -210,6 +217,7 @@ import {
   listSyncTasks, updateSyncTask, runSyncNow, reloadScheduler,
   listConsumeTasks, updateConsumeTask, triggerConsumeTask,
   type SyncTask, type ConsumeTask, type SyncTaskPayload, type ConsumeTaskPayload,
+  type ScheduleResult,
 } from '@/api/tasks'
 import { useAuthStore } from '@/stores/auth'
 
@@ -235,21 +243,37 @@ const consumeForm = reactive<ConsumeTaskPayload & { id: number }>({
   id: 0, cron_expr: '', enabled: 1, depends_on_task_code: '',
 })
 
-function fmt(t: string | null): string {
+function fmt(t: string | null | undefined): string {
   return t ? dayjs(t).format('MM-DD HH:mm') : '-'
 }
 
-function batchStatusTag(s: string): string {
-  if (s === 'success') return 'success'
-  if (s === 'failed') return 'danger'
-  if (s === 'running') return 'primary'
-  return 'info'
+const STATUS_NAMES: Record<string, string> = {
+  queued: '排队中', running: '执行中', success: '成功',
+  partial: '部分成功', failed: '失败', skipped: '已跳过',
+}
+const STATUS_TAGS: Record<string, string> = {
+  queued: 'info', running: 'primary', success: 'success',
+  partial: 'warning', failed: 'danger', skipped: 'warning',
+}
+function statusName(s: string) { return STATUS_NAMES[s] || s }
+function batchStatusTag(s: string) { return STATUS_TAGS[s] || 'info' }
+
+/**
+ * DF-007：调度器重载回执带上 registered/failed。cron 非法的任务不会注册，
+ * 只报"已更新"等于把没排上程的任务藏起来，所以失败清单必须显式提示。
+ */
+function reportSchedule(res: ScheduleResult, okText: string) {
+  ElMessage.success(`${okText}，调度器已注册 ${res.registered} 个任务`)
+  if (res.failed.length) {
+    const bad = res.failed.map(f => f.task_code).join('、')
+    ElMessage.warning(`${res.failed.length} 个任务 cron 非法、未排入调度：${bad}`)
+  }
 }
 
 async function loadSync() {
   loadingSync.value = true
   try {
-    syncTasks.value = (await listSyncTasks()) as any
+    syncTasks.value = (await listSyncTasks()).items
   } finally {
     loadingSync.value = false
   }
@@ -258,7 +282,7 @@ async function loadSync() {
 async function loadConsume() {
   loadingConsume.value = true
   try {
-    consumeTasks.value = (await listConsumeTasks()) as any
+    consumeTasks.value = (await listConsumeTasks()).items
   } finally {
     loadingConsume.value = false
   }
@@ -281,8 +305,8 @@ async function saveSync() {
   savingSync.value = true
   try {
     const { id, ...payload } = syncForm
-    const res: any = await updateSyncTask(id, payload)
-    ElMessage.success(res.message || '同步任务已更新')
+    const res = await updateSyncTask(id, payload)
+    reportSchedule(res, '同步任务已更新')
     syncEditVisible.value = false
     await loadSync()
   } finally {
@@ -291,26 +315,26 @@ async function saveSync() {
 }
 
 async function onToggleSync(row: SyncTask, v: boolean) {
-  const { ...payload } = {
+  const res = await updateSyncTask(row.id, {
     cron_expr: row.cron_expr, enabled: v ? 1 : 0, batch_size: row.batch_size,
     max_rows_per_run: row.max_rows_per_run, overlap_policy: row.overlap_policy,
     priority: row.priority,
-  }
-  await updateSyncTask(row.id, payload)
-  ElMessage.success(v ? '任务已启用' : '任务已停用')
+  })
+  reportSchedule(res, v ? '任务已启用' : '任务已停用')
   await loadSync()
 }
 
 async function onRunNow(row: SyncTask) {
-  const res: any = await runSyncNow(row.id)
-  ElMessage.success(res.message || '已触发同步执行')
+  const res = await runSyncNow(row.id)
+  ElMessage.success(`已创建执行批次 #${res.batch_id}，请到运行监控查看`)
 }
 
 async function onReloadScheduler() {
   reloading.value = true
   try {
-    const res: any = await reloadScheduler()
-    ElMessage.success(res.message || '调度器已重载')
+    const res = await reloadScheduler()
+    reportSchedule(res, '调度器已重载')
+    await loadSync()
   } finally {
     reloading.value = false
   }
@@ -330,8 +354,8 @@ async function saveConsume() {
   savingConsume.value = true
   try {
     const { id, ...payload } = consumeForm
-    const res: any = await updateConsumeTask(id, payload)
-    ElMessage.success(res.message || '消费任务已更新')
+    await updateConsumeTask(id, payload)
+    ElMessage.success('消费任务已更新（各服务 30s 内热加载）')
     consumeEditVisible.value = false
     await loadConsume()
   } finally {
@@ -349,8 +373,8 @@ async function onToggleConsume(row: ConsumeTask, v: boolean) {
 }
 
 async function onTriggerConsume(row: ConsumeTask) {
-  const res: any = await triggerConsumeTask(row.id)
-  ElMessage.success(res.message || '已请求触发')
+  await triggerConsumeTask(row.id)
+  ElMessage.success(`已请求触发 ${row.task_code}，等待 ${row.consumer_service} 认领执行`)
   await loadConsume()
 }
 

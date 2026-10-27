@@ -4,7 +4,7 @@
   ERROR            非 owner 服务对他域对象执行写操作（DML），且不在已知违规清单
   ERROR            未加库名限定的跨库引用：MySQL 没有 search_path，裸写他域表会直接
                    报表不存在（迁移前 PG 靠 search_path 兜底，这类写法当时是能跑的）
-  KNOWN-VIOLATION  约定文档 2.4 节列出的历史违规（整改后清单置空，转为 ERROR）
+  ERROR            已知违规清单里已过整改期限的条目（到期即硬失败，CI 变红）
   WARN             不在约定文档 3.1 白名单内的新增跨 schema 只读依赖（提醒评审）
 
 用法：python3 qa-tests/schema_check.py   （存在 ERROR 时退出码 1，可接入 CI）
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,7 +56,7 @@ ALLOWED_CROSS_READS = {
         "admin.t_admin_incident", "admin.t_admin_policy", "admin.t_admin_superv_plan",
         "admin.t_admin_superv_rec",
         "public.audit_log",    # 审计日志查询页（audit_service 只读）
-        "public.sys_config",   # V-2 待下线：配置读写统一走 uaca-pre
+        "public.sys_config",   # 配置查询页只读（写路径 V-2 已下线，写走 uaca-pre）
     },
     "quota": {
         "drg.t_drg_mr", "drg.t_drg_cn_catalog", "drg.t_drg_dept_dict", "drg.t_drg_perf_ind",
@@ -75,17 +76,14 @@ PUBLIC_READABLE = {
     "department", "institution",
 }
 
-# 已知违规（约定文档 2.4，整改后置空）：{(服务, schema.表): 说明}
+# 已知违规（约定文档 2.4）：{(服务, schema.表): (说明, 整改期限 YYYY-MM-DD)}
+# V-1/V-2 已于 2026-10-24 整改（写路由下线），清单置空；今后新增条目必须带期限，
+# 超过期限未整改 → ERROR（CI 直接变红），不再允许"永久 KNOWN"。
 # V-3（quota 目录导入器直写 drg 域表）已于 2026-09-23 整改：
 #   seed_catalogs.py 迁为 tools/seed_drg_catalogs.py 独立运维脚本，建表 DDL 归 bern-drg V3。
 # V-4（auth_service 复制簇直写 public.sys_user 登录态）已于 2026-09-23 整改：
 #   统一实现收敛至 packages/shared-python/ywjg_common/auth/，services/*/src 内不再有写点。
-KNOWN_VIOLATIONS = {
-    ("quota", "public.department"):
-        "V-1 quota 的 department 写路径待下线（保留 GET，写走 administration API）",
-    ("cooperation-main", "public.sys_config"):
-        "V-2 cooperation-main 的 sys_config 写路径待下线（配置修改走 uaca-pre）",
-}
+KNOWN_VIOLATIONS: dict[tuple[str, str], tuple[str, str]] = {}
 
 # 仅触发器可写的对象（任何服务的直接 DML 都违规）
 TRIGGER_ONLY = {"audit_log"}
@@ -209,10 +207,19 @@ def main() -> int:
                         else:
                             errors.append(f"[ERROR] {svc} -> {obj} : 直接 DML（仅允许触发器写入） @ {loc}")
                     elif owner != svc:
-                        msg = f"[KNOWN-VIOLATION] {svc} -> {obj} : 写操作，owner={owner} @ {loc} — {KNOWN_VIOLATIONS.get((svc, obj), '')}" \
-                            if (svc, obj) in KNOWN_VIOLATIONS else \
-                            f"[ERROR] {svc} -> {obj} : 写操作，owner={owner} @ {loc}"
-                        (knowns if (svc, obj) in KNOWN_VIOLATIONS else errors).append(msg)
+                        entry = KNOWN_VIOLATIONS.get((svc, obj))
+                        if not entry:
+                            errors.append(f"[ERROR] {svc} -> {obj} : 写操作，owner={owner} @ {loc}")
+                        else:
+                            reason, expires = entry
+                            if date.today() > date.fromisoformat(expires):
+                                errors.append(
+                                    f"[ERROR] {svc} -> {obj} : 已知违规已到期（整改期限 {expires}）"
+                                    f" @ {loc} — {reason}")
+                            else:
+                                knowns.append(
+                                    f"[KNOWN-VIOLATION] {svc} -> {obj} : 写操作，owner={owner}"
+                                    f" @ {loc} — {reason}（整改期限 {expires}）")
             for m in RE_READ.findall(src):
                 r = resolve(m, base_db)
                 if not r:
@@ -244,9 +251,9 @@ def main() -> int:
     print("-" * 78)
     print(f"结果：ERROR={len(errors)}  KNOWN-VIOLATION={len(knowns)}  WARN={len(warns)}")
     if errors:
-        print("退出码 1：存在未登记的违规写路径")
+        print("退出码 1：存在未登记或已到期的违规写路径")
         return 1
-    print("退出码 0：无未登记违规（KNOWN 项见约定 2.4 整改计划）")
+    print("退出码 0：无违规写路径（KNOWN 清单未过期项见上）")
     return 0
 
 

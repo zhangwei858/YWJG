@@ -4,14 +4,28 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
 from ...services import record_qc_service
 
 router = APIRouter(prefix="/record-qc")
+
+
+def _qc_date_or_raise(v: str) -> str:
+    """QUOTA-015：`t_quota_rec_qc.qc_date` 是 DATE NOT NULL，而请求体只声明了 str + 一句
+    "格式: YYYY-MM-DD" 描述。'2026-13-45' 这类值一路走到 INSERT，撞 MySQL 1292 冒成 500
+    并把数据库原文透出。在入参层按声明格式校验，非法直接 422。
+    """
+    try:
+        datetime.strptime(v, "%Y-%m-%d")
+    except ValueError:
+        raise ValueError("qc_date 格式必须为 YYYY-MM-DD") from None
+    return v
 
 
 class CaseCreate(BaseModel):
@@ -30,10 +44,16 @@ class CaseCreate(BaseModel):
     qc_person_id: int | None = None
     qc_date: str = Field(..., description="格式: YYYY-MM-DD")
 
+    @field_validator("qc_date")
+    @classmethod
+    def _check_qc_date(cls, v: str) -> str:
+        return _qc_date_or_raise(v)
+
 
 class CaseUpdate(BaseModel):
     """更新内涵质控任务请求体。"""
-    department_id: int | None = None
+    # QUOTA-012：department_id 与创建侧同约束（ge=1），否则 0/负数可以绕过存在性校验写进悬空归属
+    department_id: int | None = Field(None, ge=1)
     patient_name: str | None = None
     record_type: str | None = None
     qc_type: str | None = None
@@ -46,6 +66,11 @@ class CaseUpdate(BaseModel):
     defects: str | None = None
     qc_person_id: int | None = None
     qc_date: str | None = None
+
+    @field_validator("qc_date")
+    @classmethod
+    def _check_qc_date(cls, v: str | None) -> str | None:
+        return v if v is None else _qc_date_or_raise(v)
 
 
 @router.get("/stats")

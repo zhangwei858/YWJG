@@ -89,7 +89,7 @@
         <el-form-item label="单位" prop="unit">
           <el-input v-model="form.unit" placeholder="如：%、次、天" />
         </el-form-item>
-        <el-form-item label="导向">
+        <el-form-item label="导向" prop="direction">
           <el-select v-model="form.direction" placeholder="选择导向" style="width:100%">
             <el-option label="越高越好" value="越高越好" />
             <el-option label="越低越好" value="越低越好" />
@@ -161,6 +161,7 @@ const formRules = {
   metric_name: [{ required: true, message: '请输入指标名称', trigger: 'blur' }],
   category: [{ required: true, message: '请选择分类', trigger: 'change' }],
   unit: [{ required: true, message: '请输入单位', trigger: 'blur' }],
+  direction: [{ required: true, message: '请选择导向', trigger: 'change' }],
 }
 
 const dialogTitle = ref('')
@@ -211,14 +212,15 @@ function handleAdd() {
 function handleEdit(row: MetricConfig) {
   isEdit.value = true
   dialogTitle.value = '编辑指标'
+  // 三项都从列表 DTO 回填：以前 direction/description 恒置空，弹窗里看不到已配置的导向与说明
   Object.assign(form, {
     metric_code: row.metric_code,
     metric_name: row.metric_name,
     category: row.category,
     unit: row.unit,
-    direction: '',
-    description: '',
-    data_source: row.data_source,
+    direction: row.direction || '',
+    description: row.definition || '',
+    data_source: row.data_source || '',
   })
   dialogVisible.value = true
 }
@@ -244,6 +246,7 @@ async function handleSubmit() {
         unit: form.unit || undefined,
         direction: form.direction || undefined,
         description: form.description || undefined,
+        data_source: form.data_source || undefined,
       }
       await updateMetricConfig(form.metric_code, updateReq)
       ElMessage.success('更新成功')

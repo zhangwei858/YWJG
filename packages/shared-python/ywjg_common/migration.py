@@ -16,6 +16,10 @@
 
     await migration.run("quota", Path("db/migration"), baseline_version=1)
     # 登记 <=1 的版本为已应用，不实际执行；仅 >1 的版本正常执行
+    # SHR-020：登记前会自检该脚本 CREATE 的表/视图在目标库是否真的存在，
+    # 对着空库误设 MIGRATION_BASELINE 会直接拒绝启动，而不是留下
+    # "登记了却没建表"的静默漂移。确需跳过自检（如结构由外部工具维护）时
+    # 再显式设 MIGRATION_BASELINE_FORCE=1（或传 force=True），只降级为 WARNING。
 
 与 PostgreSQL 版的行为差异（MySQL 语义决定，不是缺陷）：
 - **DDL 在 MySQL 中隐式提交**，脚本无法整体回滚；失败即中断启动，人工修复后重跑
@@ -25,6 +29,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -41,12 +46,16 @@ from .sqlbind import literal
 logger = logging.getLogger(__name__)
 
 # 全局迁移锁：跨服务串行（MySQL GET_LOCK 为会话级锁，连接断开自动释放）
+# 六个服务并发冷启动时，单次 60s 等待不够（V1/V2 合计约 700KB SQL、151 个触发器），
+# 默认放宽到 300s，并允许 MIGRATION_LOCK_TIMEOUT / _RETRIES / _BACKOFF 覆盖。
 _LOCK_NAME = "ywjg_migration"
-_LOCK_TIMEOUT = 60
+_LOCK_TIMEOUT_DEFAULT = 300
+_LOCK_RETRIES_DEFAULT = 3
+_LOCK_BACKOFF_DEFAULT = 5.0
 
 _FILE_PATTERN = re.compile(r"^V(\d+)__(.+)\.sql$", re.IGNORECASE)
 # 客户端指令：DELIMITER 变更（Runner 自己切分，服务端不认这条）
-_DELIM_RE = re.compile("[ \t]*DELIMITER[ \t]+(\S+)[ \t]*(?:\r?\n|$)", re.IGNORECASE)
+_DELIM_RE = re.compile(r"[ \t]*DELIMITER[ \t]+(\S+)[ \t]*(?:\r?\n|$)", re.IGNORECASE)
 _META_DB = "public"
 
 
@@ -67,6 +76,73 @@ def baseline_from_env(var: str = "MIGRATION_BASELINE") -> int | None:
     if not raw.strip().isdigit():
         raise MigrationError(f"环境变量 {var} 必须是整数（如 1），当前值：{raw!r}")
     return int(raw)
+
+
+_TRUE_VALUES = ("1", "true", "yes", "on")
+
+
+def baseline_force_from_env(var: str = "MIGRATION_BASELINE_FORCE") -> bool:
+    """baseline 存在性自检的显式豁免开关（与 baseline_from_env 同族，禁止裸读环境变量）。
+
+    默认 False：自检不通过即拒绝启动。只有当结构确实由外部工具（DTS/手工 DDL）维护、
+    自检口径覆盖不到时，才设 MIGRATION_BASELINE_FORCE=1 把它降级为 WARNING。
+    """
+    return (os.getenv(var) or "").strip().lower() in _TRUE_VALUES
+
+
+def _positive_from_env(var: str, default: float, cast=float) -> float:
+    raw = os.getenv(var)
+    if raw is None or not raw.strip():
+        return default
+    text = raw.strip()
+    try:
+        value = cast(text)
+    except ValueError:
+        # int("1.5") 也会落到这里：宁可启动失败，也不把半个配置带进锁逻辑
+        raise MigrationError(f"环境变量 {var} 必须是正数，当前值：{raw!r}") from None
+    if value <= 0:
+        raise MigrationError(f"环境变量 {var} 必须是正数，当前值：{raw!r}")
+    return value
+
+
+def lock_config() -> tuple[int, int, float]:
+    """迁移锁配置：(等待秒数, 重试次数, 退避秒数)。
+
+    默认 300s × 3 次（总量足以覆盖六服务串行冷启动）；可用
+    MIGRATION_LOCK_TIMEOUT / MIGRATION_LOCK_RETRIES / MIGRATION_LOCK_BACKOFF 覆盖。
+    """
+    return (
+        int(_positive_from_env("MIGRATION_LOCK_TIMEOUT", _LOCK_TIMEOUT_DEFAULT, int)),
+        int(_positive_from_env("MIGRATION_LOCK_RETRIES", _LOCK_RETRIES_DEFAULT, int)),
+        _positive_from_env("MIGRATION_LOCK_BACKOFF", _LOCK_BACKOFF_DEFAULT, float),
+    )
+
+
+async def acquire_lock(conn) -> None:
+    """获取全局迁移锁；等待超时按退避重试，全部失败才终止启动。"""
+    timeout, retries, backoff = lock_config()
+    last = ""
+    for attempt in range(1, retries + 1):
+        rows = await _execute(
+            conn, f"SELECT GET_LOCK('{_LOCK_NAME}', {timeout}) AS ok", fetch=True)
+        # SHR-034：GET_LOCK 可能返回 NULL（连接被 kill/异常），直接 int(None) 会
+        # 抛 TypeError 且绕过 MigrationError 的"启动失败"语义
+        if not rows:
+            last = "锁查询无结果，检查数据库连接"
+        else:
+            locked = list(rows[0].values())[0]
+            if locked is None:
+                last = "GET_LOCK 返回 NULL（连接异常或被中断）"
+            elif int(locked) == 1:
+                return
+            else:
+                last = f"等待 {timeout}s 超时"
+        if attempt < retries:
+            logger.warning("未取得迁移锁 %s（第 %d/%d 次：%s），%.0fs 后重试",
+                           _LOCK_NAME, attempt, retries, last, backoff)
+            await asyncio.sleep(backoff)
+    raise MigrationError(
+        f"未取得迁移锁 {_LOCK_NAME}（已重试 {retries} 次，最后一次：{last}）")
 
 
 def _history_table(service: str) -> str:
@@ -102,6 +178,58 @@ def discover(sql_dir: Path) -> list[tuple[int, str, Path]]:
 
 def _checksum(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# --------------------------------------------------------------------------- baseline 自检
+_USE_RE = re.compile(r"^\s*USE\s+`?([A-Za-z0-9_]+)`?", re.IGNORECASE)
+_CREATE_OBJ_RE = re.compile(
+    r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMPORARY\s+)?(?:TABLE|VIEW)\s+"
+    r"(?:IF\s+NOT\s+EXISTS\s+)?"
+    r"`?([A-Za-z0-9_]+)`?(?:\s*\.\s*`?([A-Za-z0-9_]+)`?)?",
+    re.IGNORECASE,
+)
+
+
+def _created_objects(text: str, default_schema: str = _META_DB) -> list[tuple[str, str]]:
+    """从脚本正文提取它应当建出的表/视图，返回 [(schema, name)]（按出现顺序去重）。
+
+    SHR-020：baseline 登记只写历史表、不动结构，一旦对着空库误设
+    MIGRATION_BASELINE，就会留下"登记了却没建表"的静默漂移。自检需要一个
+    与执行侧同源的口径，所以直接复用 split_mysql_script 的切分结果（同一套
+    引号/注释/DELIMITER 规则），再按 USE 语句跟踪当前库来还原非限定表名。
+    """
+    schema = default_schema
+    seen: set[tuple[str, str]] = set()
+    out: list[tuple[str, str]] = []
+    for stmt in split_mysql_script(text):
+        m = _USE_RE.match(stmt)
+        if m:
+            schema = m.group(1)
+            continue
+        m = _CREATE_OBJ_RE.match(stmt)
+        if not m:
+            continue
+        first, second = m.group(1), m.group(2)
+        obj = (first, second) if second else (schema, first)
+        if obj not in seen:
+            seen.add(obj)
+            out.append(obj)
+    return out
+
+
+async def _missing_objects(conn, objects: list[tuple[str, str]]) -> list[str]:
+    """查 information_schema，返回库中实际不存在的 `库`.`表` 清单。"""
+    if not objects:
+        return []
+    pairs = ", ".join(f"({literal(s)}, {literal(t)})" for s, t in objects)
+    rows = await _execute(
+        conn,
+        "SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES "
+        f"WHERE (TABLE_SCHEMA, TABLE_NAME) IN ({pairs})",
+        fetch=True,
+    )
+    found = {(r["TABLE_SCHEMA"], r["TABLE_NAME"]) for r in rows}
+    return [f"`{s}`.`{t}`" for s, t in objects if (s, t) not in found]
 
 
 # --------------------------------------------------------------------------- 脚本切分
@@ -184,10 +312,12 @@ def _skip_quoted(s: str, i: int) -> int:
 
 # --------------------------------------------------------------------------- 执行
 async def run(service: str, sql_dir: Path | str,
-              baseline_version: int | None = None) -> list[int]:
+              baseline_version: int | None = None,
+              force: bool = False) -> list[int]:
     """执行迁移，返回本次实际应用的版本号列表。
 
     baseline_version：已有环境首次接入时，<= 该版本只登记不执行。
+    force：baseline 自检不通过时仍放行（默认 False，拒绝启动）。
     """
     sql_dir = Path(sql_dir)
     migrations = discover(sql_dir)
@@ -200,21 +330,9 @@ async def run(service: str, sql_dir: Path | str,
     )
     try:
         await _ensure_domains(conn, settings.db_domains)
-        rows = await _execute(
-            conn, f"SELECT GET_LOCK('{_LOCK_NAME}', {int(_LOCK_TIMEOUT)}) AS ok", fetch=True)
-        # SHR-034：GET_LOCK 可能返回 NULL（连接被 kill/异常），直接 int(None) 会
-        # 抛 TypeError 且绕过 MigrationError 的"启动失败"语义
-        if not rows:
-            raise MigrationError(
-                f"未取得迁移锁 {_LOCK_NAME}（锁查询无结果，检查数据库连接）")
-        locked = list(rows[0].values())[0]
-        if locked is None:
-            raise MigrationError(
-                f"未取得迁移锁 {_LOCK_NAME}：GET_LOCK 返回 NULL（连接异常或被中断）")
-        if int(locked) != 1:
-            raise MigrationError(f"未取得迁移锁 {_LOCK_NAME}（超时 {_LOCK_TIMEOUT}s）")
+        await acquire_lock(conn)
         try:
-            return await _run_locked(conn, service, migrations, baseline_version)
+            return await _run_locked(conn, service, migrations, baseline_version, force)
         finally:
             await _execute(conn, f"SELECT RELEASE_LOCK('{_LOCK_NAME}')")
     finally:
@@ -244,6 +362,7 @@ async def _run_locked(
     service: str,
     migrations: list[tuple[int, str, Path]],
     baseline_version: int | None,
+    force: bool = False,
 ) -> list[int]:
     table = _history_table(service)
     await _execute(conn, f"""
@@ -276,12 +395,27 @@ async def _run_locked(
         if version in applied_map:
             continue
         if baseline_version is not None and version <= baseline_version:
+            # SHR-020：登记前自检"该脚本声称建出的对象是否真在库里"。
+            # 对着空库误设 MIGRATION_BASELINE 时，只 INSERT 历史表会让后续所有
+            # 版本永久静默跳过（version in applied_map），结构缺失要到运行期才炸。
+            objects = _created_objects(text)
+            missing = await _missing_objects(conn, objects)
+            if missing:
+                detail = f"[{service}] baseline 自检失败：V{version}__{desc} 登记的脚本中，" \
+                         f"下列对象在库中并不存在：{', '.join(missing[:12])}" \
+                         + ("…" if len(missing) > 12 else "")
+                if not force:
+                    raise MigrationError(
+                        f"{detail}（该环境并非'结构已存在'，请勿设 MIGRATION_BASELINE；"
+                        "确需跳过自检时设 MIGRATION_BASELINE_FORCE=1）")
+                logger.warning("%s —— 已由 MIGRATION_BASELINE_FORCE 显式豁免", detail)
             await _execute(
                 conn,
                 f"INSERT INTO {table} (version, description, checksum, execution_ms) "
                 f"VALUES ({int(version)}, {_quote(desc)}, {_quote(checksum)}, NULL)",
             )
-            logger.info("[%s] baseline 登记 V%d__%s（不执行）", service, version, desc)
+            logger.info("[%s] baseline 登记 V%d__%s（不执行，存在性自检 %d 个对象通过）",
+                        service, version, desc, len(objects))
             continue
 
         started = time.monotonic()

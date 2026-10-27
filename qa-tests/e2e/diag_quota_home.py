@@ -1,6 +1,14 @@
 """T1 复测：quota 首页瞬时网络错误确认（一次性诊断脚本）"""
 import json
+import os
+import sys
+
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 BASE = "http://localhost:3003"
 LOGIN = "http://localhost:8003/api/v1/quota/auth/login"
@@ -15,7 +23,7 @@ with sync_playwright() as p:
     # API 登录拿 token
     import urllib.request
     req = urllib.request.Request(LOGIN, method="POST",
-        data=json.dumps({"username": "user_admin", "password": "Admin@2026!"}).encode(),
+        data=json.dumps({"username": QA_USER, "password": QA_PASS}).encode(),
         headers={"Content-Type": "application/json"})
     body = json.load(urllib.request.urlopen(req, timeout=10))
     data = body.get("data", body)

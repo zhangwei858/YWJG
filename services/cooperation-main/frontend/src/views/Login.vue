@@ -42,21 +42,9 @@
           <p class="card-subtitle">请输入您的账号信息继续</p>
         </div>
 
-        <!-- 登录方式切换 -->
-        <div class="login-tabs">
-          <button
-            v-for="tab in tabs" :key="tab.key"
-            class="tab-btn"
-            :class="{ active: activeTab === tab.key }"
-            @click="activeTab = tab.key"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-
-        <!-- 账号密码表单 -->
+        <!-- 账号密码表单（CM-025：APP 扫码登录无对应后端接口，且二维码由公网第三方服务生成、
+             内含院内域名——死功能连同外链一并移除，登录入口只保留账号密码） -->
         <el-form
-          v-if="activeTab === 'account'"
           ref="formRef"
           :model="form"
           :rules="rules"
@@ -94,18 +82,6 @@
           </el-button>
         </el-form>
 
-        <!-- APP 扫码登录 -->
-        <div v-else class="qr-panel">
-          <div class="qr-frame">
-            <img
-              src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://hospital.medical-supervision.cn/app-login"
-              alt="扫码登录二维码"
-              class="qr-img"
-            />
-          </div>
-          <p class="qr-tip-text">请使用 APP 扫描二维码登录</p>
-        </div>
-
         <div class="demo-hint">
           <el-alert
             title="演示环境请使用管理员账号登录（详见项目文档）"
@@ -134,12 +110,6 @@ import { useAuthStore } from '@/stores/auth'
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
-
-const activeTab = ref('account')
-const tabs = [
-  { key: 'account', label: '账号登录' },
-  { key: 'app',     label: 'APP 扫码' },
-]
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
@@ -246,27 +216,8 @@ async function handleLogin() {
 .card-title { font-size: 22px; font-weight: 700; color: var(--text-primary); margin: 0 0 4px; }
 .card-subtitle { font-size: 13px; color: var(--text-muted); margin: 0; }
 
-/* 登录方式 tab */
-.login-tabs { display: flex; background: var(--bg-page); border-radius: var(--radius-md); padding: 3px; margin-bottom: 24px; }
-.tab-btn {
-  flex: 1; padding: 8px 0; border: none; border-radius: 8px;
-  background: transparent; font-size: 13px; font-weight: 500;
-  color: var(--text-secondary); cursor: pointer; transition: all .15s;
-}
-.tab-btn.active { background: var(--bg-card); color: var(--primary); box-shadow: var(--shadow-sm); font-weight: 600; }
-.tab-btn:hover:not(.active) { color: var(--text-primary); }
-
 .login-form { flex: 1; }
 .login-btn { margin-top: 8px; height: 44px; font-size: 15px; font-weight: 600; border-radius: var(--radius-md); }
-
-/* 扫码 */
-.qr-panel { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px 0; }
-.qr-frame {
-  padding: 10px; background: #fff; border-radius: var(--radius-md);
-  border: 1px solid var(--border-color); box-shadow: var(--shadow-sm);
-}
-.qr-img { width: 180px; height: 180px; display: block; }
-.qr-tip-text { font-size: 12px; color: var(--text-muted); }
 
 .demo-hint { margin-top: 20px; }
 .hint-alert :deep(.el-alert__title) { font-size: 12px; color: var(--text-secondary); }

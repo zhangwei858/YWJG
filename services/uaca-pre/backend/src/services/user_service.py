@@ -9,7 +9,8 @@
 - UACA-030 [P2] PUT /users/{id}/password 仅允许改自己的密码
 - UACA-031 [P2] 重置密码解锁（login_fail_count=0 / locked_until=NULL）并重置过期时间
 - UACA-012 [P1] 改密/重置写入 password_expired_at（90 天）
-- UACA-018 [P2] 写库前补写 @app_ip/@app_user_agent/@app_role 审计会话变量
+- UACA-018 [P2] 审计 IP/UA/角色：写库时由 set_user_context 从共享请求中间件的
+  contextvars 取，本文件不再单独补写会话变量
 """
 from __future__ import annotations
 
@@ -17,13 +18,13 @@ import logging
 import re
 from typing import Any, Optional
 
-from ..core.audit_context import apply_audit_session
 from ..core.exceptions import ConflictError, NotFoundError, PermissionError_, ValidationError
 from ..core.security import get_aes, hash_password, verify_password
 from ..database import db
 from ..redis_client import redis_client
 from ..schemas.login import UserInfo
 from ..schemas.user import UserCreate, UserOut, UserUpdate
+from ywjg_common.sqlbind import LIKE_ESCAPE_SQL, like_contains
 
 logger = logging.getLogger(__name__)
 
@@ -189,8 +190,11 @@ async def list_users(
         args.append(view_org_id)
         idx += 1
     if keyword:
-        where.append(f"(u.username LIKE ${idx} OR u.real_name LIKE ${idx})")
-        args.append(f"%{keyword}%")
+        # CM-023 同类：转义关键词里的 %/_，避免 "keyword=%" 变成全表返回
+        where.append(
+            f"(u.username LIKE ${idx}{LIKE_ESCAPE_SQL} OR u.real_name LIKE ${idx}{LIKE_ESCAPE_SQL})"
+        )
+        args.append(like_contains(keyword))
         idx += 1
     if role_id:
         where.append(f"u.role_id = ${idx}")
@@ -257,11 +261,18 @@ async def _validate_role_and_dept(role_id: int, dept_id: Optional[int]) -> None:
 async def create_user(req: UserCreate, operator) -> UserOut:
     """UACA-028 顺带修复：创建用户 org_id 缺省继承操作人机构。"""
     _validate_contact_info(req)
-    exists = await db.fetchval(
-        "SELECT id FROM sys_user WHERE username = $1 AND is_deleted = 0",
+    # UACA-005：库侧 uk_sys_user_username_active 只建在 username 上（不含 is_deleted），
+    # 软删除行永久占位。查重必须与库约束同口径，否则同名重建会穿过应用层查重、
+    # 撞 1062 冒成 500
+    existing = await db.fetchrow(
+        "SELECT id, is_deleted FROM sys_user WHERE username = $1",
         req.username,
     )
-    if exists:
+    if existing:
+        if existing["is_deleted"]:
+            raise ConflictError(
+                f"用户名 {req.username} 已被历史（已删除）账号占用，不可重复使用"
+            )
         raise ConflictError(f"用户名已存在: {req.username}")
 
     await _validate_role_and_dept(req.role_id, req.dept_id)
@@ -286,7 +297,6 @@ async def create_user(req: UserCreate, operator) -> UserOut:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, getattr(operator, "role_name", None))
         new_id = await conn.insert(
             """
             INSERT INTO sys_user (
@@ -370,7 +380,6 @@ async def update_user(user_id: int, req: UserUpdate, operator) -> UserOut:
     )
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(sql, *args)
     if result == "UPDATE 0":
         raise NotFoundError("用户不存在")
@@ -397,7 +406,6 @@ async def change_password(user_id: int, old_password: str, new_password: str, op
     new_hash = hash_password(new_password)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         await conn.execute(
             """
             UPDATE sys_user SET password_hash = $1,
@@ -423,7 +431,6 @@ async def reset_password(user_id: int, new_password: str, operator) -> UserOut:
     new_hash = hash_password(new_password)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(
             """
             UPDATE sys_user SET password_hash = $1,
@@ -456,7 +463,6 @@ async def change_user_status(user_id: int, status: int, operator) -> None:
         await _assert_not_last_admin(user_id, "禁用该管理员")
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(
             """
             UPDATE sys_user SET status = $2, updated_at = NOW(), updated_by = $3
@@ -480,7 +486,6 @@ async def delete_user(user_id: int, operator) -> None:
         await _assert_not_last_admin(user_id, "删除该管理员")
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
-        await apply_audit_session(conn, operator.role_name)
         result = await conn.execute(
             """
             UPDATE sys_user SET is_deleted = 1, updated_at = NOW(), updated_by = $2

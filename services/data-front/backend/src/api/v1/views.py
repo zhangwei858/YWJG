@@ -8,9 +8,10 @@ TEMP 方案声明（用户 2026-08-18 确认为临时实现，后续必须重构
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from ...core.dependencies import CurrentUser, require_permission
@@ -18,6 +19,7 @@ from ...core.exceptions import NotFoundError, ValidationError, success
 from ...database import db
 from ...engine import source_adapter as adapter
 from ...engine.sync_runner import PG_IDENT_RE, test_view_preview
+from ...engine.value_ops import SUPPORTED_TRANSFORMS, ValueOpError, validate_transform
 from ...sql import connections as conn_sql
 from ...sql import views as view_sql
 from ywjg_common.security import get_aes
@@ -28,8 +30,16 @@ _SYNC_MODES = ("incremental", "full", "group_refresh", "file_import")
 # 允许界面设置的状态机流转
 _STATUSES = ("draft", "mapping", "tested", "live", "paused", "error")
 
+# DF-001：两套标识符命名空间。source_object / uniq_field / relation_field / watermark_field
+# 是**源库**对象与字段名，HIS 数据字典就是大写（种子 23 条全大写），必须走源端白名单；
+# target_column / target_table 是本地 ods 表列，建表即小写，走小写白名单。
+# 改前一处 `^[a-z_]…` 两用，PUT 回传种子值必 422、generate-ddl 必 422、同步必败。
+_SRC_FIELDS = ("source_object", "uniq_field", "relation_field", "watermark_field")
+_SRC_IDENT_RE = adapter.IDENT_RE
+
 
 def _safe_ident(v: str | None, field: str, required: bool = False) -> str | None:
+    """目标侧标识符（ods 表名/列名，小写）。"""
     if v is None or v == "":
         if required:
             raise ValidationError(f"{field} 不能为空")
@@ -37,6 +47,50 @@ def _safe_ident(v: str | None, field: str, required: bool = False) -> str | None
     if not PG_IDENT_RE.match(v):
         raise ValidationError(f"{field} 非法: {v!r}")
     return v
+
+
+def _safe_src_ident(v: str | None, field: str, required: bool = False) -> str | None:
+    """源侧标识符（源表名/源字段名，大小写均可，仍只允许单段标识符）。"""
+    if v is None or v == "":
+        if required:
+            raise ValidationError(f"{field} 不能为空")
+        return None
+    if not _SRC_IDENT_RE.match(v):
+        raise ValidationError(f"{field} 非法: {v!r}")
+    return v
+
+
+def _src_key_in_maps(value: str | None, mapped: list[str], field: str,
+                     target_table: str) -> str | None:
+    """源侧键字段必须已在映射里（DF-024：改前可以填一个没映射的列，运行期才炸）。"""
+    if not value:
+        return None
+    low = {m.lower() for m in mapped}
+    if value.lower() not in low:
+        raise ValidationError(
+            f"{field}={value!r} 未出现在字段映射的源字段清单里，"
+            f"无法定位 {target_table} 的目标列（请先保存映射或修正 {field}）")
+    return value
+
+
+def _validate_view_state(state: dict, mapped: list[str]) -> None:
+    """按同步模式校验配置完整性（DF-024：模式要求的键字段必须存在且已映射）。"""
+    mode = state["sync_mode"]
+    if mode == "incremental" and not state["watermark_field"]:
+        raise ValidationError("增量模式（incremental）必须配置水位字段 watermark_field")
+    if mode in ("full", "file_import") and not state["uniq_field"]:
+        raise ValidationError(f"{mode} 模式必须配置唯一键字段 uniq_field（撤销/去重判定靠它）")
+    if mode == "group_refresh" and not state["relation_field"]:
+        raise ValidationError("整组刷新模式（group_refresh）必须配置关系字段 relation_field")
+    if not mapped:
+        return  # 尚未配置映射（draft 期允许），运行期由引擎按同一口径拒绝
+    if mode == "incremental":
+        _src_key_in_maps(state["watermark_field"], mapped, "watermark_field", state["target_table"])
+        _src_key_in_maps(state["uniq_field"], mapped, "uniq_field", state["target_table"])
+    elif mode in ("full", "file_import"):
+        _src_key_in_maps(state["uniq_field"], mapped, "uniq_field", state["target_table"])
+    elif mode == "group_refresh":
+        _src_key_in_maps(state["relation_field"], mapped, "relation_field", state["target_table"])
 
 
 class ViewUpdateIn(BaseModel):
@@ -65,9 +119,16 @@ class FieldMapIn(BaseModel):
 @router.get("")
 async def list_views(
     status: str | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(200, ge=1, le=500),
     _: CurrentUser = Depends(require_permission("df:monitor:read")),
 ):
-    return success(data=[dict(r) for r in await view_sql.list_views(db, status)])
+    total = await view_sql.count_views(db, status)
+    rows = await view_sql.list_views(db, status, offset=(page - 1) * page_size, limit=page_size)
+    return success(data={
+        "total": total, "page": page, "page_size": page_size,
+        "items": [dict(r) for r in rows],
+    })
 
 
 @router.get("/{view_id}")
@@ -89,23 +150,28 @@ async def update_view(
     body: ViewUpdateIn,
     _: CurrentUser = Depends(require_permission("df:view:write")),
 ):
-    if await view_sql.get_view(db, view_id) is None:
+    v = await view_sql.get_view(db, view_id)
+    if v is None:
         raise NotFoundError("视图不存在")
-    if body.sync_mode and body.sync_mode not in _SYNC_MODES:
+    # DF-004：只更新显式提交的字段。改前未传即回落到 `""`/`incremental`/`draft`，
+    # 界面上"只改备注"的一次 PUT 会把水位字段和状态机一起抹掉。
+    changes = body.model_dump(exclude_unset=True)
+    if not changes:
+        return success(message="无字段变更")
+    if "sync_mode" in changes and changes["sync_mode"] not in _SYNC_MODES:
         raise ValidationError(f"sync_mode 仅支持 {_SYNC_MODES}")
-    if body.status and body.status not in _STATUSES:
+    if "status" in changes and changes["status"] not in _STATUSES:
         raise ValidationError(f"status 仅支持 {_STATUSES}")
-    await view_sql.update_view(
-        db, view_id=view_id,
-        source_conn_id=body.source_conn_id,
-        source_object=_safe_ident(body.source_object, "source_object") or "",
-        sync_mode=body.sync_mode or "incremental",
-        uniq_field=_safe_ident(body.uniq_field, "uniq_field"),
-        relation_field=_safe_ident(body.relation_field, "relation_field"),
-        watermark_field=_safe_ident(body.watermark_field, "watermark_field"),
-        status=body.status or "draft",
-        remark=body.remark,
-    )
+    for f in _SRC_FIELDS:
+        if f in changes:
+            changes[f] = _safe_src_ident(changes[f], f)
+    if "source_conn_id" in changes and changes["source_conn_id"] is not None:
+        if await conn_sql.get_connection(db, changes["source_conn_id"]) is None:
+            raise ValidationError(f"源连接不存在: {changes['source_conn_id']}")
+    state = {**dict(v), **{k: val for k, val in changes.items() if k in v}}
+    mapped = [m["source_field"] for m in await view_sql.list_field_maps(db, view_id)]
+    _validate_view_state(state, mapped)
+    await view_sql.update_view(db, view_id=view_id, **changes)
     return success(message="视图配置已更新")
 
 
@@ -125,7 +191,13 @@ async def discover_fields(
     view_id: int,
     _: CurrentUser = Depends(require_permission("df:view:write")),
 ):
-    """源库元数据发现 → 同名直通生成映射（TEMP 方案，见文件头声明）。"""
+    """源库元数据发现 → 增量补齐同名直通映射（TEMP 方案，见文件头声明）。
+
+    DF-014 改前两件事：① 全量 replace_field_maps，人工改过的目标列/transform/pk_yn
+    被一键抹掉；② 直通时把源字段名小写当目标列，不校验该列是否真的存在于 ods 表。
+    现只补"尚未映射的源字段"，已有映射原样保留，并且整份映射集走与人工保存
+    同一套 `_validate_field_maps`（原先人工路径有校验、自动发现没有，同一张表两套口径）。
+    """
     v = await view_sql.get_view(db, view_id)
     if v is None:
         raise NotFoundError("视图不存在")
@@ -133,10 +205,41 @@ async def discover_fields(
         raise ValidationError("请先为视图指定源连接")
     cfg = await _decrypted_cfg(v["source_conn_id"])
     fields = await asyncio.to_thread(adapter.discover, cfg, v["source_object"])
-    # 同名直通：源字段名 → 同名小写目标列；源类型原样登记
+    existing = [dict(m) for m in await view_sql.list_field_maps(db, view_id)]
+    mapped_src = {m["source_field"].lower() for m in existing}
+    real_cols = {r["column_name"] for r in await view_sql.table_columns(db, v["target_table"])}
+
+    merged = [
+        FieldMapIn(seq=m["seq"], source_field=m["source_field"],
+                   source_type_raw=m["source_type_raw"], target_column=m["target_column"],
+                   target_type=m["target_type"], transform_type=m["transform_type"],
+                   required_yn=m["required_yn"], pk_yn=m["pk_yn"], remark=m["remark"])
+        for m in existing
+    ]
+    added: list[str] = []
+    skipped: list[dict[str, str]] = []
+    seq = max((m.seq for m in merged), default=0)
+    for f in fields:
+        if f["name"].lower() in mapped_src:
+            continue
+        target_col = f["name"].lower()
+        if not PG_IDENT_RE.match(target_col):
+            skipped.append({"source_field": f["name"], "reason": f"同名目标列 {target_col} 非法，需人工命名"})
+            continue
+        if real_cols and target_col not in real_cols:
+            skipped.append({"source_field": f["name"],
+                            "reason": f"目标列 {target_col} 不存在于 {v['target_table']}"})
+            continue
+        seq += 1
+        merged.append(FieldMapIn(seq=seq, source_field=f["name"], source_type_raw=f["type"],
+                                 target_column=target_col))
+        added.append(f["name"])
+
+    await _validate_field_maps(merged, v)
     rows = [
-        (i + 1, f["name"], f["type"], f["name"], None, "direct", 0, 0, None)
-        for i, f in enumerate(fields)
+        (m.seq, m.source_field, m.source_type_raw, m.target_column, m.target_type,
+         m.transform_type, m.required_yn, m.pk_yn, m.remark)
+        for m in merged
     ]
     async with db.transaction() as conn:
         await view_sql.replace_field_maps(conn, view_def_id=view_id, rows=rows)
@@ -148,8 +251,13 @@ async def discover_fields(
                 watermark_field=v["watermark_field"], status="mapping",
                 remark=v["remark"],
             )
-    return success(data={"fields": fields, "mapped": len(rows)},
-                   message=f"已按同名直通生成 {len(rows)} 列映射（TEMP）")
+    return success(
+        data={"fields": fields, "mapped": len(rows), "added": added, "kept": len(existing),
+              "skipped": skipped},
+        message=(f"发现 {len(fields)} 列：新增直通 {len(added)} 列、"
+                 f"保留人工映射 {len(existing)} 列"
+                 + (f"，{len(skipped)} 列需人工处理" if skipped else "")),
+    )
 
 
 @router.get("/{view_id}/fields")
@@ -165,10 +273,10 @@ async def replace_fields(
     maps: list[FieldMapIn],
     _: CurrentUser = Depends(require_permission("df:view:write")),
 ):
-    if await view_sql.get_view(db, view_id) is None:
+    v = await view_sql.get_view(db, view_id)
+    if v is None:
         raise NotFoundError("视图不存在")
-    for m in maps:
-        _safe_ident(m.target_column, "target_column", required=True)
+    await _validate_field_maps(maps, v)
     rows = [
         (m.seq, m.source_field, m.source_type_raw, m.target_column, m.target_type,
          m.transform_type, m.required_yn, m.pk_yn, m.remark)
@@ -179,10 +287,45 @@ async def replace_fields(
     return success(message=f"已保存 {len(rows)} 列映射")
 
 
+async def _validate_field_maps(maps: list[FieldMapIn], v: dict) -> None:
+    """映射集合校验（DF-024 + DF-017）。
+
+    改前只逐列跑一次小写正则，于是目标列重复、源字段重复、映射了 ods 表里不存在的列、
+    transform 写了引擎不实现的值，全部要到跑批时才炸（或干脆静默按 direct 处理）。
+    """
+    real_cols = {r["column_name"] for r in await view_sql.table_columns(db, v["target_table"])}
+    seen_target: dict[str, str] = {}
+    seen_src: dict[str, str] = {}
+    for m in maps:
+        _safe_src_ident(m.source_field, "source_field", required=True)
+        _safe_ident(m.target_column, "target_column", required=True)
+        if m.source_field.lower() in seen_src:
+            raise ValidationError(
+                f"源字段重复映射: {m.source_field}（{seen_src[m.source_field.lower()]} → "
+                f"{m.target_column}）——同名源字段映射两次会让引擎无法定位取值")
+        seen_src[m.source_field.lower()] = m.target_column
+        if m.target_column in seen_target:
+            raise ValidationError(
+                f"目标列重复: {m.target_column}（源 {seen_target[m.target_column]} 与 {m.source_field}）"
+                "——两个源字段写同一列，后写的会覆盖前者")
+        seen_target[m.target_column] = m.source_field
+        if real_cols and m.target_column not in real_cols:
+            raise ValidationError(
+                f"目标列 {m.target_column} 不存在于 {v['target_table']}（请先生成/落表，再保存映射）")
+        try:
+            validate_transform(m.transform_type)
+        except ValueOpError as exc:
+            raise ValidationError(f"{m.target_column}: {exc}") from exc
+        if m.required_yn not in (0, 1) or m.pk_yn not in (0, 1):
+            raise ValidationError(f"{m.target_column}: required_yn/pk_yn 仅支持 0/1")
+    mapped = [m.source_field for m in maps]
+    _validate_view_state({**v, "sync_mode": v["sync_mode"]}, mapped)
+
+
 @router.post("/{view_id}/preview-run")
 async def preview_run(
     view_id: int,
-    limit: int = 100,
+    limit: int = Query(100, ge=1, le=500),
     _: CurrentUser = Depends(require_permission("df:view:write")),
 ):
     """试跑：拉取源前 N 行 + 空值率（只读不写）。"""
@@ -192,7 +335,7 @@ async def preview_run(
     if v["source_conn_id"] is None:
         raise ValidationError("请先为视图指定源连接")
     cfg = await _decrypted_cfg(v["source_conn_id"])
-    data = await test_view_preview(cfg, v["source_object"], limit=min(limit, 500))
+    data = await test_view_preview(cfg, v["source_object"], limit=limit)
     return success(data=data)
 
 
@@ -226,25 +369,84 @@ async def generate_ddl(
              _to_mysql_type(m["source_type_raw"])) for m in maps]
     for col, mysql_t in cols:
         lines.append(f"  `{col}` {mysql_t} NULL,")
-    uniq = _safe_ident(v["uniq_field"], "uniq_field")
+    # DF-033：唯一键口径按"ods 表真实唯一键 > 映射里 pk_yn 标记 > uniq_field 直通列"取，
+    # 改前只认单一 uniq_field，与种子表（如 ods_dip_case 的 org_id,bah,jzh）永远不一致。
+    real_key = await view_sql.first_unique_key(db, v["target_table"])
+    pk_cols = [m["target_column"] for m in maps if m["pk_yn"]]
+    uniq = _safe_src_ident(v["uniq_field"], "uniq_field")
+    uniq_col = None
     if uniq:
-        # MySQL 不允许整列 TEXT 进索引：唯一键成员为 TEXT 时按 191 字符前缀建（utf8mb4 767 字节安全）
-        key = f"`{uniq}`(191)" if any(c == uniq and t == "TEXT" for c, t in cols) else f"`{uniq}`"
-        lines.append(f"  UNIQUE KEY (`org_id`, {key})")
+        by_src = {m["source_field"].lower(): m["target_column"] for m in maps}
+        uniq_col = by_src.get(uniq.lower())
+    if real_key:
+        key_cols, key_source = real_key, "ods 表现有唯一键"
+    elif pk_cols:
+        key_cols, key_source = pk_cols, "字段映射中 pk_yn 标记"
+    elif uniq_col:
+        key_cols, key_source = [uniq_col], "uniq_field 映射出的目标列"
+    elif uniq:
+        raise ValidationError(
+            f"uniq_field={uniq!r} 未配置字段映射，无法生成唯一键（请先在映射里登记该源字段）")
+    else:
+        key_cols, key_source = [], None
+
+    if key_cols:
+        # 种子 ods 表的唯一键都以租户列 org_id 打头（V1 基线口径），补齐后才能对齐
+        if "org_id" not in [c.lower() for c in key_cols]:
+            key_cols = ["org_id", *key_cols]
+        declared = {col for col, _ in cols}
+        unknown = [c for c in key_cols if c not in declared and c != "org_id"]
+        if unknown:
+            raise ValidationError(
+                f"唯一键列 {unknown} 不在本次生成的列清单里（映射与建表口径不一致，请核对）")
+        type_of = {"org_id": "BIGINT", **dict(cols)}
+        exprs = []
+        for c in key_cols:
+            # MySQL 不允许整列 TEXT 进索引：唯一键成员为 TEXT 时按 191 字符前缀建（utf8mb4 767 字节安全）
+            exprs.append(f"`{c}`(191)" if type_of[c] == "TEXT" else f"`{c}`")
+        lines.append(f"  UNIQUE KEY ({', '.join(exprs)})")
     else:
         lines[-1] = lines[-1].rstrip(",")
     lines.append(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci "
                  "ROW_FORMAT=DYNAMIC;")
 
     ddl = "\n".join(lines)
-    await db.execute(
-        """
-        INSERT INTO datafront.df_ddl_history (view_def_id, target_table, ddl_content, status)
-        VALUES ($1, $2, $3, 'generated')
-        """,
-        view_id, v["target_table"], ddl,
+    ddl_hash = hashlib.sha256(ddl.encode("utf-8")).hexdigest()
+    # DF-033：改前每次点击都 INSERT 一行，同一份 DDL 点五次留五条"审计"，
+    # 既看不出哪条是最新，也让 df_ddl_history 只剩下噪价值
+    inserted = await view_sql.add_ddl_history(
+        db, view_def_id=view_id, target_table=v["target_table"],
+        ddl_content=ddl, ddl_hash=ddl_hash,
     )
-    return success(data={"ddl": ddl}, message="DDL 草稿已生成并登记审计（TEMP）")
+    return success(
+        data={
+            "ddl": ddl, "ddl_hash": ddl_hash, "deduped": not inserted,
+            "unique_key": key_cols, "unique_key_source": key_source,
+            "existing_unique_key": real_key,
+            "matches_existing": (not real_key) or (real_key == key_cols),
+        },
+        message=("DDL 草稿已生成并登记审计（TEMP）" if inserted
+                 else "DDL 与已登记记录完全一致，未重复登记（TEMP）"),
+    )
+
+
+@router.get("/{view_id}/ddl-history")
+async def list_ddl_history(
+    view_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    _: CurrentUser = Depends(require_permission("df:monitor:read")),
+):
+    """DDL 生成历史（DF-033：改前只写不读，登记了等于丢进黑洞）。"""
+    if await view_sql.get_view(db, view_id) is None:
+        raise NotFoundError("视图不存在")
+    total = await view_sql.count_ddl_history(db, view_id)
+    rows = await view_sql.list_ddl_history(
+        db, view_id, offset=(page - 1) * page_size, limit=page_size)
+    return success(data={
+        "total": total, "page": page, "page_size": page_size,
+        "items": [dict(r) for r in rows],
+    })
 
 
 def _to_mysql_type(raw: str | None) -> str:

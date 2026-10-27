@@ -6,12 +6,44 @@
 from __future__ import annotations
 import logging
 import os
+from pathlib import Path
 from typing import List, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
+
+# UACA-015：只有本地开发类环境允许使用兜底 AES 密钥，其余环境（含 staging）缺密钥即拒绝启动
+_DEV_ENVS = {"development", "dev", "local", "test"}
+# 曾随仓库/模板分发的占位密钥——"众所周知的密钥"等同没有密钥，任何环境都按未配置处理
+_PLACEHOLDER_AES_KEYS = {b"your_32_byte_aes_key_here!!!"}
+_PLACEHOLDER_KEY_PREFIXES = ("your_", "change_", "changeme", "placeholder", "replace_", "test_", "example_")
+
+
+def is_placeholder_aes_key(key: str) -> bool:
+    """判断密钥是否为仓库/模板里出现过的占位值（UACA-015）。"""
+    if not key:
+        return False
+    lowered = key.lower()
+    return key.encode("utf-8") in _PLACEHOLDER_AES_KEYS or any(
+        lowered.startswith(p) for p in _PLACEHOLDER_KEY_PREFIXES
+    )
+
+
+def docs_urls(app_env: str) -> dict:
+    """CM-026：FastAPI 交互式文档与 OpenAPI 端点的暴露策略（六服务共用）。
+
+    /docs、/redoc、/openapi.json 默认无鉴权，等于向任何能访问端口的人公开
+    全部接口、参数与数据结构；本系统为院内业务，非开发类环境（含 staging）
+    一律关闭。返回可直接 `**` 展开进 FastAPI(...) 的三个 kwargs。
+    """
+    enabled = app_env in _DEV_ENVS
+    return {
+        "docs_url": "/docs" if enabled else None,
+        "redoc_url": "/redoc" if enabled else None,
+        "openapi_url": "/openapi.json" if enabled else None,
+    }
 
 
 class Settings(BaseSettings):
@@ -54,6 +86,8 @@ class Settings(BaseSettings):
     jwt_issuer: str = Field(default="medical-supervision", alias="JWT_ISSUER")
 
     encryption_key: str = Field(default="", alias="ENCRYPTION_KEY")
+    # UACA-015：密钥可不落环境变量（易被 ps/CI 日志带出），改指向 gitignore 的文件
+    encryption_key_file: str = Field(default="", alias="ENCRYPTION_KEY_FILE")
 
     # JWT 密钥路径：优先环境变量（start-dev.sh / Docker 均注入），经 pydantic-settings
     # 的 env_file 同样可读（SHR-016：原 default_factory=os.getenv 在 env_file 场景永远
@@ -80,20 +114,44 @@ class Settings(BaseSettings):
             return f.read()
 
     @property
+    def effective_encryption_key(self) -> str:
+        """ENCRYPTION_KEY 优先，否则读取 ENCRYPTION_KEY_FILE 指向的文件。
+
+        密钥文件走 .gitignore（与 JWT 私钥同目录），避免密钥随 env.conf 入库。
+        """
+        key = (self.encryption_key or "").strip()
+        if key:
+            return key
+        path = (self.encryption_key_file or "").strip()
+        if not path:
+            return ""
+        try:
+            return Path(path).read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise RuntimeError(f"ENCRYPTION_KEY_FILE 不可读: {path}（{exc}）") from exc
+
+    @property
     def aes_key_bytes(self) -> bytes:
         # SHR-014：按 UTF-8 字节计长（原按字符数校验，多字节密钥 32 字符=96 字节
         # 会在首次加密时抛 ValueError）；超长不再静默截断（截断会让密钥轮换后
-        # 旧密文全部不可解密且无告警）；过短时 dev 兜底补 0（兼容已存的密文）
-        key = self.encryption_key
+        # 旧密文全部不可解密且无告警）；过短时仅本地开发兜底补 0（兼容已存的密文）
+        key = self.effective_encryption_key
         key_bytes = key.encode("utf-8")
+        if is_placeholder_aes_key(key):
+            # UACA-015：仓库里的占位值是"众所周知的密钥"，等同没有密钥——
+            # 任何环境都不得静默接受，一律按未配置处理
+            key_bytes = b""
         if len(key_bytes) < 32:
-            if self.app_env == "production":
+            if self.app_env not in _DEV_ENVS:
                 raise RuntimeError(
-                    "ENCRYPTION_KEY must be configured (32 bytes) in production"
+                    f"ENCRYPTION_KEY 缺失或不足 32 字节（当前 APP_ENV={self.app_env}）。"
+                    "仅 development/local/test 允许使用兜底密钥；请注入随机 32 字节密钥"
+                    "（ENCRYPTION_KEY 或指向密钥文件的 ENCRYPTION_KEY_FILE）"
                 )
             logger.critical(
-                "ENCRYPTION_KEY missing/too short: using insecure padded key "
-                "(dev-only fallback). Set ENCRYPTION_KEY (32 bytes) for AES-256."
+                "ENCRYPTION_KEY 缺失/过短/为仓库占位值：本地开发使用不安全的兜底密钥，"
+                "手机号/身份证密文可被任何拿到仓库的人解密。请执行 start-dev.sh "
+                "生成 .secrets.local/aes-key（或设置 ENCRYPTION_KEY 为随机 32 字节）"
             )
             key_bytes = key_bytes.ljust(32, b"0")
         elif len(key_bytes) > 32:
@@ -119,6 +177,23 @@ class Settings(BaseSettings):
     login_max_fail: int = Field(default=5, alias="LOGIN_MAX_FAIL")
     login_lock_minutes: int = Field(default=15, alias="LOGIN_LOCK_MINUTES")
     log_level: str = Field(default="info", alias="LOG_LEVEL")
+    # 受信反向代理网段（逗号分隔 CIDR/IP，如 "127.0.0.1/32,10.0.0.0/8"）。
+    # 仅当直连对端落在这些网段时才采信 X-Forwarded-For（审计 IP 防伪造，
+    # 见 ywjg_common.audit_context）。默认空 = 任何 XFF 都不信，用 socket 对端地址。
+    # 用 str 而非 List[str]：pydantic-settings 对复杂类型的环境变量源强制 JSON 解析，
+    # 逗号分隔写法会直接报错
+    trusted_proxy_cidrs: str = Field(default="", alias="TRUSTED_PROXY_CIDRS")
+
+    # data-front 调度器参数（DF-008/DF-023；同 login_max_fail 的先例：仅一个服务消费的
+    # 服务级旋钮也统一放这里，保证配置只有 Settings 一个入口）
+    # 同步锁租约时长（秒）：到期由心跳续租。写死 1 小时时进程崩溃后
+    # 该任务最长空转 1 小时，故默认压到 15 分钟并配合 ttl/3 续租
+    df_sync_lock_ttl: int = Field(default=900, alias="DF_SYNC_LOCK_TTL")
+    # 单实例内并发执行上限（超出则排队等信号量）
+    df_sync_max_concurrent: int = Field(default=3, alias="DF_SYNC_MAX_CONCURRENT")
+    # overlap_policy=queue 时等待上一批放锁的上限（秒）；超时落 skipped 批次
+    # 0 = 不等待，等价 skip 策略
+    df_sync_queue_wait: int = Field(default=300, alias="DF_SYNC_QUEUE_WAIT")
 
     model_config = {
         # 依次查找：服务 cwd（backend/）下的 env.conf，向上三级到仓库根 env.conf。

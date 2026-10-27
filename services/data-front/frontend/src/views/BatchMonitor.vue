@@ -39,7 +39,7 @@
         <div class="flex-between">
           <span class="card-title">批次运行记录</span>
           <div class="search-bar" style="margin-bottom: 0">
-            <el-radio-group v-model="typeFilter" @change="loadBatches">
+            <el-radio-group v-model="typeFilter" @change="onFilterChange">
               <el-radio-button value="">全部</el-radio-button>
               <el-radio-button value="sync">同步</el-radio-button>
               <el-radio-button value="consume">消费</el-radio-button>
@@ -103,6 +103,18 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- 改前固定取前 200 条且不报总数：第 201 条批次在界面上不存在 -->
+      <el-pagination
+        class="mt-md"
+        layout="total, sizes, prev, pager, next"
+        :total="total"
+        :current-page="page"
+        :page-size="pageSize"
+        :page-sizes="[50, 100, 200]"
+        @current-change="onPageChange"
+        @size-change="onSizeChange"
+      />
     </el-card>
 
     <!-- 对账弹窗 -->
@@ -116,16 +128,19 @@
         >执行对账检查</el-button>
       </div>
       <el-table :data="checkResults" stripe size="small">
-        <el-table-column prop="check_type" label="检查项" min-width="160" class-name="mono" />
-        <el-table-column label="结果" width="80">
+        <el-table-column prop="check_type" label="检查项" min-width="140" class-name="mono" />
+        <el-table-column label="结果" width="90">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.passed ? 'success' : 'danger'">
-              {{ row.passed ? '通过' : '不一致' }}
-            </el-tag>
+            <el-tag size="small" :type="checkTag(row.passed)">{{ checkName(row.passed) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="expect_value" label="期望值" min-width="100" />
-        <el-table-column prop="actual_value" label="实际值" min-width="100" />
+        <el-table-column prop="expect_value" label="期望值" min-width="90" />
+        <el-table-column prop="actual_value" label="实际值" min-width="90" />
+        <el-table-column label="说明" min-width="180">
+          <template #default="{ row }">
+            <span class="text-secondary" style="font-size: 12px">{{ row.note || '-' }}</span>
+          </template>
+        </el-table-column>
       </el-table>
       <el-alert
         v-if="currentBatch?.error_summary"
@@ -153,6 +168,9 @@ const auth = useAuthStore()
 const loading = ref(false)
 const stats = ref<BatchStats | null>(null)
 const rows = ref<BatchRow[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(100)
 const typeFilter = ref('')
 let timer: number | undefined
 
@@ -173,31 +191,63 @@ function fmtDuration(ms: number): string {
 
 const STATUS_NAMES: Record<string, string> = {
   running: '执行中', success: '成功', failed: '失败', partial: '部分成功',
+  // B7b 新增的两个真实状态：手动触发先落排队行（DF-031），overlap 会记跳过批次（DF-008）。
+  // 少了名字，运维分不清"这一轮没跑"和"这一轮跑挂了"。
+  queued: '排队中', skipped: '已跳过',
 }
 const STATUS_TAGS: Record<string, string> = {
   running: 'primary', success: 'success', failed: 'danger', partial: 'warning',
+  queued: 'info', skipped: 'warning',
 }
 function statusName(s: string) { return STATUS_NAMES[s] || s }
 function statusTag(s: string) { return STATUS_TAGS[s] || 'info' }
 
+// passed=null 是"这项本批不可对账"（失败/跳过批次、目标表无唯一键），
+// 既不能算通过也不能算不一致
+function checkName(passed: boolean | null) {
+  return passed === null ? '无可对账' : passed ? '通过' : '不一致'
+}
+function checkTag(passed: boolean | null) {
+  return passed === null ? 'info' : passed ? 'success' : 'danger'
+}
+
 function triggerName(t: string): string {
-  return t === 'manual' ? '手动' : t === 'schedule' ? '调度' : t
+  return t === 'manual' ? '手动' : t === 'cron' || t === 'schedule' ? '调度' : t
 }
 
 async function loadStats() {
-  stats.value = (await getBatchStats()) as any
+  stats.value = await getBatchStats()
 }
 
 async function loadBatches() {
   loading.value = true
   try {
-    rows.value = (await listBatches({
+    const res = await listBatches({
       task_type: typeFilter.value || undefined,
-      limit: 200,
-    })) as any
+      page: page.value,
+      page_size: pageSize.value,
+    })
+    rows.value = res.items
+    total.value = res.total
   } finally {
     loading.value = false
   }
+}
+
+function onFilterChange() {
+  page.value = 1
+  loadBatches()
+}
+
+function onPageChange(p: number) {
+  page.value = p
+  loadBatches()
+}
+
+function onSizeChange(size: number) {
+  pageSize.value = size
+  page.value = 1
+  loadBatches()
 }
 
 function refreshAll() {
@@ -207,7 +257,7 @@ function refreshAll() {
 
 async function openChecks(row: BatchRow) {
   currentBatch.value = row
-  checkResults.value = (await getBatchChecks(row.id)) as any
+  checkResults.value = await getBatchChecks(row.id)
   checksVisible.value = true
 }
 
@@ -215,17 +265,20 @@ async function onRunChecks() {
   if (!currentBatch.value) return
   checking.value = true
   try {
-    const res: any = await runBatchChecks(currentBatch.value.id)
+    const res = await runBatchChecks(currentBatch.value.id)
     checkResults.value = res
-    ElMessage.success(`完成 ${res.length} 项对账检查`)
+    const na = res.filter((r) => r.passed === null).length
+    ElMessage.success(na
+      ? `完成 ${res.length} 项检查，其中 ${na} 项本批不可对账`
+      : `完成 ${res.length} 项对账检查`)
   } finally {
     checking.value = false
   }
 }
 
 async function onRerun(row: BatchRow) {
-  const res: any = await rerunBatch(row.id)
-  ElMessage.success(res.message || '已触发重跑')
+  const res = await rerunBatch(row.id)
+  ElMessage.success(`已创建重跑批次 #${res.batch_id}，稍后可在本页查看`)
   setTimeout(loadBatches, 1500)
 }
 

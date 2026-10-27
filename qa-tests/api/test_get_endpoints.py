@@ -54,6 +54,24 @@ def materialize(path: str) -> str:
     return path
 
 
+# 文件下载型端点：响应体是 xlsx/csv/pdf 等二进制，不能按 JSON 契约校验
+DOWNLOAD_CONTENT_TYPES = (
+    "application/vnd.openxmlformats-officedocument",
+    "application/vnd.ms-excel",
+    "application/pdf",
+    "application/zip",
+    "application/octet-stream",
+    "text/csv",
+)
+
+
+def is_download_response(resp) -> bool:
+    content_type = (resp.headers.get("content-type") or "").lower()
+    if any(content_type.startswith(t) for t in DOWNLOAD_CONTENT_TYPES):
+        return True
+    return "attachment" in (resp.headers.get("content-disposition") or "").lower()
+
+
 @pytest.fixture(scope="module")
 def client(token):
     return httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20)
@@ -86,7 +104,7 @@ def test_all_get_endpoints(client, endpoints, tmp_path):
             elif "traceback" in low:
                 problem = "响应包含堆栈泄露"
                 fail_struct += 1
-            elif r.status_code == 200 and path.startswith("/api/"):
+            elif r.status_code == 200 and path.startswith("/api/") and not is_download_response(r):
                 try:
                     body = r.json()
                     if "code" not in body:

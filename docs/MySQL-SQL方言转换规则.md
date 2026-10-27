@@ -86,10 +86,13 @@
 8. 从仓库脚本重建的库**只有结构，没有业务数据**（科室/账号/医师都来自运行期录入）。凡是靠
    `(SELECT id FROM public.department ...)`、`WHERE username='user_admin'` 取依赖行的测试脚本，
    在空库上会拿到 NULL 并撞上非空约束——测试数据必须自带基准行（`qa-tests/seed_test_data.sql` 的 0b 段）。
-   0b 段提供的可登录账号是 `user_admin / Admin@2026!`（id 9002，角色 `admin`，与 `qa-tests/e2e/run_e2e.py`
-   的默认值一致）：六个后端都用 `is_admin=(role_code=='admin')` 绕过权限点校验，所以它不会撞 403，
-   也不需要往 `sys_role_permission` 里灌授权。`seed_admin`(9001) 的哈希是占位串、只满足非空约束，
-   登录不了，仅作为其他种子行的 `created_by` 外键目标。**这两个账号只属于测试库，生产必须删掉。**
+   0b 段提供的账号是 `user_admin`（id 9002，角色 `admin`）：六个后端都用 `is_admin=(role_code=='admin')`
+   绕过权限点校验，所以它不会撞 403，也不需要往 `sys_role_permission` 里灌授权。
+   **仓库里不放任何可登录的口令或哈希**：0b 段落的是占位哈希，执行完种子用
+   `QA_USER=user_admin QA_PASS=... python qa-tests/set_qa_password.py` 现算并写回。
+   `seed_admin`(9001) 同为占位串，仅作为其他种子行的 `created_by` 外键目标。
+   **该账号只属于测试库，生产必须删掉**；种子脚本自带实例守卫（见下方执行方式），
+   误对生产库执行会直接报错回滚。
    项目里的运行期自建表只剩一处：data-front 自定义视图的目标表（`api/v1/views.py` 按
    `df_view_def` 现场建表）。CN-DRG 分组明细表 `drg.t_drg_cn_*` 原先也由 quota 的
    `seed_catalogs.py` 启动时 `CREATE TABLE IF NOT EXISTS`，MySQL 侧先收编进 quota V3、
@@ -138,7 +141,10 @@ grep -rnE 'ILIKE|::[a-z]+|RETURNING|ON CONFLICT|array_agg|FILTER *\( *WHERE|DIST
 .venv/Scripts/python.exe -u tools/mysql-migration/verify_baselines.py
 
 # 6) 数据落地：启动期种子（quota 的绩效指标 + CN-DRG/手术目录 Excel）与 QA 种子
-mysql --defaults-file="$HOME/.ywjg/mysql-client.cnf" < qa-tests/seed_test_data.sql
+#    种子脚本带实例守卫：不带 --init-command 会引用不存在的表而整体回滚（防误跑生产库）
+mysql --defaults-file="$HOME/.ywjg/mysql-client.cnf" --init-command="SET @QA_TEST_INSTANCE=1" < qa-tests/seed_test_data.sql
+#    账号口令不入库：执行完用环境变量现算（缺 QA_USER/QA_PASS 直接退出 2）
+QA_USER=user_admin QA_PASS='<本机测试口令>' .venv/Scripts/python.exe qa-tests/set_qa_password.py
 #    跑完看脚本尾部的 13 项行数；再跑一遍 verify_baselines + sweep_read_paths（此时库里已有数据，
 #    能覆盖空库上被"记录不存在"提前返回挡住的分支——"SQL失败"仍必须是 0）
 

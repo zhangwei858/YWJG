@@ -17,11 +17,15 @@ MIN_MS="${MIN_MS:-0}"
 SLOW_LOG="${SLOW_LOG:-/var/lib/mysql/slow.log}"
 CONTAINER="${MYSQL_CONTAINER:-med-mysql}"
 ENV_CONF="${ENV_CONF:-$(cd "$(dirname "$0")/../.." && pwd)/env.conf}"
+
+# 只 grep 不 source：生产口令含 $ / 反引号时 source 会被 shell 展开（INFRA-007 同类问题）
+conf_get() {
+  { grep -E "^[[:space:]]*$1=" "$ENV_CONF" 2>/dev/null || true; } \
+    | tail -1 | cut -d= -f2- | tr -d '\r'
+}
 if [ -f "$ENV_CONF" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "$ENV_CONF"
-  set +a
+  [ -n "${DB_USER:-}" ] || DB_USER="$(conf_get DB_USER)"
+  [ -n "${DB_PASSWORD:-}" ] || DB_PASSWORD="$(conf_get DB_PASSWORD)"
 fi
 : "${DB_USER:?DB_USER 未设置（检查 env.conf）}"
 : "${DB_PASSWORD:?DB_PASSWORD 未设置（检查 env.conf）}"
@@ -30,6 +34,16 @@ if [ "$TOP" = "tail" ]; then
   echo "===== 慢查询日志尾部 40 行（容器内 $SLOW_LOG） ====="
   docker exec "$CONTAINER" tail -n 40 "$SLOW_LOG"
   exit 0
+fi
+
+# 外部输入只接受纯数字：MIN_MS/TOP 直接拼进 SQL，任何非数字都可能是注入面（INFRA-030）
+if ! [[ "$MIN_MS" =~ ^[0-9]+$ ]]; then
+  echo "错误：MIN_MS 必须是非负整数（当前：${MIN_MS}）" >&2
+  exit 2
+fi
+if ! [[ "$TOP" =~ ^[0-9]+$ ]] || [ "$TOP" -lt 1 ]; then
+  echo "错误：TOP 必须是正整数（当前：${TOP}）" >&2
+  exit 2
 fi
 
 # TIMER_* 单位是皮秒，/1e9 换算毫秒；派生表里先把列算好，外层才能按 mean_ms 过滤

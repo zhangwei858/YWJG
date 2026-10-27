@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-# 服务局部依赖：db / redis / auth_error / settings_getter / not_found_error / user_out_model
+# 服务局部依赖：db / redis / auth_error / perm_error / settings_getter / not_found_error / user_out_model
 _DEPS: dict[str, Any] = {}
 
 
@@ -21,6 +21,7 @@ def configure(
     db: Any = None,
     redis: Any = None,
     auth_error: Any = None,
+    perm_error: Any = None,
     settings_getter: Optional[Callable[[], Any]] = None,
     not_found_error: Any = None,
     user_out_model: Any = None,
@@ -32,6 +33,8 @@ def configure(
         _DEPS["redis"] = redis
     if auth_error is not None:
         _DEPS["auth_error"] = auth_error
+    if perm_error is not None:
+        _DEPS["perm_error"] = perm_error
     if settings_getter is not None:
         _DEPS["settings_getter"] = settings_getter
     if not_found_error is not None:

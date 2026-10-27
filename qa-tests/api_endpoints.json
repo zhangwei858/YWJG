@@ -91,11 +91,6 @@
           "summary": "List Configs"
         },
         {
-          "path": "/api/v1/cooperation/system/configs/{key}",
-          "method": "PUT",
-          "summary": "Update Config"
-        },
-        {
           "path": "/api/v1/cooperation/audit-logs",
           "method": "GET",
           "summary": "List Audit Logs"
@@ -473,11 +468,6 @@
           "summary": "List Tree"
         },
         {
-          "path": "/api/v1/quota/departments",
-          "method": "POST",
-          "summary": "Create"
-        },
-        {
           "path": "/api/v1/quota/departments/flat",
           "method": "GET",
           "summary": "List Flat"
@@ -491,16 +481,6 @@
           "path": "/api/v1/quota/departments/{dept_id}",
           "method": "GET",
           "summary": "Get"
-        },
-        {
-          "path": "/api/v1/quota/departments/{dept_id}",
-          "method": "PUT",
-          "summary": "Update"
-        },
-        {
-          "path": "/api/v1/quota/departments/{dept_id}",
-          "method": "DELETE",
-          "summary": "Delete"
         },
         {
           "path": "/api/v1/quota/departments/{dept_id}/physicians",
@@ -784,7 +764,7 @@
           "summary": "Create Schedule"
         },
         {
-          "path": "/api/v1/admin/schedules/my-t_admin_schedule",
+          "path": "/api/v1/admin/schedules/my-schedule",
           "method": "GET",
           "summary": "My Schedule"
         },

@@ -12,18 +12,22 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from ...core.dependencies import CurrentUser, require_permission
+from ...core.dependencies import CurrentUser, get_current_user, require_permission
 from ...core.exceptions import success
 from ...schemas.user import UserCreate, UserStatusChange, UserUpdate
 from ...services import user_service
 
 router = APIRouter(prefix="/users")
 
+# UACA-035：深分页上限（与审计日志查询同口径）——OFFSET 线性扫描 + 每页 COUNT(*)
+# 在无上限时可被单个 ?page=999999 请求放大成全表扫描
+_MAX_PAGE = 1000
+
 
 @router.get("")
 async def list_users(
     user: CurrentUser = Depends(require_permission("system:user:manage")),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=_MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     keyword: Optional[str] = None,
     role_id: Optional[int] = None,
@@ -100,19 +104,27 @@ class PasswordResetReq(BaseModel):
 async def change_password(
     user_id: int,
     req: PasswordChangeReq,
-    user: CurrentUser = Depends(require_permission("system:user:password")),
+    user: CurrentUser = Depends(get_current_user),
 ):
-    """用户修改自己的密码（仅限本人）。"""
+    """用户修改自己的密码（仅限本人）。
+
+    UACA-012：自助改密是账号持有者自身的能力，不再要求 `system:user:password`
+    权限码——密码过期时该权限缺失会让普通账号既被 403 拦截又无法自救，只能等管理员重置。
+    越权改他人密码仍由服务层 `user_id != operator.user_id` 拦死。
+    """
     await user_service.change_password(user_id, req.old_password, req.new_password, user)
     return success(None, "密码修改成功")
 
 
-@router.post("/reset-password")
+@router.post("/{user_id}/reset-password")
 async def reset_password(
     user_id: int,
     req: PasswordResetReq,
     user: CurrentUser = Depends(require_permission("system:user:manage")),
 ):
-    """管理员重置用户密码（解锁并重置过期时间）。"""
+    """管理员重置用户密码（解锁并重置过期时间）。
+
+    UACA-039：user_id 改走路径参数，与其余 REST 端点同构（原 query 传参易踩 422）。
+    """
     result = await user_service.reset_password(user_id, req.new_password, user)
     return success(result.model_dump(), "密码已重置")

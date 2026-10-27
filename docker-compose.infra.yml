@@ -2,15 +2,20 @@ version: "3.8"
 
 services:
   mysql:
-    image: mysql:8.0
+    # 固定到补丁版本：浮动 tag 会在重建时悄悄换掉数据库小版本（INFRA-020）
+    image: mysql:8.0.40
     container_name: med-mysql
     env_file:
-      - ../env.conf
+      # 相对 compose 文件所在目录解析（改前 ../env.conf 落在仓库外，生产栈起不来）
+      - ./env.conf
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      # root 与应用账号分离：root 只用于容器初始化/应急，应用侧拿不到它（INFRA-015）
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD 未设置（检查 env.conf）}
       MYSQL_DATABASE: ${DB_NAME}
       MYSQL_USER: ${DB_USER}
-      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD 未设置（检查 env.conf）}
+      # 应用账号来源网段；容器网络默认 '%'，生产可收窄到 platform-net 的 CIDR
+      MYSQL_APP_HOST: ${DB_APP_HOST:-%}
     # log_bin_trust_function_creators：8.0 默认开 binlog，不设 1 时建函数/触发器直接报 1418
     #   （本项目的审计触发器和编号函数都是脚本建的，必须打开）
     # 五个域库（public/admin/quota/drg/datafront）不在这里建——由迁移 Runner 的
@@ -30,28 +35,53 @@ services:
       # 并给应用账号授权——官方镜像只会建 MYSQL_DATABASE 一个库、也只授权那一个
       - ./deploy/mysql/init-databases.sh:/docker-entrypoint-initdb.d/10-domains.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -u root --silent"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: unless-stopped
+    # 资源上限与日志轮转（INFRA-020）：防止单库进程拖垮宿主机、json 日志撑满磁盘
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - platform-net
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.1-alpine
     container_name: med-redis
     env_file:
-      - ../env.conf
-    command: redis-server --requirepass ${REDIS_PASSWORD} --maxmemory 512mb --maxmemory-policy allkeys-lru
+      - ./env.conf
+    # noeviction + AOF：refresh token / 黑名单 / 调度锁都在 Redis 里，
+    # allkeys-lru 会把"仍在有效期内"的令牌与锁键淘汰掉（表现为随机 401、任务双跑），
+    # 内存不足时宁可写失败并告警，也不能静默丢状态（INFRA-021）
+    command: redis-server --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD 未设置（检查 env.conf）} --maxmemory 512mb --maxmemory-policy noeviction --appendonly yes --appendfsync everysec
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    # 资源上限与日志轮转（INFRA-020）；maxmemory 512mb 见上方 command，上限预留余量
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - platform-net
 
@@ -60,5 +90,8 @@ volumes:
   redis_data:
 
 networks:
+  # 与各服务 compose（external: true）指向同一个真实网络名：
+  # 改前这里是项目内桥接网络（实际名 <项目>_platform-net），infra 与业务容器不同网（INFRA-002）
   platform-net:
-    driver: bridge
+    external: true
+    name: platform-net

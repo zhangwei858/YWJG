@@ -11,12 +11,18 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 REPORTS = os.path.join(ROOT, "..", "reports")
 os.makedirs(REPORTS, exist_ok=True)
+
+sys.path.insert(0, os.path.dirname(ROOT))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 FRONTENDS = {
     "cooperation-main": {"port": 3001, "backend": 8001, "prefix": "/api/v1/cooperation",
@@ -51,7 +57,7 @@ FRONTENDS = {
 
 def api_login(port: int, prefix: str) -> tuple[str, str]:
     import urllib.request
-    body = json.dumps({"username": "user_admin", "password": "Admin@2026!"}).encode()
+    body = json.dumps({"username": QA_USER, "password": QA_PASS}).encode()
     req = urllib.request.Request(
         f"http://localhost:{port}{prefix}/auth/login", data=body,
         headers={"Content-Type": "application/json"})

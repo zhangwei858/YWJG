@@ -168,6 +168,13 @@ import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import { getLeaderDashboard, getAlerts } from '@/api/dashboard'
 import {
+  broadcastLogoutToChildren,
+  SSO_ALLOWED_ORIGINS,
+  SSO_REFRESH_FAILED,
+  SSO_REFRESH_REQUEST,
+} from '@ywjg/shared/sso'
+import { refreshSession } from '@ywjg/shared/request'
+import {
   DocumentChecked, Check, TrendCharts, Warning, DataAnalysis, Reading,
   Management, Tickets, Odometer, Connection,
 } from '@element-plus/icons-vue'
@@ -262,51 +269,155 @@ const services: Svc[] = [
   { key:'data-front',    title:'数据集成和公共计算', description:'数据接入、视图映射与跑批调度',   icon:Connection,    grad:'linear-gradient(135deg,#14b8a6,#2dd4bf)', url:APP_URLS['data-front'], actions:['源库连接','视图映射','跑批调度','运行监控'] },
 ]
 
-// 已打开的服务窗口引用（用于复用）
-const serviceWindows = ref<Record<string, Window | null>>({})
+// 已打开的服务窗口引用（用于复用）。
+// 必须是普通 Map，不能放进 ref/reactive：子窗口与门户跨源（:3001 ↔ :3002），
+// Vue 的响应式读写会对值做 __v_isRef / __v_raw 探测，读跨源 Window 的任意属性都会
+// 抛 SecurityError（"Blocked a frame with origin ... from accessing a cross-origin frame"），
+// 表现就是复用窗口/登出广播整条链路在真实浏览器里静默炸掉
+const serviceWindows = new Map<string, Window>()
+
+// T-1（SHR-011 发送侧）：每个子窗口一条 500ms 重发定时器，
+// 必须可按 key 停掉——登出与组件卸载都要停，否则已失效凭据会被持续重注
+const serviceTimers = new Map<string, ReturnType<typeof setInterval>>()
+
+function stopAuthTimer(key: string) {
+  const t = serviceTimers.get(key)
+  if (t !== undefined) { clearInterval(t); serviceTimers.delete(key) }
+}
+
+function stopAllAuthTimers() {
+  for (const key of [...serviceTimers.keys()]) stopAuthTimer(key)
+}
+
+/** 子服务 origin（与 openService 使用同一份 APP_URLS） */
+function serviceOrigin(key: string): string | null {
+  const s = services.find((x) => x.key === key)
+  if (!s) return null
+  try {
+    return new URL(s.url, window.location.origin).origin
+  } catch {
+    return null
+  }
+}
+
+/** 把门户当前 token 推给某个子窗口（重发循环与刷新后即时广播共用） */
+function sendAuthTo(key: string, win: Window) {
+  const origin = serviceOrigin(key)
+  const at = localStorage.getItem('access_token')
+  if (!origin || !at) return
+  try {
+    win.postMessage(
+      {
+        type: 'SSO_AUTH',
+        token: at,
+        refresh_token: localStorage.getItem('refresh_token') || '',
+        username: auth.user?.username || '',
+        real_name: auth.user?.real_name || '',
+      },
+      origin,
+    )
+  } catch {}
+}
+
+function broadcastAuth() {
+  for (const [key, win] of serviceWindows) {
+    if (!win.closed) sendAuthTo(key, win)
+  }
+}
+
+// 子应用刷新请求合并成一次：与门户自身 401 的刷新共用 request 层的单飞锁
+let portalRefreshInflight: Promise<void> | null = null
+
+function handleChildRefresh(failedToken: string) {
+  if (portalRefreshInflight) return
+  portalRefreshInflight = refreshSession('/api/v1/cooperation', failedToken)
+    .then((outcome) => {
+      if (outcome.kind === 'ok') {
+        // 门户 localStorage 已由 request 层写入轮换后的新 token，立即广播，
+        // 不等 500ms 定时器——子应用正在等新值重放原请求
+        broadcastAuth()
+      } else if (outcome.kind === 'fatal') {
+        for (const win of serviceWindows.values()) {
+          try {
+            win.postMessage({ type: SSO_REFRESH_FAILED }, '*')
+          } catch {}
+        }
+      }
+      // transient（网络/5xx/限流）：不广播失败，子应用超时后自行兜底重试
+    })
+    .finally(() => {
+      portalRefreshInflight = null
+    })
+}
+
+/**
+ * 子应用请求门户统一刷新。
+ * 只接受白名单 origin，且发送方必须是本页 window.open 出来的子窗口——
+ * 防止任意页面借 opener 关系驱动门户轮换 refresh_token。
+ */
+function handleServiceMessage(event: MessageEvent) {
+  if (!SSO_ALLOWED_ORIGINS.has(event.origin)) return
+  if (![...serviceWindows.values()].some((w) => w === event.source)) return
+  const data = event.data
+  if (data && data.type === SSO_REFRESH_REQUEST) {
+    handleChildRefresh(String(data.failedToken || ''))
+  }
+}
 
 function openService(s: Svc) {
-  const token = localStorage.getItem('access_token')
-  if (!token) { ElMessage.warning('请先登录'); router.push('/login'); return }
+  if (!localStorage.getItem('access_token')) { ElMessage.warning('请先登录'); router.push('/login'); return }
 
   // 支持相对地址（生产统一网关子路径，如 /admin/）与绝对地址（开发 localhost:300X）
   const u = new URL(s.url, window.location.origin)
   // 通过 postMessage 安全传递 token（不经过 URL）：
-  // 立即首发一条，此后每 500ms 重发直到子窗口关闭。
-  // 每次发送都重读 localStorage 最新值——门户静默刷新（token 轮换）后，
-  // 子窗口才能收到新 token，避免轮换分歧导致子窗口会话被吊销
+  // 每次发送只读 localStorage 的当前值——门户静默刷新（token 轮换）后，
+  // 子窗口才能收到新 token，避免轮换分歧导致子窗口会话被吊销。
+  // 读不到即为已登出：此时停止重发，绝不回退到打开窗口时捕获的旧值
   const sendAuth = (win: Window) => {
-    try {
-      win.postMessage(
-        { type: 'SSO_AUTH', token: localStorage.getItem('access_token') || token, refresh_token: localStorage.getItem('refresh_token') || '', username: auth.user?.username || '', real_name: auth.user?.real_name || '' },
-        u.origin,
-      )
-    } catch {}
+    if (!localStorage.getItem('access_token')) { stopAuthTimer(s.key); return }
+    sendAuthTo(s.key, win)
   }
 
-  // 复用已有窗口：相同 key 不重复打开（同时补发登录态，子窗口可能停在登录页）
-  if (serviceWindows.value[s.key]) {
-    const reused = serviceWindows.value[s.key]
-    if (reused && !reused.closed) {
-      reused.focus()
-      sendAuth(reused)
-      return
-    }
+  const startResendLoop = (win: Window) => {
+    stopAuthTimer(s.key)
+    sendAuth(win)
+    serviceTimers.set(s.key, setInterval(() => {
+      if (win.closed) { stopAuthTimer(s.key); serviceWindows.delete(s.key); return }
+      sendAuth(win)
+    }, 500))
+  }
+
+  // 复用已有窗口：相同 key 不重复打开（重发循环可能已在登出时停掉，需重启补发登录态）
+  const reused = serviceWindows.get(s.key)
+  if (reused && !reused.closed) {
+    reused.focus()
+    startResendLoop(reused)
+    return
   }
 
   const win = window.open(u.toString(), s.key)
   if (!win) { ElMessage.error('请允许弹窗'); return }
 
-  sendAuth(win)
-  const timer = setInterval(() => {
-    if (win.closed) { clearInterval(timer); delete serviceWindows.value[s.key]; return }
-    sendAuth(win)
-  }, 500)
-
-  serviceWindows.value[s.key] = win
+  serviceWindows.set(s.key, win)
+  startResendLoop(win)
 }
 
-function handleLogout() { auth.logout(); router.push('/login') }
+function handleLogout() {
+  // T-1（SHR-011 发送侧）：先停发、再向子窗口广播登出——接收端（shared/sso initSSOLogin）
+  // 收到 SSO_LOGOUT 后清理本地凭据并把该 token 记入否决名单，门户此后无从重放
+  stopAllAuthTimers()
+  broadcastLogoutToChildren([...serviceWindows.values()])
+  serviceWindows.clear()
+  // 顺序要紧：logout() 同步取走两枚令牌、并把 Authorization 直接写进登出请求，
+  // 因此可以先发吊销、再立刻清本地——后端往返不再与本地清理抢时序。
+  // 本地清理必须在 push('/login') 之前落地：门户守卫对"已登录访问 /login"会反向弹回 '/'，
+  // 而 reset() 原本在 await 之后才执行，登出按钮因此"看起来没反应"
+  const revoke = auth.logout()
+  auth.reset()
+  router.push('/login')
+  // 后端往返失败不影响前端登出：旧 access token 仍由自然过期兜底
+  revoke.catch(() => {})
+}
 
 // 初始化 ECharts
 function initIncidentChart() {
@@ -360,10 +471,13 @@ onMounted(() => {
   timer = setInterval(tick, 30000)
   loadDashboard()
   nextTick(() => { window.addEventListener('resize', handleResize) })
+  window.addEventListener('message', handleServiceMessage)
 })
 onUnmounted(() => {
   if (timer !== null) { clearInterval(timer); timer = null }
+  stopAllAuthTimers()
   window.removeEventListener('resize', handleResize)
+  window.removeEventListener('message', handleServiceMessage)
   incidentChart?.dispose()
 })
 

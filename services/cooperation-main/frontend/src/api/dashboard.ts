@@ -61,6 +61,7 @@ export interface AlertItem {
   title: string
   detail: string
   severity: string  // expired | urgent | warning | notice
+  dept_name: string  // CM-019：三类预警（资质/督导/不良事件）后端均已带科室名，无值时为空串
   link: string
   created_at: string | null
 }

@@ -53,9 +53,9 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 | `sys_role` | 仅 uaca-pre | **uaca-pre** | 同上 |
 | `sys_role_permission` | 仅 uaca-pre | **uaca-pre** | 同上 |
 | `sys_permission` | 无人写（种子数据） | **uaca-pre** | 静态数据，随其 owner 服务管理 |
-| `sys_config` | uaca-pre **和** cooperation-main ⚠️ | **uaca-pre** | 系统配置归系统管理服务；cooperation-main 为复制代码，属违规（见 2.4） |
+| `sys_config` | 仅 uaca-pre | **uaca-pre** | 系统配置归系统管理服务（V-2 已整改，见 2.4） |
 | `dict_item` | 仅 uaca-pre | **uaca-pre** | 字典主数据 |
-| `department` | administration **和** quota ⚠️ | **administration** | 科室是医务管理域主数据；quota 为复制代码，属违规（见 2.4） |
+| `department` | 仅 administration | **administration** | 科室是医务管理域主数据（V-1 已整改，见 2.4） |
 | `institution` | 仅 cooperation-main | **cooperation-main** | 机构主数据，唯一写者 |
 | `audit_log`（RANGE COLUMNS 月分区表） | 各服务经触发器写入 | **uaca-pre** | 平台级审计设施，结构（含分区）由系统管理服务统一维护 |
 | `sp_audit_log` 及各表触发器 | — | **各表所属域的 owner**（存储过程落 public，随共享例程分发） | 触发器跟随表走；PG 的 `fn_audit_trigger` 在 MySQL 拆成通用存储过程 + 逐表触发器 |
@@ -66,27 +66,31 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 2. **写权限（DML）**：只有 owner 服务可以对对象执行 `INSERT / UPDATE / DELETE / TRUNCATE`。`audit_log` 例外：仅允许通过触发器写入，任何服务不得直接对其发 DML。
 3. **月分区维护**：`audit_log` 是 `PARTITION BY RANGE COLUMNS (created_at)` 的原生分区表，边界写在 uaca-pre 的 V1 基线里（因此是**固定日期**）。MySQL 的 RANGE 分区不会自动扩展，缺分区时新数据静默落进 `audit_log_pmax`——不报错，但分区裁剪失效。约定：
    - 安装时：`tools/mysql-migration/apply_baselines.py` 落地基线后自动补建到未来 2 个月。
-   - 运行期：cron 每月执行 `python tools/mysql-migration/audit_partitions.py --apply`（缺分区时退出码 1，可挂报警）；幂等，只在不足时 `REORGANIZE PARTITION audit_log_pmax`。
-   - 该工具**只补未来月份，从不删分区**；历史分区归档/删除属 DBA 决策，不在本约定范围。
+   - 运行期：cron 每月执行 `python tools/mysql-migration/audit_partitions.py --apply`（缺分区时退出码 1，可挂报警）；幂等，按**逐月边界集合**判定：本月起连续 N 个月每月都必须有一个 `VALUES LESS THAN ('YYYY-MM-01')` 分区。中间缺月切"边界大于缺失月份的第一个现有分区"，只有缺未来月份时才切 `audit_log_pmax`（一次 REORGANIZE 只能切一个分区，脚本会合并同宿主分区的多个缺失边界）。
+   - 分区命名约定：`audit_log_p<边界年月>`（边界 2026-11-01 → `audit_log_p202611`）；V1 基线里手写的 `p202608(→'2026-09-01')` / `p202609(→'2026-10-01')` 是旧命名，脚本对名字与边界不一致的分区只打 WARNING，不阻断补齐。
+   - 该工具**只补分区，从不删分区**；历史分区归档/删除属 DBA 决策，不在本约定范围。
 4. **种子数据**：`sys_permission` 等静态数据的 INSERT 变更归 owner 服务的 migration 管理。
 
 ### 2.4 现存违规与整改计划
 
-以下违规是历史复制代码造成的，**约定生效后列入整改**，随 migration runner 落地任务一并处理：
+2026-10-24 起 V-1/V-2 已整改完毕，现存违规清单为空。`qa-tests/schema_check.py` 的
+`KNOWN_VIOLATIONS` 只允许登记**带整改期限**的临时例外；超过期限未整改的条目直接判 ERROR，
+CI 变红（不再有"永久 KNOWN"）。
 
 | # | 违规 | 位置 | 整改方式 |
 |---|------|------|---------|
-| V-1 | quota 具备 `department` 写路径（INSERT/UPDATE/软删） | `services/quota/backend/src/sql/departments.py` + `services/department_service.py` + `api/v1/departments.py` | 下线写接口（仅保留 GET），写操作走 administration 的 API |
-| V-2 | cooperation-main 具备 `sys_config` 写路径（PUT /system/configs） | `services/cooperation-main/backend/src/services/config_service.py` + `api/v1/system.py` | 下线读写接口，配置修改统一走 uaca-pre（schema_check 的 WARN 连带项一并消除） |
 | U-1（例外，不整改） | uaca-pre `auth_service._audit_login` 对 `public.audit_log` 直接 INSERT（2026-10-22 审计修复 UACA-020） | `services/uaca-pre/backend/src/services/auth_service.py` | 仅触发器写入规则的登记例外：失败登录（账号不存在）无 sys_user 行变更，触发器覆盖不到；由 owner 服务补写精简审计行（不含 before/after 全列 JSON、无敏感列，查询侧脱敏）。已在 `schema_check.py` 的 `TRIGGER_ONLY_KNOWN` 通道登记 |
 **已整改**：
 
 | # | 违规 | 整改记录 |
 |---|------|---------|
+| V-1 | quota 具备 `department` 写路径（INSERT/UPDATE/软删） | 2026-10-24：下线 `POST/PUT/DELETE /api/v1/quota/departments*` 与对应 service/SQL/schema/前端 API 封装，仅保留 GET；写操作统一走 administration 的 `/api/v1/admin/departments`。`schema_check` KNOWN 条目已删除 |
+| V-2 | cooperation-main 具备 `sys_config` 写路径（PUT /system/configs） | 2026-10-24：下线 `PUT /api/v1/cooperation/system/configs/{key}` 与 `config_service.update_config`，仅保留 GET；配置修改统一走 uaca-pre 的 `PUT /api/v1/uaca/system/configs/{key}`。`schema_check` KNOWN 条目与 3.1 白名单备注一并消除 |
 | V-3 | quota 的目录导入器直写 drg 域表 `t_drg_surgery_catalog`、`t_drg_cn_*` 明细表 | 2026-09-23：`seed_catalogs.py` 迁出为独立运维脚本 `tools/seed_drg_catalogs.py`（手动执行，镜像本就不含 资料库/，容器内启动种子一直是空跑）；9 张 `drg.t_drg_cn_*` 建表 DDL 归属回归 owner（新增 bern-drg `V3__mysql_cn_drg_catalog_tables.sql`，quota 的 V3 因已应用、校验和不可变而原样保留，两份逐字相同、幂等） |
 | V-4 | administration / bern-drg / cooperation-main / quota 的 `auth_service.py` 复制代码直写 `public.sys_user` 登录态（`login_fail_count`/`locked_until`/`last_login_at`，2026-09-23 凌晨 QA 防爆破改造引入） | 2026-09-23：登录/刷新/登出/当前用户与 user_service、schemas、audit 簇统一收敛至 `packages/shared-python/ywjg_common/auth/`（configure 注入各服务 db/redis/异常类，SQL 统一 `public`.` 限定），各服务原路径仅留薄 shim（同 database.py 模式）；登录态写实现全仓唯一，uaca-pre 为 schema owner 且经同一实现发起登录，视为约定 2.2 平台公共登录流 |
 
-整改完成前，`qa-tests/schema_check.py` 会将未整改项列为 **KNOWN-VIOLATION**（不阻塞 CI，整改后转为硬失败）。
+`schema_check.py` 对未登记的写路径直接判 ERROR；登记为 KNOWN 的临时例外必须带整改期限，
+到期即转为 ERROR（CI 变红）。
 
 ---
 
@@ -173,7 +177,8 @@ python3 qa-tests/schema_check.py
 | Runner 实现 | `packages/shared-python/ywjg_common/migration.py`：`GET_LOCK('ywjg_migration', 60)` 全局串行（会话级锁，断连自动释放）+ SHA-256 校验和防篡改 + baseline 登记模式 |
 | 脚本目录 | 每服务 `db/migration/V1__mysql_baseline.sql`（建表/索引/视图，按 `USE <域库>;` 分段）+ `V2__mysql_routines.sql`（审计触发器 + 例程）；6 服务全部就位；9 张 `drg.t_drg_cn_*` 明细表 DDL 现由 owner bern-drg 的 `V3__mysql_cn_drg_catalog_tables.sql` 承载（quota 的同名 V3 因已应用而原样保留，两份逐字相同、幂等）；PG 原脚本移入 `tools/mysql-migration/archive/migration_pg/` 归档（2026-09-23），不再被 Runner 执行 |
 | 服务接入 | 6 个服务 `main.py` lifespan 启动时执行（建池之前），失败即终止启动 |
-| 已部署环境首次接入 | 环境变量 `MIGRATION_BASELINE=1`（V1 只登记不执行；6 服务各成功启动一次后删除该变量） |
+| 已部署环境首次接入 | 环境变量 `MIGRATION_BASELINE=1`（V1 只登记不执行；6 服务各成功启动一次后删除该变量）。登记前 runner 逐句解析该脚本的 `USE`/`CREATE TABLE|VIEW`，对 information_schema 做**对象存在性自检**，缺任一即 `MigrationError` 拒绝启动——防止对着空库误设 baseline 留下"已登记却没建表"的静默漂移（后续版本因 `version in applied_map` 永久跳过） |
+| 自检豁免 | `MIGRATION_BASELINE_FORCE=1`（或 `migration.run(..., force=True)`）：仅当结构确实由外部工具（DTS/手工 DDL）维护、自检口径覆盖不到时使用，把失败降级为 WARNING 后照常登记；由 `migration.baseline_force_from_env()` 统一解析，6 服务 main.py 已传入 |
 | 共享例程分发 | 9 FUNCTION + 2 PROCEDURE 统一建在 `public`（`fn_set_audit`/`fn_audit_trigger`/`fn_nextval`/`fn_generate_*`/`sp_audit_log`），随各服务 V2 幂等冗余分发——任一服务先启动时触发器依赖均成立；`sp_refresh_mv_quality_trend_monthly` 随 quota V1 落地 |
 | 序列的 MySQL 等价物 | 列默认值类序列并入 `AUTO_INCREMENT`；被函数/DML 显式取值的 5 个落成 `public.ywjg_sequence` 计数表 + `fn_nextval()` |
 | 视图与"物化视图" | 普通视图（`drg.v_drg_mr_wide` 等 2 个）随各自 owner 基线落地；MySQL 无物化视图，`public.mv_quality_trend_monthly` 落成普通表，由 quota 的刷新过程重建，归属仍记 **quota** |

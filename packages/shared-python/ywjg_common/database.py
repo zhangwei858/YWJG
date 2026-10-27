@@ -4,8 +4,9 @@
 - 原生明文 SQL，禁用 ORM；参数一律走 `$n` 编号占位符，由 ywjg_common.sqlbind 绑定。
 - PG 的 search_path 在 MySQL 无对应物：每个服务绑定一个默认库（default_db），
   跨域表在 SQL 里显式写成 `库名`.`表名`（由迁移工具批量补齐）。
-- 审计上下文用连接级会话变量 @app_user_id / @app_user_name / @app_module 传递，
-  由表上的触发器读取；事务结束时统一复位，避免连接回池后串号。
+- 审计上下文用连接级会话变量传递（清单见 ywjg_common.audit_context.AUDIT_CONTEXT_VARS，
+  用户三项由 set_user_context 入参、请求五项由请求中间件采集），由表上的触发器读取；
+  事务结束时统一复位，避免连接回池后串号。
 - 行结果为 dict（DictCursor），与 asyncpg Record 的下标访问写法兼容。
 """
 from __future__ import annotations
@@ -20,6 +21,14 @@ from typing import Any, Optional, Sequence
 import aiomysql
 from pymysql.constants import CLIENT
 
+from .audit_context import (
+    AUDIT_CONTEXT_VARS,
+    MODULE_VAR,
+    ROLE_VAR,
+    USER_ID_VAR,
+    USER_NAME_VAR,
+    current_request_context,
+)
 from .config import get_settings
 from .sqlbind import bind
 
@@ -34,8 +43,10 @@ class PoolTimeoutError(RuntimeError):
 _tx_conn: contextvars.ContextVar[Optional["Session"]] = contextvars.ContextVar(
     "ywjg_tx_conn", default=None)
 
-# MySQL 无事务级 GUC，会话变量必须显式复位；触发器里用 IFNULL(@app_user_id,'0') 兜底
-_CTX_VARS = ("@app_user_id", "@app_user_name", "@app_module")
+# MySQL 无事务级 GUC，会话变量必须显式复位；触发器里用 IFNULL(@app_user_id,'0') 兜底。
+# 清单以 ywjg_common.audit_context.AUDIT_CONTEXT_VARS 为唯一权威（含 ip/ua/url/method/role）：
+# 此前只复位前三项，连接回池后残留的请求上下文会污染下一个请求的审计行（串号）。
+_CTX_VARS = AUDIT_CONTEXT_VARS
 
 # 每条新连接的会话设置：
 # - collation_connection 'utf8mb4_0900_ai_ci'：PyMySQL 对 charset=utf8mb4 默认给 general_ci，
@@ -326,21 +337,33 @@ class Database:
 
     async def set_user_context(self, conn: Session, user_id: Optional[int],
                                user_name: Optional[str] = None,
-                               module: Optional[str] = None) -> None:
-        """在事务连接上设置审计上下文（触发器读取 @app_* 会话变量）。
+                               module: Optional[str] = None,
+                               *, role: Optional[str] = None) -> None:
+        """在事务连接上一条 SET 写满 8 个审计会话变量（触发器读取）。
 
-        user_name 未显式传入时按 user_id 从 sys_user 自动补全，
-        保证审计日志可追溯真实操作人（ISS-1 修复）。
+        - user_name 未显式传入时按 user_id 从 sys_user 自动补全，
+          保证审计日志可追溯真实操作人（ISS-1 修复）。
+        - 请求侧五项（role/ip/ua/url/method）取自请求中间件写入的 contextvars，
+          调用方无需感知；未处于请求上下文（后台任务、迁移）时落 NULL。
+        - 八项全部显式赋值（含 NULL），不复用连接上的残留值。
+        - `role` 仅在请求上下文取不到角色时用于覆盖（如登录接口：此刻还没有 token）。
         """
         if not user_name and user_id is not None:
             user_name = await conn.fetchval(
                 "SELECT username FROM public.sys_user WHERE id = $1", user_id
             )
+        request_ctx = current_request_context()
+        # 八项一次写满：缺项也要显式置 NULL，否则连接回池后的残留值会串到下一次写
+        values: dict[str, Optional[str]] = {v: None for v in AUDIT_CONTEXT_VARS}
+        values[USER_ID_VAR] = str(user_id) if user_id is not None else None
+        values[USER_NAME_VAR] = user_name or None
+        values[MODULE_VAR] = module or None
+        values.update(request_ctx)
+        if role:
+            values[ROLE_VAR] = role
         await conn.execute(
-            "SET @app_user_id = $1, @app_user_name = $2, @app_module = $3",
-            str(user_id) if user_id is not None else None,
-            user_name or None,
-            module or None,
+            "SET " + ", ".join(f"{v} = ${i + 1}" for i, v in enumerate(AUDIT_CONTEXT_VARS)),
+            *(values[v] for v in AUDIT_CONTEXT_VARS),
         )
 
 

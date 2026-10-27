@@ -62,10 +62,19 @@
 git clone https://github.com/zhangwei858/YWJG.git
 cd YWJG
 
-# 2. 启动基础设施 (MySQL 8.0, Redis, Nginx)
+# 2. 创建容器网络并启动基础设施（MySQL 8.0 + Redis；Nginx 网关只在生产编排 start-prod.sh 中）
+docker network create platform-net 2>/dev/null || true
+cp env.conf.example env.conf          # 按提示填写口令；env.conf 不入库
 docker compose -f docker-compose.infra.yml up -d
 
-# 3. 启动所有服务（各服务启动时自跑 migration，五个域库的表/视图/触发器会自动建齐）
+# 3. 准备 Python 虚拟环境（start-dev.sh 优先使用 services/.venv，缺失才回退仓库根 .venv）
+python -m venv services/.venv
+services/.venv/Scripts/pip install -e packages/shared-python   # Linux/macOS 用 services/.venv/bin/pip
+for s in cooperation-main uaca-pre quota administration bern-drg data-front; do
+  services/.venv/Scripts/pip install -r "services/$s/backend/requirements.txt"
+done
+
+# 4. 启动所有服务（各服务启动时自跑 migration，五个域库的表/视图/触发器会自动建齐）
 ./start-dev.sh
 ```
 

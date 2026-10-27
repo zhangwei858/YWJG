@@ -4,7 +4,7 @@
       <template #header>
         <div class="flex-between">
           <span class="card-title">视图清单（对外接口 23 项）</span>
-          <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 160px" @change="load">
+          <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width: 160px" @change="onFilterChange">
             <el-option label="草稿 draft" value="draft" />
             <el-option label="映射中 mapping" value="mapping" />
             <el-option label="试跑通过 tested" value="tested" />
@@ -62,6 +62,15 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <el-pagination
+        class="mt-md"
+        layout="total, prev, pager, next, jumper"
+        :total="total"
+        :page-size="pageSize"
+        :current-page="page"
+        @current-change="onPageChange"
+      />
     </el-card>
   </div>
 </template>
@@ -75,14 +84,33 @@ const router = useRouter()
 const loading = ref(false)
 const rows = ref<ViewDef[]>([])
 const statusFilter = ref('')
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(50)
 
 async function load() {
   loading.value = true
   try {
-    rows.value = (await listViews(statusFilter.value || undefined)) as any
+    const res = await listViews({
+      status: statusFilter.value || undefined,
+      page: page.value,
+      page_size: pageSize.value,
+    })
+    rows.value = res.items
+    total.value = res.total
   } finally {
     loading.value = false
   }
+}
+
+function onFilterChange() {
+  page.value = 1
+  load()
+}
+
+function onPageChange(p: number) {
+  page.value = p
+  load()
 }
 
 function goMapping(row: ViewDef) {

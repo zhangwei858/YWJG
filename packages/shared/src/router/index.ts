@@ -40,6 +40,23 @@ function checkPerm(auth: AuthStoreLike, to: { meta: { perm?: unknown } }): boole
   return !perm || auth.hasPerm(perm)
 }
 
+const CHANGE_PW_ROUTE = 'ChangePassword'
+
+/**
+ * UACA-012：后端对密码过期账号除豁免路径外全量 403，前端据此强制落到改密页。
+ * 仅当该应用注册了 ChangePassword 路由时才生效（其它服务未注册即保持原行为）；
+ * 公共路由只在用户信息已加载时才拦，避免冷启动 SSO 阶段为判断过期多打一次 /auth/me。
+ */
+function passwordChangeRedirect(
+  router: Router,
+  auth: AuthStoreLike,
+  to: { name?: unknown },
+): { name: string } | null {
+  const need = (auth.user as { need_change_password?: boolean } | null)?.need_change_password
+  if (!need || to.name === CHANGE_PW_ROUTE || !router.hasRoute(CHANGE_PW_ROUTE)) return null
+  return { name: CHANGE_PW_ROUTE }
+}
+
 /** 子服务守卫：等待门户 SSO 注入 token，失败跳门户登录页（子服务无独立登录页） */
 export function setupChildGuards(router: Router, useAuthStore: UseAuthStore): void {
   markChildApp()
@@ -49,6 +66,11 @@ export function setupChildGuards(router: Router, useAuthStore: UseAuthStore): vo
 
     // 公共路由直接放行
     if (to.meta.public) {
+      const pw = passwordChangeRedirect(router, auth, to)
+      if (pw) {
+        next(pw)
+        return
+      }
       next()
       return
     }
@@ -93,6 +115,12 @@ export function setupChildGuards(router: Router, useAuthStore: UseAuthStore): vo
       }
     }
 
+    const pw = passwordChangeRedirect(router, auth, to)
+    if (pw) {
+      next(pw)
+      return
+    }
+
     if (!checkPerm(auth, to)) {
       next({ path: '/' })
       return
@@ -133,6 +161,12 @@ export function setupPortalGuards(router: Router, useAuthStore: UseAuthStore): v
         next({ path: '/login', query: { redirect: to.fullPath } })
         return
       }
+    }
+
+    const pw = passwordChangeRedirect(router, auth, to)
+    if (pw) {
+      next(pw)
+      return
     }
 
     if (!checkPerm(auth, to)) {

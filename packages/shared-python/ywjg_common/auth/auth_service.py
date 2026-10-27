@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from ..security import (
+    burn_password_verify,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -60,21 +61,16 @@ async def login(req: LoginRequest) -> dict:
         req.username,
     )
 
-    # 2. 用户不存在：统一返回"用户名或密码错误"（避免账户枚举）
+    # 2. 用户不存在/已删除：统一返回"用户名或密码错误"（避免账户枚举）。
+    #    UACA-022：该分支必须先烧一次同成本 bcrypt，否则 1.4ms vs 385ms 的耗时差
+    #    本身就是可直接利用的用户名枚举 oracle
     if row is None or row["is_deleted"]:
+        burn_password_verify(req.password)
         raise AuthError("用户名或密码错误")
 
-    # 3. 账户状态校验
-    if row["status"] != 1:
-        raise AuthError("账户已被禁用，请联系管理员")
-
-    # 4. 锁定校验
-    locked_until = row["locked_until"]
-    if locked_until is not None and locked_until > _db_now_naive():
-        raise AuthError(f"账户已锁定，请于 {locked_until.strftime('%H:%M')} 后重试")
-
-    # 5. 密码校验：失败计数原子 +1，达到阈值锁定（与 uaca-pre 同一套 sys_user 锁定策略）
+    # 3. 密码校验：失败计数原子 +1，达到阈值锁定（与 uaca-pre 同一套 sys_user 锁定策略）
     #    SHR-004：先读后写会丢并发计数，必须单条语句原子自增
+    #    UACA-022：状态/锁定判定后置于本步之后，禁用/锁定文案只暴露给已掌握密码者
     settings = get_settings()
     if not verify_password(req.password, row["password_hash"]):
         # 注意 SET 求值自左向右：必须先写 locked_until（读取自增前旧值），再自增计数，
@@ -93,13 +89,28 @@ async def login(req: LoginRequest) -> dict:
         new_count = await db.fetchval(
             "SELECT login_fail_count FROM `public`.`sys_user` WHERE id = $1", row["id"]
         )
+        # SHR-023：对外只回"用户名或密码错误"，不回剩余尝试次数、也不回"账户已锁定"——
+        # 这两句都只在密码错误分支出现，等于告诉攻击者"这个用户名是真实存在的"。
+        # 锁定状态改由第 4 步（密码正确时）提示，锁定事实仍写库并由触发器进审计。
         if (new_count or 0) >= settings.login_max_fail:
-            raise AuthError(f"密码错误次数过多，账户已锁定 {settings.login_lock_minutes} 分钟")
-        raise AuthError(f"用户名或密码错误，剩余尝试 {settings.login_max_fail - new_count} 次")
+            logger.warning(
+                "用户 %s 连续密码错误 %s 次，账户已锁定 %s 分钟",
+                row["username"], new_count, settings.login_lock_minutes,
+            )
+        raise AuthError("用户名或密码错误")
 
-    # 6. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户）
+    # 4. 账户状态/锁定校验（锁定不再回显解锁时间点）
+    if row["status"] != 1:
+        raise AuthError("账户已被禁用，请联系管理员")
+    locked_until = row["locked_until"]
+    if locked_until is not None and locked_until > _db_now_naive():
+        raise AuthError("账户已锁定，请稍后重试")
+
+    # 5. 登录成功：重置失败计数，记录登录时间（带审计上下文，触发器记真实用户）
     async with db.transaction() as conn:
-        await db.set_user_context(conn, row["id"], row["username"], "auth")
+        # 登录请求无 Bearer token，中间件取不到角色 → 用 DB 查出的 role_code 覆盖
+        await db.set_user_context(conn, row["id"], row["username"], "auth",
+                                  role=row["role_code"])
         await conn.execute(
             """
             UPDATE `public`.`sys_user`
@@ -109,27 +120,30 @@ async def login(req: LoginRequest) -> dict:
             row["id"],
         )
 
-    # 7. 生成双令牌（携带 org_id）
+    # 6. 生成双令牌（携带 org_id 与令牌世代 epoch）
+    #    UACA-006 残留：epoch 必须同时打进 access token。此前只有 refresh 侧带，
+    #    guard 的世代校验对登录签发的 AT 整段跳过（payload.get("epoch") is None），
+    #    改密/重置后其他五域的门户会话只能等黑名单兜底或 ≤30min 自然过期
+    epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{row['id']}") or "0"
     access_token, access_jti, access_expire = create_access_token(
         user_id=row["id"],
         username=row["username"],
         role_code=row["role_code"],
-        extra={"org_id": row.get("org_id")},
+        extra={"org_id": row.get("org_id"), "epoch": epoch},
     )
     refresh_token, refresh_jti, refresh_expire = create_refresh_token(
         user_id=row["id"], username=row["username"]
     )
 
-    # 8. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
+    # 7. Refresh Token 存入 Redis（key: rt:{jti}，值 {user_id}:{epoch}）
     #    epoch 为用户令牌世代：改密/重置密码会 bump（rt-epoch:{uid}），旧 token 随即吊销
-    epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{row['id']}") or "0"
     await redis_client.set(
         f"{RT_KEY_PREFIX}{refresh_jti}",
         f"{row['id']}:{epoch}",
         expire=refresh_expire,
     )
 
-    # 9. 构造用户信息（含 org_id）
+    # 8. 构造用户信息（含 org_id）
     user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构名称
     if row.get("org_id"):
@@ -189,21 +203,29 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("刷新令牌已失效，请重新登录")
 
     # 重新签发 access token
+    # CM-027：角色 LEFT JOIN 带 r.is_deleted = 0（与 login `:54`、guard `:138` 同口径），
+    # 角色被软删后在刷新时就干净拒绝，而不是签出"看似正常"的 token 让后续请求 401
     row = await db.fetchrow(
         """
-        SELECT u.id, u.username, u.status, r.role_code
-        FROM `public`.`sys_user` u JOIN `public`.`sys_role` r ON u.role_id = r.id
+        SELECT u.id, u.username, u.status, u.org_id, r.role_code
+        FROM `public`.`sys_user` u
+        LEFT JOIN `public`.`sys_role` r ON u.role_id = r.id AND r.is_deleted = 0
         WHERE u.id = $1 AND u.is_deleted = 0
         """,
         int(payload["sub"]),
     )
     if row is None:
         raise AuthError("用户不存在")
+    if row["role_code"] is None:
+        raise AuthError("角色已失效，请联系管理员")
     if row["status"] != 1:
         raise AuthError("账户已被禁用")
 
+    # CM-006：刷新必须带上 org_id（数据隔离依据），否则刷新一次就丢机构归属；
+    # epoch 与 RT 世代同源，保证改密/重置后签出的 access token 同样进入吊销链
     access_token, _, access_expire = create_access_token(
-        user_id=row["id"], username=row["username"], role_code=row["role_code"]
+        user_id=row["id"], username=row["username"], role_code=row["role_code"],
+        extra={"org_id": row["org_id"], "epoch": current_epoch},
     )
 
     # 轮换：旧 refresh token 已在上面被原子消费作废，直接签发新的（防止旧 token 被重放）

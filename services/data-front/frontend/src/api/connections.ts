@@ -2,6 +2,7 @@
  * 源库连接管理 API
  */
 import request from '@/utils/request'
+import type { ListResult } from './types'
 
 export interface SourceConnection {
   id: number
@@ -31,7 +32,7 @@ export interface ConnectionPayload {
 }
 
 export function listConnections() {
-  return request.get('/connections')
+  return request.get<ListResult<SourceConnection>>('/connections')
 }
 
 export function createConnection(data: ConnectionPayload) {
@@ -46,6 +47,12 @@ export function deleteConnection(id: number) {
   return request.delete(`/connections/${id}`)
 }
 
+export interface TestResult {
+  ok: boolean
+  /** 已脱敏：保留 ORA-/errno 等错误码，抹掉主机、端口、库名与账号（DF-030） */
+  message: string
+}
+
 export function testConnection(id: number) {
-  return request.post(`/connections/${id}/test`)
+  return request.post<TestResult>(`/connections/${id}/test`)
 }

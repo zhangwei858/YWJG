@@ -34,17 +34,8 @@ export function getDepartmentSummary(): Promise<any[]> {
   return request.get('/departments/summary') as any
 }
 
-export function createDepartment(data: any): Promise<Department> {
-  return request.post('/departments', data) as any
-}
-
-export function updateDepartment(id: number, data: any): Promise<Department> {
-  return request.put(`/departments/${id}`, data) as any
-}
-
-export function deleteDepartment(id: number): Promise<void> {
-  return request.delete(`/departments/${id}`) as any
-}
+// 写操作（创建/更新/删除）归 administration 的 /api/v1/admin/departments，
+// quota 只读（INFRA-019 / 约定 2.4 V-1）。
 
 export function listDepartmentPhysicians(id: number): Promise<any[]> {
   return request.get(`/departments/${id}/physicians`) as any

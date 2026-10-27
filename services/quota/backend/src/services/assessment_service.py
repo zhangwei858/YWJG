@@ -106,14 +106,10 @@ async def get_indicator(indicator_id: int) -> dict[str, Any] | None:
             "data_source": None, "remark": None,
         })
 
-    # 模拟历史趋势
-    base_score = indicator.get("score") or 80
-    indicator["history"] = [
-        {"period": "2024年下半年", "value": round((base_score - 5) * 10) / 10, "rank": (indicator.get("rank_national") or 1000) + 200},
-        {"period": "2025年上半年", "value": round((base_score - 3) * 10) / 10, "rank": (indicator.get("rank_national") or 1000) + 120},
-        {"period": "2025年下半年", "value": round((base_score - 1) * 10) / 10, "rank": (indicator.get("rank_national") or 1000) + 50},
-        {"period": "2026年上半年", "value": base_score, "rank": indicator.get("rank_national") or 1000},
-    ]
+    # QUOTA-010：此处曾按 base_score 递减编造 4 期"历史趋势"（2024 下半年→2026 上半年），
+    # 库里没有历史评分表，接口却返回一条稳步上升的走势——三级考核数据对外报送，伪造走势
+    # 不是"演示"而是错数。真实的历史只能来自逐期落库的 t_quota_assessment_score，
+    # 因此这里只回显当期实分（trend 字段来自评分行本身），不再拼数组。
     indicator["is_national_monitor"] = bool(indicator.get("is_national_monitor"))
     return indicator
 

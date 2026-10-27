@@ -76,6 +76,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { Search, Download } from '@element-plus/icons-vue'
 import { getDrgStructureReport, exportIndicatorReport, type DrgStructureItem } from '@/api/indicatorReports'
+import { exportToCsv } from '@/utils/export'
 
 const loading = ref(false)
 const monthKey = ref('')
@@ -116,13 +117,12 @@ async function handleExport() {
   const type = status.value === 'active' ? 'drg_active' : 'drg_inactive'
   try {
     const res = await exportIndicatorReport({ report_type: type, month_key: monthKey.value || undefined })
-    const blob = new Blob([JSON.stringify(res.items, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `DRG${statusLabel.value}_${monthKey.value || '全部'}.json`
-    a.click()
-    URL.revokeObjectURL(url)
+    // BERNDRG-018：改前把 items 直接 JSON.stringify 成 .json 文件下载。
+    // 后端导出项已是中文表头的扁平行，列序取首行键序，统一走 CSV（含公式注入防护）。
+    const rows = res.items ?? []
+    if (rows.length === 0) return
+    const columns = Object.keys(rows[0]).map((key) => ({ key, label: key }))
+    exportToCsv(`DRG疾病结构_${statusLabel.value}_${monthKey.value || '全部期间'}`, columns, rows)
   } catch { /* 拦截器已提示 */ }
 }
 

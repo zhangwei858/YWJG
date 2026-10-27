@@ -8,6 +8,7 @@ localStorage（前端已移除硬编码自动登录，测试不再依赖它）�
 """
 import json
 import os
+import sys
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -16,10 +17,12 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SCREEN_DIR = os.path.join(ROOT, "screenshots")
 os.makedirs(SCREEN_DIR, exist_ok=True)
 
-QA_USER = os.environ.get("QA_USER", "user_admin")
-QA_PASS = os.environ.get("QA_PASS", "Admin@2026!")
-# 这对凭据由 qa-tests/seed_test_data.sql 的 0b 段建（id 9002，角色 admin → is_admin 绕过权限点）；
-# 重建库跑完该种子文件才能登录。生产库不存在此账号，也不得把该口令当真实凭据。
+sys.path.insert(0, os.path.dirname(ROOT))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
+# 这对凭据由执行者按 qa-tests/seed_test_data.sql 建到"测试实例"（id 9002，角色 admin → is_admin 绕过权限点）；
+# 生产库不存在此账号。源码不再内置口令（INFRA-025）。
 
 # 5 个前端 × 主要路由（从各前端 src/router/index.ts 真实提取）
 # backend: 该前端对应后端端口（API 登录用）

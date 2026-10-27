@@ -91,6 +91,11 @@
 - 文件：`backend/src/services/credential_service.py`（get_statistics 加 org 参数，状态分布/类型分布/到期预警三查询同口径 `(c.org_id=$1 OR c.org_id IS NULL)`）；`backend/src/api/v1/credentials.py` 传 user.org_id。
 - live：`/credentials/statistics` 200（表空全 0）；SQL 含 org 子句执行无 500。
 
+### ADMIN-020 【P2】培训模块事务缺 set_user_context，审计无操作人 ✅（B9 补登）
+- 文件：`backend/src/services/training_service.py`
+- 修复：现有 8 处 `set_user_context`（:33,81,118,135,178,205,244,349），覆盖课程增删改、题目增删改、报名、成绩插入；成绩 INSERT 同时改入事务，保证审计会话变量与业务写同连接。
+- 说明：本项在 B4 已实际修复但 fix-log 两段均漏登（复核阶段按台账缺记挂 T-7），B9 收尾补记于此，代码未再改动。
+
 ### ADMIN-021 【P2】科室更新不防环 ✅
 - 文件：`backend/src/services/department_service.py`（update 沿新 parent 链上溯，若回到自身 → 422）
 - live：A(parent 901)→B(parent A) 后尝试 A.parent=B → **422 "不能将科室移动到其子科室之下…"**，树接口中 A/B 均正常在树（修前会双消失）。
@@ -100,11 +105,11 @@
 - live：详情返回真实计数值（验证行无职称记录 → 0，与列表口径一致，无语法/取参错误）。
 
 ## 未修复项与原因
-- **ADMIN-006（播种部分）**：sys_permission 播种归 B3（uaca 迁移，平台级）；所需码全集已列于上方，供 B3 直接使用。
+- ~~**ADMIN-006（播种部分）**：sys_permission 播种归 B3（uaca 迁移，平台级）~~ → **已闭（B9）**：uaca-pre `V6__seed_training_question_manage_perm.sql` 补种 `training:question:manage` 并绑 admin，live `sys_permission`=112、迁移历史 1~6。
 - **ADMIN-013【P1】职称变更无列表/审核**：属新功能（列表+审批接口+前端审批页），非既有缺陷的最小修复；本批工时未覆盖，留待产品/后续批次补齐闭环。未改动。
 - **ADMIN-016【P1】合理用药 INNER JOIN 丢行**：复核代码属实（count 无 JOIN、明细 INNER JOIN），但"department_id=0 全院哨兵在前端筛选语义"需产品口径确认（列表如补 LEFT JOIN + '全院' 占位会改变前端列显示契约）；未单方面改统计口径。
 - **ADMIN-018【P1】核心制度 TOCTOU 重复**：涉及 V 迁移加唯一键（存量同日同科重复行会先撞 DDL），需先产品确认存量清洗规则；未动。
-- **ADMIN-023【P3】通知已阅软删态不可恢复**：P3、触发面为运维/未来撤回功能（系统无撤回入口），且改动触碰已验证的幂等计数逻辑，本批不动。
+- ~~**ADMIN-023【P3】通知已阅软删态不可恢复**：P3、触发面为运维/未来撤回功能，且改动触碰已验证的幂等计数逻辑，B4 未动~~ → **已修（B9）**：`notice_service.mark_read` 改为"复活软删行 → 兜底 INSERT IGNORE → 命中才 +1"，live 幂等/复活/计数三项已验（见 `fix-log/b9-fix.md`）。
 
 ## 验证结果汇总
 - `services/.venv/bin/python -m pytest qa-tests/api qa-tests/backend -q`：**44 passed / 1 failed**（修前基线相同；failed 为 test_dimensions 用 root 无密码连库的测试自身 bug，非本批引入）。

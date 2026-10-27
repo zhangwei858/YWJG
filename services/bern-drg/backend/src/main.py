@@ -6,6 +6,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from ywjg_common import migration
+from ywjg_common.audit_context import add_audit_middleware
+from ywjg_common.security_headers import add_security_headers
+from ywjg_common.config import docs_urls
 from .config import get_settings
 from .core.exceptions import register_exception_handlers
 from .database import db
@@ -43,10 +46,12 @@ async def lifespan(app: FastAPI):
     logger.info("=== 启动 %s ===", get_settings().app_name)
     # 结构迁移（自研 runner，见 docs/数据库Schema所有权与变更约定.md）
     # 已部署环境首次接入：设 MIGRATION_BASELINE=1，V1 只登记不重复执行
+    # （登记前有对象存在性自检，空库误设会拒绝启动；豁免用 MIGRATION_BASELINE_FORCE=1）
     await migration.run(
         "bern-drg",
         _MIGRATION_DIR,
         baseline_version=migration.baseline_from_env(),
+        force=migration.baseline_force_from_env(),
     )
     await db.connect()
     await redis_client.connect()
@@ -64,9 +69,7 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version=get_app_version(),
         description="bern-drg 服务 - DRG 查询",
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        **docs_urls(settings.app_env),
         lifespan=lifespan,
     )
 
@@ -77,6 +80,9 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    add_audit_middleware(app)
+    add_security_headers(app)
 
     register_exception_handlers(app)
     app.include_router(v1_router)

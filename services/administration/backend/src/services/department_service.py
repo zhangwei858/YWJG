@@ -19,28 +19,27 @@ logger = logging.getLogger(__name__)
 
 async def list_departments_tree(org_id: int | None = None) -> list[dict]:
     """获取全部科室，构造树。"""
-    if org_id is not None:
-        rows = await db.fetch(sql.DEPARTMENT_ALL, org_id)
-    else:
-        rows = await db.fetch(sql.DEPARTMENT_ALL.replace("AND (org_id = $1 OR org_id IS NULL)", ""))
+    rows = await db.fetch(sql.DEPARTMENT_ALL, org_id)
     nodes = [_row_to_dept_out(r) for r in rows]
     return _build_tree([n.model_dump() for n in nodes])
 
 
 async def list_departments_flat(org_id: int | None = None) -> list[dict]:
     """获取全部科室扁平列表。"""
-    if org_id is not None:
-        rows = await db.fetch(sql.DEPARTMENT_ALL, org_id)
-    else:
-        rows = await db.fetch(sql.DEPARTMENT_ALL.replace("AND (org_id = $1 OR org_id IS NULL)", ""))
+    rows = await db.fetch(sql.DEPARTMENT_ALL, org_id)
     return [_row_to_dept_out(r).model_dump() for r in rows]
 
 
-async def get_department(dept_id: int) -> DepartmentOut:
-    row = await db.fetchrow(sql.DEPARTMENT_GET, dept_id)
+async def get_department(dept_id: int, org_id: int | None = None) -> DepartmentOut:
+    return _row_to_dept_out(await _get_scoped(dept_id, org_id))
+
+
+async def _get_scoped(dept_id: int, org_id: int | None) -> dict:
+    """按机构归属取科室（QUOTA-016：只认 id 会跨机构读写删）。"""
+    row = await db.fetchrow(sql.DEPARTMENT_GET, dept_id, org_id)
     if row is None:
         raise NotFoundError("科室不存在")
-    return _row_to_dept_out(row)
+    return row
 
 
 async def create_department(
@@ -51,7 +50,7 @@ async def create_department(
         raise ConflictError(f"科室代码已存在: {req.dept_code}")
     # 父科室存在性
     if req.parent_id:
-        parent = await db.fetchval(sql.DEPARTMENT_GET, req.parent_id)
+        parent = await db.fetchval(sql.DEPARTMENT_GET, req.parent_id, org_id)
         if not parent:
             raise ValidationError("父科室不存在")
 
@@ -63,49 +62,52 @@ async def create_department(
             req.sort_order, req.contact_phone, req.contact_person,
             req.status, org_id, operator_id,
         )
-        row = await conn.fetchrow(sql.DEPARTMENT_GET, new_id)
+        row = await conn.fetchrow(sql.DEPARTMENT_GET, new_id, org_id)
     return _row_to_dept_out(row)
 
 
 async def update_department(
-    dept_id: int, req: DepartmentUpdate, operator_id: int
+    dept_id: int, req: DepartmentUpdate, operator_id: int, org_id: int | None = None
 ) -> DepartmentOut:
-    if req.parent_id == dept_id:
-        raise ValidationError("父科室不能是自己")
+    changes = req.model_dump(exclude_unset=True)
+    if not changes:
+        raise ValidationError("未提供任何要更新的字段")
+    # NOT NULL 列显式传 null 必须拒，否则 1048 冒 500（QUOTA-004）
+    for field in sql.DEPARTMENT_REQUIRED_FIELDS:
+        if field in changes and changes[field] is None:
+            raise ValidationError(f"{field} 不能为空")
+    if "parent_id" in changes and changes["parent_id"] is not None:
+        await _assert_parent_valid(dept_id, changes["parent_id"], org_id)
 
+    await _get_scoped(dept_id, org_id)  # 归属与存在性前置，避免 UPDATE 0 后假成功
+
+    upd_sql, upd_args = sql.build_update(dept_id, changes, org_id, operator_id)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "department")
-        # 环防（ADMIN-021）：新父科室不能是当前科室的后代，沿 parent 链上溯校验
-        if req.parent_id is not None and req.parent_id != 0:
-            cursor = req.parent_id
-            seen: set[int] = set()
-            while cursor is not None and cursor > 0:
-                if cursor in seen:
-                    break  # 库内已有环，止于重复点
-                seen.add(cursor)
-                if cursor == dept_id:
-                    raise ValidationError(
-                        "不能将科室移动到其子科室之下：会形成循环引用（环上科室将从树中消失）"
-                    )
-                cursor = await conn.fetchval(
-                    "SELECT parent_id FROM `public`.`department` WHERE id = $1 AND is_deleted = 0",
-                    cursor,
-                )
-        result = await conn.execute(
-            sql.DEPARTMENT_UPDATE,
-            dept_id, req.dept_name, req.parent_id, req.category,
-            req.sort_order, req.contact_phone, req.contact_person,
-            req.status, operator_id,
-        )
-        if result == "UPDATE 0":
-            raise NotFoundError("科室不存在")
-        row = await conn.fetchrow(sql.DEPARTMENT_GET, dept_id)
+        await conn.execute(upd_sql, *upd_args)
+        row = await conn.fetchrow(sql.DEPARTMENT_GET, dept_id, org_id)
+    if row is None:
+        raise NotFoundError("科室不存在")
     return _row_to_dept_out(row)
 
 
-async def delete_department(dept_id: int, operator_id: int) -> None:
+async def _assert_parent_valid(dept_id: int, parent_id: int, org_id: int | None) -> None:
+    """父科室校验：存在、不是自己、不在自己的子树里（QUOTA-011 的 A↔B 互指成环）。"""
+    if parent_id == dept_id:
+        raise ValidationError("父科室不能是自己")
+    if not await db.fetchval(sql.DEPARTMENT_GET, parent_id, org_id):
+        raise ValidationError("父科室不存在")
+    subtree = await db.fetch(sql.DEPARTMENT_SUBTREE, dept_id, org_id)
+    if parent_id in {r["id"] for r in subtree}:
+        raise ValidationError("父科室不能是自己的下级科室（会形成循环隶属关系）")
+
+
+async def delete_department(
+    dept_id: int, operator_id: int, org_id: int | None = None
+) -> None:
+    await _get_scoped(dept_id, org_id)
     # 检查子科室
-    if await db.fetchval(sql.DEPARTMENT_HAS_CHILDREN, dept_id):
+    if await db.fetchval(sql.DEPARTMENT_HAS_CHILDREN, dept_id, org_id):
         raise ValidationError("存在子科室，不能删除")
     # 检查关联医师
     if await db.fetchval(sql.DEPARTMENT_HAS_PHYSICIAN, dept_id):
@@ -113,14 +115,13 @@ async def delete_department(dept_id: int, operator_id: int) -> None:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "department")
-        result = await conn.execute(sql.DEPARTMENT_SOFT_DELETE, dept_id, operator_id)
+        result = await conn.execute(sql.DEPARTMENT_SOFT_DELETE, dept_id, org_id, operator_id)
     if result == "UPDATE 0":
         raise NotFoundError("科室不存在")
 
 
-async def list_department_physicians(dept_id: int) -> list[dict]:
-    dept = await db.fetchval(sql.DEPARTMENT_GET, dept_id)
-    if not dept:
+async def list_department_physicians(dept_id: int, org_id: int | None = None) -> list[dict]:
+    if not await db.fetchval(sql.DEPARTMENT_GET, dept_id, org_id):
         raise NotFoundError("科室不存在")
     rows = await db.fetch(sql.DEPARTMENT_PHYSICIAN_LIST, dept_id)
     return [
@@ -140,9 +141,9 @@ async def list_department_physicians(dept_id: int) -> list[dict]:
     ]
 
 
-async def get_department_summary() -> list[dict]:
-    """获取所有科室的医师统计。"""
-    rows = await db.fetch(sql.DEPARTMENT_SUMMARY)
+async def get_department_summary(org_id: int | None = None) -> list[dict]:
+    """获取所有科室的医师统计（按机构归属过滤，与列表口径一致）。"""
+    rows = await db.fetch(sql.DEPARTMENT_SUMMARY, org_id)
     return [
         {
             "dept_id": r["dept_id"],

@@ -14,6 +14,7 @@ import logging
 from typing import Any, Optional
 
 from ..security import get_aes
+from ..sqlbind import LIKE_ESCAPE_SQL, like_contains
 from .deps import configure, dep  # noqa: F401  (configure 供各 shim 统一导入)
 from .schemas import UserInfo
 
@@ -81,8 +82,11 @@ async def list_users(
     args: list[Any] = []
     idx = 1
     if keyword:
-        where.append(f"(u.username LIKE ${idx} OR u.real_name LIKE ${idx})")
-        args.append(f"%{keyword}%")
+        # CM-023 同类：关键词里的通配符必须转义，否则 keyword=% 直接返回全表
+        where.append(
+            f"(u.username LIKE ${idx}{LIKE_ESCAPE_SQL} OR u.real_name LIKE ${idx}{LIKE_ESCAPE_SQL})"
+        )
+        args.append(like_contains(keyword))
         idx += 1
     if role_id:
         where.append(f"u.role_id = ${idx}")
