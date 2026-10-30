@@ -285,9 +285,15 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
                 iargs.append(1 if req.severity == "urgent" else 0)
                 level_filter = f" AND (ir.incident_level >= 3) = ${len(iargs)}"
             rows = await db.fetch(
-                dash_sql.ALERT_INCIDENT_LIST.format(
-                    iwhere=iwhere, level_filter=level_filter, limit_idx=len(iargs) + 1,
-                ),
+                f"""
+                SELECT ir.id, ir.report_no, ir.incident_type, ir.incident_level,
+                       ir.occur_time, ir.created_at, d.dept_name
+                FROM `admin`.t_admin_incident ir
+                LEFT JOIN department d ON ir.dept_id = d.id
+                WHERE ir.status IN (0, 1) AND ir.is_deleted = 0 AND ir.incident_level >= 2{iwhere}{level_filter}
+                ORDER BY ir.incident_level DESC, ir.created_at DESC
+                LIMIT ${len(iargs) + 1}
+                """,
                 *iargs, limit,
             )
             for r in rows:
@@ -297,7 +303,7 @@ async def list_alerts(req: AlertQuery, user_id: int, role_code: str, org_id: int
                     "title": f"不良事件 {r['report_no']} (等级{r['incident_level']}) 待处理",
                     "detail": f"发生时间: {r['occur_time'].isoformat() if r['occur_time'] else ''}",
                     "severity": "urgent" if r["incident_level"] >= 3 else "warning",
-                    "dept_name": "",
+                    "dept_name": r["dept_name"] or "",
                     "link": "/incidents",
                     "created_at": r["created_at"].isoformat() if r["created_at"] else None,
                 })

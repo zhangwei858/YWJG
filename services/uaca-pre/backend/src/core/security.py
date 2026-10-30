@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ywjg_common.security import (
     AES256GCM,
+    burn_password_verify,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -17,6 +18,7 @@ __all__ = [
     "get_aes",
     "hash_password",
     "verify_password",
+    "burn_password_verify",
     "create_access_token",
     "create_refresh_token",
     "decode_token",

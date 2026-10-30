@@ -71,6 +71,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '病组分析', icon: 'DataAnalysis', perm: 'drg:read' },
       },
       {
+        // BERNDRG-010：列表页 goDetail 一直在 push 这个名字，路由缺失导致跳转落进 404 兜底
+        path: 'groups/analysis/:drgCode',
+        name: 'DrgGroupAnalysisDetail',
+        component: () => import('@/views/DrgGroupAnalysisDetail.vue'),
+        meta: { title: '病组分析明细', hidden: true, perm: 'drg:read' },
+      },
+      {
         path: 'tools/drg2-vs-drg3',
         name: 'Drg2Vs3Tool',
         component: () => import('@/views/Drg2Vs3Tool.vue'),

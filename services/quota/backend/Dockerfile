@@ -2,13 +2,16 @@
 #   docker build -f services/quota/backend/Dockerfile \
 #     --build-arg SERVICE_NAME=quota --build-arg VERSION=0.1.0 \
 #     -t ywjg-quota-backend .
-# 规范 §4.3：多阶段构建（gcc 等编译工具链只存在于 builder 层）、非 root 运行、
-# 固定时区 Asia/Shanghai、HEALTHCHECK、LABEL 元数据、exec 格式 CMD
+# 多阶段构建（INFRA-020 / 规范 §4.3）：gcc 只装进 builder，运行镜像不带编译器；
+# 运行期以非 root 用户 app(10001) 执行，配合 compose 的 read_only/cap_drop/no-new-privileges；
+# 固定时区 Asia/Shanghai、HEALTHCHECK、LABEL 元数据、exec 格式 CMD。
 # （TZ 修复 quota 月切错月问题：DATETIME 均按北京时间存取，容器必须 +08:00）
-
-# ---------- 阶段一：builder —— 依赖安装到独立 prefix /install ----------
-FROM python:3.11-slim AS builder
+FROM python:3.11.9-slim-bookworm AS builder
 ARG SERVICE_NAME
+ARG VERSION=0.1.0
+
+WORKDIR /build
+
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
 
@@ -21,11 +24,10 @@ COPY packages/shared-python /tmp/ywjg-common
 RUN pip install --prefix=/install /tmp/ywjg-common
 
 # 2) 服务依赖
-COPY services/quota/backend/requirements.txt /tmp/requirements.txt
-RUN pip install --prefix=/install -r /tmp/requirements.txt
+COPY services/quota/backend/requirements.txt .
+RUN pip install --prefix=/install -r requirements.txt
 
-# ---------- 阶段二：运行层 —— 无编译器 / 非 root / 固定时区 ----------
-FROM python:3.11-slim
+FROM python:3.11.9-slim-bookworm AS runtime
 ARG SERVICE_NAME
 ARG VERSION=0.1.0
 
@@ -33,26 +35,29 @@ LABEL maintainer="ywjg-platform" \
       version="${VERSION}" \
       description="ywjg quota 服务后端（运营决策中心）"
 
-ENV TZ=Asia/Shanghai \
-    PYTHONUNBUFFERED=1
+# 不生成 .pyc：rootfs 只读时字节码写入会静默失败并拖慢冷启动
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TZ=Asia/Shanghai
 
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
-    && adduser --disabled-password --gecos "" --uid 10001 appuser
+    && groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
 
-# 3) 从 builder 拷贝 site-packages 与入口脚本（两阶段同基础镜像，路径一致）
 COPY --from=builder /install /usr/local
 
-# 4) 服务源码 + 迁移脚本（db/migration，启动时由 runner 执行）
+# 3) 服务源码 + 迁移脚本（db/migration，启动时由 runner 执行）
 COPY services/quota/backend/src/ ./src/
 COPY services/quota/backend/db/ ./db/
 
-RUN echo "$VERSION" > /app/VERSION \
-    && mkdir -p /app/secrets \
-    && chown -R appuser:appuser /app
+RUN mkdir -p /app/secrets \
+    && echo "$VERSION" > /app/VERSION \
+    && chown -R app:app /app
 
-USER appuser
+USER app
 
 EXPOSE 8003
 

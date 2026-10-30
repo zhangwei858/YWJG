@@ -2,16 +2,13 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable
 
 from ..database import db
 from ..schemas.institution import InstitutionCreate, InstitutionUpdate
 from ..sql import institutions as sql
 
 logger = logging.getLogger(__name__)
-
-# 审计触发器额外读取的请求上下文会话变量（CM-010）
-_REQUEST_CTX_VARS = ("@app_ip", "@app_ua", "@app_url", "@app_method", "@app_user_role")
 
 
 async def list_institutions() -> list[dict]:
@@ -26,46 +23,19 @@ async def get_institution(institution_id: int) -> dict | None:
     return dict(row) if row else None
 
 
-async def _set_request_context(conn, request_ctx: Optional[dict[str, str]]) -> None:
-    """设置审计触发器使用的请求上下文会话变量（CM-010）。
+async def _run_write(operator_id: int, write: Callable[[Any], Awaitable]):
+    """在事务内写审计上下文并执行写入（CM-009：补齐真实操作人）。
 
-    事件结束后必须复位，防止连接回池后残留污染后续写的审计记录。
+    请求侧上下文（IP/UA/URL/方法/角色）由共享中间件经 contextvars 自动带上，
+    会话变量的复位在 db.transaction() 退出时统一完成。
     """
-    ctx = request_ctx or {}
-    pos = {
-        "@app_ip": ctx.get("ip"),
-        "@app_ua": ctx.get("ua"),
-        "@app_url": ctx.get("url"),
-        "@app_method": ctx.get("method"),
-        "@app_user_role": ctx.get("role"),
-    }
-    await conn.execute(
-        "SET " + ", ".join(f"{k} = ${i + 1}" for i, k in enumerate(pos)),
-        *pos.values(),
-    )
-
-
-async def _run_write(
-    operator_id: int,
-    request_ctx: Optional[dict[str, str]],
-    write: Callable[[Any], Awaitable],
-):
-    """在事务内写审计上下文并执行写入（CM-009：补齐真实操作人）。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "institution")
-        await _set_request_context(conn, request_ctx)
-        try:
-            result = await write(conn)
-        finally:
-            await conn.execute(
-                "SET " + ", ".join(f"{k} = NULL" for k in _REQUEST_CTX_VARS)
-            )
-    return result
+        return await write(conn)
 
 
 async def create_institution(
     data: InstitutionCreate, created_by: int,
-    request_ctx: Optional[dict[str, str]] = None,
 ) -> dict:
     """创建机构。"""
     # CM-005: 唯一性校验含软删除行（库级 UNIQUE 不区分 is_deleted，口径须一致）
@@ -86,14 +56,13 @@ async def create_institution(
             data.logo_url, data.status, created_by,
         )
 
-    new_id = await _run_write(created_by, request_ctx, _do_insert)
+    new_id = await _run_write(created_by, _do_insert)
     row = await db.fetchrow(sql.INSTITUTION_GET, new_id)
     return dict(row)
 
 
 async def update_institution(
     institution_id: int, data: InstitutionUpdate, updated_by: int,
-    request_ctx: Optional[dict[str, str]] = None,
 ) -> dict:
     """更新机构。"""
 
@@ -110,14 +79,13 @@ async def update_institution(
             raise NotFoundError("机构不存在")
         return result
 
-    await _run_write(updated_by, request_ctx, _do_update)
+    await _run_write(updated_by, _do_update)
     row = await db.fetchrow(sql.INSTITUTION_GET, institution_id)
     return dict(row)
 
 
 async def delete_institution(
     institution_id: int, updated_by: int,
-    request_ctx: Optional[dict[str, str]] = None,
 ) -> bool:
     """软删除机构。"""
 
@@ -125,7 +93,7 @@ async def delete_institution(
         result = await conn.execute(sql.INSTITUTION_SOFT_DELETE, institution_id, updated_by)
         return result == "UPDATE 1"
 
-    return await _run_write(updated_by, request_ctx, _do_delete)
+    return await _run_write(updated_by, _do_delete)
 
 
 async def get_user_current_org(user_id: int) -> dict | None:

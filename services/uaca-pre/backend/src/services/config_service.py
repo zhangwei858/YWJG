@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..core.audit_context import apply_audit_session
 from ..core.exceptions import NotFoundError
 from ..database import db
 from ..sql import config as config_sql
@@ -51,7 +50,6 @@ async def update_config(key: str, req_value: str, operator_id: int) -> dict:
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "sys_config")
-        await apply_audit_session(conn)
         await conn.execute(
             config_sql.CONFIG_VALUE_UPDATE,
             req_value, operator_id, key,

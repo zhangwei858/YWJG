@@ -1,8 +1,7 @@
 /**
- * 质量安全模块 API（质量分析 + 督导检查 + 不良事件 + 医德医风）
+ * 质量安全模块 API（督导检查 + 不良事件 + 医德医风）
  */
 import request from '@/utils/request'
-import type { PageResult } from './types'
 
 // =====================================================
 // 督导检查
@@ -57,89 +56,53 @@ export interface SupervisionStatistics {
   pending_rectification: number
 }
 
-/** 督导计划创建参数（对应后端 SupervisionPlanCreate） */
-export interface SupervisionPlanCreateData {
-  plan_name: string
-  check_type: string
-  frequency?: string
-  start_date: string
-  end_date?: string | null
-  target_dept_ids?: number[]
-  inspector_ids?: number[]
-}
-
-/** 督导记录查询参数（对应后端 SupervisionRecordQuery） */
-export interface SupervisionRecordQuery {
-  page?: number
-  page_size?: number
-  plan_id?: number
-  dept_id?: number
-  check_type?: string
-  status?: number
-  start_date?: string
-  end_date?: string
-}
-
-/** 督导计划创建结果 */
-export interface SupervisionPlanCreateResult {
-  plan_id: number
-  plan_name: string
-}
-
-/** 督导记录状态变更结果 */
-export interface SupervisionStatusResult {
-  record_id: number
-  status: number
-  status_name: string
-}
-
 export function getSupervisionPlans(): Promise<SupervisionPlan[]> {
   return request.get<SupervisionPlan[]>('/supervisions/plans')
 }
 
-export function createSupervisionPlan(data: SupervisionPlanCreateData): Promise<SupervisionPlanCreateResult> {
-  return request.post<SupervisionPlanCreateResult>('/supervisions/plans', data)
+export function createSupervisionPlan(data: Partial<SupervisionPlan>) {
+  return request.post('/supervisions/plans', data)
 }
 
 export function toggleSupervisionPlan(planId: number, status: number): Promise<void> {
-  return request.patch<void>(`/supervisions/plans/${planId}/toggle`, null, {
+  return request.patch(`/supervisions/plans/${planId}/toggle`, null, {
     params: { status },
   })
 }
 
-export function getSupervisionRecords(params: SupervisionRecordQuery): Promise<PageResult<SupervisionRecord>> {
-  return request.get<PageResult<SupervisionRecord>>('/supervisions/records', { params })
+export function getSupervisionRecords(params: Record<string, any>) {
+  return request.get('/supervisions/records', { params })
 }
 
 export function executeSupervisionRecord(recordId: number, data: {
   result: number
   issue_desc?: string
   rectification_deadline?: string
-}): Promise<SupervisionStatusResult> {
-  return request.post<SupervisionStatusResult>(`/supervisions/records/${recordId}/execute`, data)
+}) {
+  return request.post(`/supervisions/records/${recordId}/execute`, data)
 }
 
 export function submitRectification(recordId: number, data: {
   rectification_result: string
   rectification_file?: string
-}): Promise<SupervisionStatusResult> {
-  return request.post<SupervisionStatusResult>(`/supervisions/records/${recordId}/rectification`, data)
+}) {
+  return request.post(`/supervisions/records/${recordId}/rectification`, data)
 }
 
-export function verifyRectification(recordId: number, data: { passed: boolean }): Promise<SupervisionStatusResult> {
-  return request.post<SupervisionStatusResult>(`/supervisions/records/${recordId}/verify`, data)
+export function verifyRectification(recordId: number, data: { passed: boolean }) {
+  return request.post(`/supervisions/records/${recordId}/verify`, data)
 }
 
-export function getMySupervisionTasks(): Promise<SupervisionRecord[]> {
-  return request.get<SupervisionRecord[]>('/supervisions/my-tasks')
+export function getMySupervisionTasks() {
+  return request.get('/supervisions/my-tasks')
 }
 
-export function getPendingRectifications(): Promise<SupervisionRecord[]> {
-  return request.get<SupervisionRecord[]>('/supervisions/pending')
+export function getPendingRectifications() {
+  return request.get('/supervisions/pending')
 }
 
-export function getSupervisionStatistics(): Promise<SupervisionStatistics> {
-  return request.get<SupervisionStatistics>('/supervisions/statistics')
+export function getSupervisionStatistics() {
+  return request.get('/supervisions/statistics')
 }
 
 // =====================================================
@@ -181,8 +144,11 @@ export interface IncidentStatistics {
   total: number
 }
 
-/** 不良事件上报参数（对应后端 IncidentReport） */
-export interface IncidentReportData {
+export function getIncidents(params: Record<string, any>) {
+  return request.get('/incidents', { params })
+}
+
+export function reportIncident(data: {
   physician_id?: number
   dept_id: number
   incident_type: string
@@ -192,70 +158,36 @@ export interface IncidentReportData {
   patient_influence?: string
   immediate_measure?: string
   is_anonymous: number
+}) {
+  return request.post('/incidents/report', data)
 }
 
-/** 不良事件查询参数（对应后端 IncidentQuery） */
-export interface IncidentQuery {
-  page?: number
-  page_size?: number
-  dept_id?: number
-  incident_type?: string
-  incident_level?: number
-  status?: number
-  start_date?: string
-  end_date?: string
-  keyword?: string
-}
-
-/** 不良事件上报结果 */
-export interface IncidentReportResult {
-  incident_id: number
-  report_no: string
-  status: number
-  status_name: string
-}
-
-/** 不良事件状态变更结果 */
-export interface IncidentStatusResult {
-  incident_id: number
-  status: number
-  status_name: string
-}
-
-export function getIncidents(params: IncidentQuery): Promise<PageResult<Incident>> {
-  return request.get<PageResult<Incident>>('/incidents', { params })
-}
-
-export function reportIncident(data: IncidentReportData): Promise<IncidentReportResult> {
-  return request.post<IncidentReportResult>('/incidents/report', data)
-}
-
-export function getIncident(incidentId: number): Promise<Incident> {
-  return request.get<Incident>(`/incidents/${incidentId}`)
+export function getIncident(incidentId: number) {
+  return request.get(`/incidents/${incidentId}`)
 }
 
 export function investigateIncident(incidentId: number, data: {
   investigator_id?: number
   investigation_result?: string
   root_cause?: string
-}): Promise<IncidentStatusResult> {
-  return request.post<IncidentStatusResult>(`/incidents/${incidentId}/investigate`, data)
+}) {
+  return request.post(`/incidents/${incidentId}/investigate`, data)
 }
 
-export function dispatchIncident(incidentId: number, data: { rectification_plan?: string }): Promise<IncidentStatusResult> {
-  return request.post<IncidentStatusResult>(`/incidents/${incidentId}/dispatch`, data)
+export function dispatchIncident(incidentId: number, data: { rectification_plan?: string }) {
+  return request.post(`/incidents/${incidentId}/dispatch`, data)
 }
 
-export function rectifyIncident(incidentId: number, data: { rectification_plan: string }): Promise<IncidentStatusResult> {
-  return request.post<IncidentStatusResult>(`/incidents/${incidentId}/rectify`, data)
+export function rectifyIncident(incidentId: number, data: { rectification_plan: string }) {
+  return request.post(`/incidents/${incidentId}/rectify`, data)
 }
 
-export function getMyReports(): Promise<Incident[]> {
-  return request.get<Incident[]>('/incidents/my-reports')
+export function getMyReports() {
+  return request.get('/incidents/my-reports')
 }
 
-export function getIncidentStatistics(): Promise<IncidentStatistics> {
-  return request.get<IncidentStatistics>('/incidents/statistics')
+export function getIncidentStatistics() {
+  return request.get('/incidents/statistics')
 }
 
 // =====================================================
@@ -278,19 +210,8 @@ export interface Virtue {
   created_at: string
 }
 
-/** 医德医风查询参数（对应后端 VirtueQuery） */
-export interface VirtueQuery {
-  page?: number
-  page_size?: number
-  physician_id?: number
-  dept_id?: number
-  event_type?: string
-  start_date?: string
-  end_date?: string
-}
-
-export function getVirtues(params: VirtueQuery): Promise<PageResult<Virtue>> {
-  return request.get<PageResult<Virtue>>('/virtues', { params })
+export function getVirtues(params: Record<string, any>) {
+  return request.get('/virtues', { params })
 }
 
 export function createVirtue(data: {
@@ -300,119 +221,14 @@ export function createVirtue(data: {
   event_date: string
   description?: string
   file_path?: string
-}): Promise<{ id: number }> {
-  return request.post<{ id: number }>('/virtues', data)
+}) {
+  return request.post('/virtues', data)
 }
 
-export function getVirtue(virtueId: number): Promise<Virtue> {
-  return request.get<Virtue>(`/virtues/${virtueId}`)
+export function getVirtue(virtueId: number) {
+  return request.get(`/virtues/${virtueId}`)
 }
 
-export function deleteVirtue(virtueId: number): Promise<void> {
-  return request.delete<void>(`/virtues/${virtueId}`)
-}
-
-// =====================================================
-// 质量分析（第5轮新增）
-// =====================================================
-
-export interface QualityIndicator {
-  id: number
-  indicator_code: string
-  indicator_name: string
-  category: string
-  category_name: string
-  formula: string
-  data_source: string
-  target_value: number | null
-  threshold_low: number | null
-  threshold_high: number | null
-  unit: string
-  refresh_cycle: string
-  is_active: number
-  created_at: string
-  updated_at: string
-}
-
-export interface QualityDataItem {
-  id: number
-  indicator_code: string
-  indicator_name: string
-  category: string
-  category_name: string
-  dept_id: number | null
-  dept_name: string
-  period_start: string
-  period_end: string
-  value: number
-  unit: string
-  target_value: number | null
-  threshold_low: number | null
-  threshold_high: number | null
-  source_note: string
-  created_at: string
-}
-
-export interface QualityTrendPoint {
-  month: string
-  avg_value: number
-  max_value: number
-  min_value: number
-}
-
-export interface QualityDeptItem {
-  indicator_code: string
-  indicator_name: string
-  category: string
-  category_name: string
-  dept_id: number | null
-  dept_name: string
-  period_start: string
-  period_end: string
-  value: number
-  unit: string
-  target_value: number | null
-  threshold_low: number | null
-  threshold_high: number | null
-  status: string
-}
-
-export function listQualityIndicators(params?: { category?: string; is_active?: number }): Promise<QualityIndicator[]> {
-  return request.get<QualityIndicator[]>('/quality/indicators', { params })
-}
-
-export function listQualityData(params?: {
-  indicator_code?: string
-  dept_id?: number
-  start_date?: string
-  end_date?: string
-}): Promise<QualityDataItem[]> {
-  return request.get<QualityDataItem[]>('/quality/data', { params })
-}
-
-export function createQualityData(data: {
-  indicator_code: string
-  dept_id?: number | null
-  period_start: string
-  period_end: string
-  value: number
-  unit?: string
-  source_note?: string
-}): Promise<{ id: number }> {
-  return request.post<{ id: number }>('/quality/data', data)
-}
-
-export function getQualityTrends(params: {
-  indicator_code: string
-  dept_id?: number | null
-  months?: number
-}): Promise<QualityTrendPoint[]> {
-  return request.get<QualityTrendPoint[]>('/quality/trends', { params })
-}
-
-export function getQualityDeptSummary(params?: {
-  indicator_code?: string
-  dept_id?: number
-}): Promise<QualityDeptItem[]> {
-  return request.get<QualityDeptItem[]>('/quality/dept-summary', { params })
+export function deleteVirtue(virtueId: number) {
+  return request.delete(`/virtues/${virtueId}`)
 }

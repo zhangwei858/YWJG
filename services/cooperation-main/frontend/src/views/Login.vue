@@ -42,7 +42,8 @@
           <p class="card-subtitle">请输入您的账号信息继续</p>
         </div>
 
-        <!-- 账号密码表单 -->
+        <!-- 账号密码表单（CM-025：APP 扫码登录无对应后端接口，且二维码由公网第三方服务生成、
+             内含院内域名——死功能连同外链一并移除，登录入口只保留账号密码） -->
         <el-form
           ref="formRef"
           :model="form"
@@ -215,7 +216,6 @@ async function handleLogin() {
 .card-title { font-size: 22px; font-weight: 700; color: var(--text-primary); margin: 0 0 4px; }
 .card-subtitle { font-size: 13px; color: var(--text-muted); margin: 0; }
 
-/* 登录表单 */
 .login-form { flex: 1; }
 .login-btn { margin-top: 8px; height: 44px; font-size: 15px; font-weight: 600; border-radius: var(--radius-md); }
 

@@ -22,29 +22,6 @@ export interface DepartmentTreeNode extends Department {
   physician_count: number
 }
 
-/** 创建科室入参（后端 DepartmentCreate） */
-export interface DepartmentCreatePayload {
-  dept_code: string
-  dept_name: string
-  parent_id?: number | null
-  category?: string
-  sort_order?: number
-  contact_phone?: string
-  contact_person?: string
-  status?: number
-}
-
-/** 更新科室入参（后端 DepartmentUpdate，全可选） */
-export interface DepartmentUpdatePayload {
-  dept_name?: string
-  parent_id?: number | null
-  category?: string
-  sort_order?: number
-  contact_phone?: string
-  contact_person?: string
-  status?: number
-}
-
 /** 科室医师统计（GET /departments/summary） */
 export interface DepartmentSummary {
   dept_id: number
@@ -82,17 +59,8 @@ export function getDepartmentSummary(): Promise<DepartmentSummary[]> {
   return request.get<DepartmentSummary[]>('/departments/summary')
 }
 
-export function createDepartment(data: DepartmentCreatePayload): Promise<Department> {
-  return request.post<Department>('/departments', data)
-}
-
-export function updateDepartment(id: number, data: DepartmentUpdatePayload): Promise<Department> {
-  return request.put<Department>(`/departments/${id}`, data)
-}
-
-export function deleteDepartment(id: number): Promise<void> {
-  return request.delete<void>(`/departments/${id}`)
-}
+// 写操作（创建/更新/删除）归 administration 的 /api/v1/admin/departments，
+// quota 只读（INFRA-019 / 约定 2.4 V-1）。
 
 export function listDepartmentPhysicians(id: number): Promise<DepartmentPhysician[]> {
   return request.get<DepartmentPhysician[]>(`/departments/${id}/physicians`)

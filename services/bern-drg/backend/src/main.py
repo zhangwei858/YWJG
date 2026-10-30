@@ -6,7 +6,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from ywjg_common import migration
-from ywjg_common.config import validate_security_prerequisites
+from ywjg_common.audit_context import add_audit_middleware
+from ywjg_common.security_headers import add_security_headers
+from ywjg_common.config import docs_urls, validate_security_prerequisites
 from ywjg_common.middleware import RequestIdMiddleware, setup_logging
 from .config import get_settings
 from .core.exceptions import register_exception_handlers
@@ -16,6 +18,7 @@ from .api.v1 import router as v1_router
 from .consume import start_consume_scheduler, stop_consume_scheduler
 
 _settings = get_settings()
+
 # Runtime version: read from /app/VERSION (written by Dockerfile at build time).
 # Falls back to "0.1.0" when running locally without container.
 _app_version = type("_AppVersion", (), {"value": "0.1.0"})()
@@ -29,6 +32,7 @@ except Exception:
 
 def get_app_version() -> str:
     return _app_version.value
+
 
 # S2：统一根日志格式并自动携带 request_id（规范 §6.2 链路追踪）
 setup_logging(str(_settings.log_level))
@@ -44,10 +48,12 @@ async def lifespan(app: FastAPI):
     validate_security_prerequisites(get_settings())
     # 结构迁移（自研 runner，见 docs/数据库Schema所有权与变更约定.md）
     # 已部署环境首次接入：设 MIGRATION_BASELINE=1，V1 只登记不重复执行
+    # （登记前有对象存在性自检，空库误设会拒绝启动；豁免用 MIGRATION_BASELINE_FORCE=1）
     await migration.run(
         "bern-drg",
         _MIGRATION_DIR,
         baseline_version=migration.baseline_from_env(),
+        force=migration.baseline_force_from_env(),
     )
     await db.connect()
     await redis_client.connect()
@@ -65,9 +71,7 @@ def create_app() -> FastAPI:
         title=settings.app_name,
         version=get_app_version(),
         description="bern-drg 服务 - DRG 查询",
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        **docs_urls(settings.app_env),
         lifespan=lifespan,
     )
 
@@ -81,6 +85,8 @@ def create_app() -> FastAPI:
 
     # S2：X-Request-ID 链路追踪（入站取/生成，contextvars 绑定 + 响应头回写）
     app.add_middleware(RequestIdMiddleware)
+    add_audit_middleware(app)
+    add_security_headers(app)
 
     register_exception_handlers(app)
     app.include_router(v1_router)

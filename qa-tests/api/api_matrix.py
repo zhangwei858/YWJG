@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import urllib.error
 import urllib.request
 
@@ -21,8 +22,10 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 REPORTS = os.path.join(ROOT, "..", "reports")
 os.makedirs(REPORTS, exist_ok=True)
 
-QA_USER = os.environ.get("QA_USER", "user_admin")
-QA_PASS = os.environ.get("QA_PASS", "Admin@2026!")
+sys.path.insert(0, os.path.dirname(ROOT))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 SVCS = {
     "cooperation-main": {"port": 8001, "prefix": "/api/v1/cooperation"},

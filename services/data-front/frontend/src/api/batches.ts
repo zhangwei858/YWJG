@@ -2,7 +2,7 @@
  * 运行监控 API：批次列表/统计/对账/重跑
  */
 import request from '@/utils/request'
-import type { MessageResult } from './types'
+import type { PageResult } from './types'
 
 export interface BatchRow {
   id: number
@@ -39,28 +39,35 @@ export interface BatchStats {
 
 export interface CheckResult {
   check_type: string
-  passed: boolean
+  /** null = 该项本批不可对账（失败/跳过批次、或目标表无唯一键），只回 note */
+  passed: boolean | null
   expect_value: string | null
   actual_value: string | null
-  diff_detail_json: string | null
+  diff_detail_json?: string | null
+  note?: string | null
 }
 
-export function listBatches(params: { task_type?: string; view_def_id?: number; limit?: number }): Promise<BatchRow[]> {
-  return request.get<BatchRow[]>('/batches', { params })
+export function listBatches(params: {
+  task_type?: string
+  view_def_id?: number
+  page?: number
+  page_size?: number
+}) {
+  return request.get<PageResult<BatchRow>>('/batches', { params })
 }
 
-export function getBatchStats(): Promise<BatchStats> {
+export function getBatchStats() {
   return request.get<BatchStats>('/batches/stats')
 }
 
-export function getBatchChecks(batchId: number): Promise<CheckResult[]> {
+export function getBatchChecks(batchId: number) {
   return request.get<CheckResult[]>(`/batches/${batchId}/checks`)
 }
 
-export function runBatchChecks(batchId: number): Promise<CheckResult[]> {
+export function runBatchChecks(batchId: number) {
   return request.post<CheckResult[]>(`/batches/${batchId}/check`)
 }
 
-export function rerunBatch(batchId: number): Promise<MessageResult> {
-  return request.post<MessageResult>(`/batches/${batchId}/rerun`)
+export function rerunBatch(batchId: number) {
+  return request.post<{ batch_id: number }>(`/batches/${batchId}/rerun`)
 }

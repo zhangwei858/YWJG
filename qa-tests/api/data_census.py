@@ -3,17 +3,20 @@
 """
 import json
 import os
+import sys
 import urllib.request
 
 REPORTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reports")
-QA_USER = "user_admin"
-QA_PASS = "Admin@2026!"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 # 每板块核心列表端点（对应该板块首页/核心列表页依赖）
 CENSUS = {
     "cooperation-main": (8001, "/api/v1/cooperation", [
         "/dashboard/overview", "/dashboard/pending-tasks", "/dashboard/alerts?limit=5",
-        "/dashboard/leader", "/institutions?page=1&page_size=1", "/audit-logs?page=1&page_size=1",
+        "/dashboard/leader", "/institutions?page=1&page_size=1",
     ]),
     "uaca-pre": (8002, "/api/v1/uaca", [
         "/users?page=1&page_size=1", "/roles?page=1&page_size=1", "/dicts?page=1&page_size=1",

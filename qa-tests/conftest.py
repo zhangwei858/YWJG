@@ -5,6 +5,8 @@ import urllib.request
 
 import pytest
 
+from qa_creds import creds
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 SERVICES = {
@@ -21,11 +23,8 @@ SERVICES = {
 # 公开端点（无需认证）：登录、健康检查、文档
 PUBLIC_PATH_KEYWORDS = ("/auth/login", "/health", "/openapi", "/docs")
 
-TEST_USER = os.environ.get("QA_USER", "user_admin")
-TEST_PASS = os.environ.get("QA_PASS", "Admin@2026!")
-
-
 def login_token(base: str) -> str:
+    TEST_USER, TEST_PASS = creds() or ("", "")
     body = json.dumps({"username": TEST_USER, "password": TEST_PASS}).encode()
     req = urllib.request.Request(
         f"{base}/api/v1/cooperation/auth/login"
@@ -42,6 +41,8 @@ def login_token(base: str) -> str:
 
 @pytest.fixture(scope="session")
 def token():
+    if creds() is None:
+        pytest.skip("QA_USER/QA_PASS 未设置，跳过需要真实登录的用例")
     return login_token(SERVICES["cooperation-main"])
 
 

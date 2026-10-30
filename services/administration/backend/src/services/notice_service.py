@@ -100,11 +100,33 @@ async def mark_read(notice_id: int, user_id: int) -> dict:
         exists = await conn.fetchval(sql.NOTICE_EXIST_GET, notice_id)
         if not exists:
             raise NotFoundError("通知不存在")
-        # 已阅记录（UNIQUE 约束保证幂等）；P1-2：INSERT IGNORE 命中行数才 +1，
-        # 原实现借 NOT EXISTS 二次 UPDATE 的条件永不满足 → 首次不计数、重复点击刷计数
-        result = await conn.execute(sql.NOTICE_READ_INSERT_IGNORE, notice_id, user_id)
-        if result == "INSERT 0 1":  # 仅首次插入成功时计数
-            await conn.execute(sql.NOTICE_READ_COUNT_INC, notice_id)
+        # 已阅记录（ADMIN-023）：软删行先复活并刷新 read_at；不存在再插入。
+        # 计数只在实际命中一段时 +1，重复标记幂等。
+        # 注意：连接池启用 CLIENT.FOUND_ROWS（SHR-009），UPDATE 的 rowcount 是匹配行数，
+        # 所以复活语句必须带 is_deleted=1 条件，不能靠"值是否变化"判重。
+        revived = await conn.execute(
+            """
+            UPDATE t_admin_notice_read
+            SET is_deleted = 0, read_at = NOW(3)
+            WHERE notice_id = $1 AND user_id = $2 AND is_deleted = 1
+            """,
+            notice_id, user_id,
+        )
+        first_read = int(revived.split()[-1]) > 0
+        if not first_read:
+            inserted = await conn.execute(
+                """
+                INSERT IGNORE INTO t_admin_notice_read (notice_id, user_id, is_deleted, read_at)
+                VALUES ($1, $2, 0, NOW(3))
+                """,
+                notice_id, user_id,
+            )
+            first_read = int(inserted.split()[-1]) > 0
+        if first_read:
+            await conn.execute(
+                "UPDATE t_admin_notice SET read_count = read_count + 1 WHERE id = $1",
+                notice_id,
+            )
     return {"notice_id": notice_id, "read": True}
 
 

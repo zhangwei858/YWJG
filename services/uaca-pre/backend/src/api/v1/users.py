@@ -4,13 +4,6 @@
 - UACA-030 [P2] PUT /users/{user_id}/password 仅允许用户本人调用
 - UACA-008 [P1] 密码入参统一 min_length=8（校验函数做完整策略）
 - 服务层均召回 CurrentUser 以执行机构隔离/自我保护（UACA-002/011/029）
-
-修复记录（2026-10-28 代码审核批次）：
-- UACA-P1A [P1] PUT /users/{user_id}/password 去掉 system:user:password 权限门槛
-  （该权限仅 admin 持有 → 非管理员密码过期后自助改密被 403，形成死锁）：
-  改为仅需登录（CurrentUserDep），service 层强制 user_id == operator.user_id；
-  管理员重置他人密码仍走 POST /users/reset-password（权限不变）。
-  密码过期豁免路径表（core/dependencies.py）包含本路径，现状保留。
 """
 from __future__ import annotations
 
@@ -19,18 +12,22 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from ...core.dependencies import CurrentUserDep, CurrentUser, require_permission
+from ...core.dependencies import CurrentUser, get_current_user, require_permission
 from ...core.exceptions import success
 from ...schemas.user import UserCreate, UserStatusChange, UserUpdate
 from ...services import user_service
 
 router = APIRouter(prefix="/users")
 
+# UACA-035：深分页上限（与审计日志查询同口径）——OFFSET 线性扫描 + 每页 COUNT(*)
+# 在无上限时可被单个 ?page=999999 请求放大成全表扫描
+_MAX_PAGE = 1000
+
 
 @router.get("")
 async def list_users(
     user: CurrentUser = Depends(require_permission("system:user:manage")),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=_MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     keyword: Optional[str] = None,
     role_id: Optional[int] = None,
@@ -107,24 +104,27 @@ class PasswordResetReq(BaseModel):
 async def change_password(
     user_id: int,
     req: PasswordChangeReq,
-    user: CurrentUserDep,
+    user: CurrentUser = Depends(get_current_user),
 ):
-    """用户修改自己的密码（UACA-P1A：仅登录态即可，service 层强制仅本人）。
+    """用户修改自己的密码（仅限本人）。
 
-    权限门槛已移除：原 system:user:password 仅 admin 持有，导致非管理员
-    密码过期后所有接口 403、自助改密亦 403 的死锁。管理员重置他人密码
-    走 POST /users/reset-password（system:user:manage，权限不变）。
+    UACA-012：自助改密是账号持有者自身的能力，不再要求 `system:user:password`
+    权限码——密码过期时该权限缺失会让普通账号既被 403 拦截又无法自救，只能等管理员重置。
+    越权改他人密码仍由服务层 `user_id != operator.user_id` 拦死。
     """
     await user_service.change_password(user_id, req.old_password, req.new_password, user)
     return success(None, "密码修改成功")
 
 
-@router.post("/reset-password")
+@router.post("/{user_id}/reset-password")
 async def reset_password(
     user_id: int,
     req: PasswordResetReq,
     user: CurrentUser = Depends(require_permission("system:user:manage")),
 ):
-    """管理员重置用户密码（解锁并重置过期时间）。"""
+    """管理员重置用户密码（解锁并重置过期时间）。
+
+    UACA-039：user_id 改走路径参数，与其余 REST 端点同构（原 query 传参易踩 422）。
+    """
     result = await user_service.reset_password(user_id, req.new_password, user)
     return success(result.model_dump(), "密码已重置")

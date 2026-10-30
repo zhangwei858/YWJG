@@ -167,7 +167,7 @@ function formatTime(t: string | null): string {
 async function load() {
   loading.value = true
   try {
-    rows.value = await listConnections()
+    rows.value = (await listConnections()).items
   } finally {
     loading.value = false
   }
@@ -219,6 +219,7 @@ async function onTest(row: SourceConnection) {
   if (res.ok) {
     ElMessage.success(`连接正常：${res.message}`)
   } else {
+    // DF-030：message 已在后端脱敏（保留 ORA-/errno，抹掉主机端口库名账号），可原样展示
     ElMessage.error(`连接失败：${res.message}`)
   }
   await load()
@@ -226,7 +227,7 @@ async function onTest(row: SourceConnection) {
 
 async function onDelete(row: SourceConnection) {
   await deleteConnection(row.id)
-  ElMessage.success('连接已删除')
+  ElMessage.success(`连接「${row.conn_name}」已删除（软删，历史批次的连接指向仍可追溯）`)
   await load()
 }
 

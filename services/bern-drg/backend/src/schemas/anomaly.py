@@ -12,9 +12,9 @@ class AnomalyQuery(BaseModel):
     anomaly_type: Optional[str] = Field(default=None, description="异常类型")
     status: Optional[int] = Field(default=None, ge=0, le=3, description="状态")
     drg_group: Optional[str] = Field(default=None, max_length=32, description="DRG分组编码")
-    keyword: Optional[str] = Field(default=None, max_length=64, description="病案号/患者姓名模糊搜索")
-    start_date: Optional[str] = Field(default=None, max_length=10, description="入院日期起 YYYY-MM-DD")
-    end_date: Optional[str] = Field(default=None, max_length=10, description="入院日期止 YYYY-MM-DD")
+    keyword: Optional[str] = Field(default=None, max_length=64, description="病案号/患者姓名关键字")
+    discharge_from: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="出院日期起（YYYY-MM-DD）")
+    discharge_to: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="出院日期止（YYYY-MM-DD）")
 
 
 class AnomalyHandle(BaseModel):

@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from conftest import SERVICES
+from qa_creds import db_config, pytest_creds
 
 ADMIN = SERVICES["administration"]
 UACA = SERVICES["uaca-pre"]
@@ -125,9 +126,10 @@ def test_d05_response_time_baseline(client, path):
 
 # D06 审计日志链路（登录动作应可追溯）
 def test_d06_audit_trail_on_login():
+    user, pwd = pytest_creds()
     before = _audit_count()
     httpx.post(f"{COOP}/api/v1/cooperation/auth/login",
-               json={"username": "user_admin", "password": "Admin@2026!"}, timeout=10)
+               json={"username": user, "password": pwd}, timeout=10)
     time.sleep(1)
     after = _audit_count()
     assert after >= before, "audit_log 可写性检查失败"
@@ -137,20 +139,16 @@ def _audit_count() -> int:
     """MySQL 直查 audit_log 行数（迁移后 PG 的 psql 依赖已失效）。"""
     import pymysql
 
-    cnf = os.path.expanduser("~/.ywjg/mysql-client.cnf")
     try:
         from ywjg_common.config import get_settings
         s = get_settings()
-        defaults = s.db_defaults_file or (cnf if os.path.exists(cnf) else "")
         host, port = s.db_host, s.db_port
     except Exception:
-        defaults = cnf if os.path.exists(cnf) else ""
         host = os.environ.get("DB_HOST", "127.0.0.1")
         port = int(os.environ.get("DB_PORT", "3306"))
-    kw = {"read_default_file": defaults} if defaults else {
-        "user": os.environ.get("DB_USER", "root"),
-        "password": os.environ.get("DB_PASSWORD", ""),
-    }
+    kw = db_config()
+    if kw is None:
+        pytest.skip("未配置数据库凭据（DB_DEFAULTS_FILE 或 DB_USER+DB_PASSWORD），跳过审计直查")
     conn = pymysql.connect(host=host, port=int(port),
                            database="public", charset="utf8mb4", **kw)
     try:

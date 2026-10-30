@@ -156,12 +156,12 @@ async def get_single_diseases(
     page_size: int = Query(15, ge=1, le=100),
     sort: str = Query("case_count", description="排序字段"),
     order: str = Query("desc", description="排序方向"),
-    show_only_with_cases: bool = Query(False, description="仅显示有病例"),
+    only_with_cases: bool = Query(False, description="仅显示有病例"),
     user: CurrentUser = Depends(require_permission("analytics")),
 ):
     """单病种列表。"""
     result = await medical_analytics_service.get_single_diseases(
-        system_name, keyword, page, page_size, sort, order, show_only_with_cases,
+        system_name, keyword, page, page_size, sort, order, only_with_cases,
     )
     return success(result)
 
@@ -230,7 +230,9 @@ async def export_medical_records(
         month_key, dept_code, keyword, has_surgery, discharge_way,
         min_los, max_los, min_cost, max_cost,
     )
-    return success({"total": len(items), "items": items})
+    # 裸数组契约：前端 `exportRecords` 直接把它交给 exportToCsv 并读 data.length
+    # （frontend/src/api/medicalAnalytics.ts:389），包一层 {total,items} 会让导出静默产出空文件
+    return success(items)
 
 
 # =====================================================
@@ -287,24 +289,9 @@ async def get_medical_service_report(
     return success(result)
 
 
-@router.get("/indicator-reports/drg-structure")
-async def get_drg_structure_report(
-    month_key: str | None = Query(None, max_length=7, description="月份，如 2023-06"),
-    status: str = Query("active", description="active=已开展 inactive=未开展"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(15, ge=1, le=100),
-    user: CurrentUser = Depends(require_permission("analytics")),
-):
-    """DRG疾病结构报表：已开展/未开展DRG列表。"""
-    result = await medical_analytics_service.get_drg_structure_report(
-        month_key, status=status, page=page, page_size=page_size,
-    )
-    return success(result)
-
-
 @router.get("/indicator-reports/export")
 async def export_indicator_reports(
-    report_type: str = Query(..., description="cost_control|medical_service|drg_active|drg_inactive|hqms_single_disease"),
+    report_type: str = Query(..., description="cost_control|medical_service|hqms_single_disease"),
     month_key: str | None = Query(None, max_length=7),
     user: CurrentUser = Depends(require_permission("analytics")),
 ):

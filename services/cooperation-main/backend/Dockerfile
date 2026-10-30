@@ -6,7 +6,7 @@
 # 固定时区 Asia/Shanghai、HEALTHCHECK、LABEL 元数据、exec 格式 CMD
 
 # ---------- 阶段一：builder —— 依赖安装到独立 prefix /install ----------
-FROM python:3.11-slim AS builder
+FROM python:3.11.9-slim-bookworm AS builder
 ARG SERVICE_NAME
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
@@ -24,7 +24,7 @@ COPY services/cooperation-main/backend/requirements.txt /tmp/requirements.txt
 RUN pip install --prefix=/install -r /tmp/requirements.txt
 
 # ---------- 阶段二：运行层 —— 无编译器 / 非 root / 固定时区 ----------
-FROM python:3.11-slim
+FROM python:3.11.9-slim-bookworm
 ARG SERVICE_NAME
 ARG VERSION=0.1.0
 
@@ -32,11 +32,13 @@ LABEL maintainer="ywjg-platform" \
       version="${VERSION}" \
       description="ywjg cooperation-main 服务后端（主应用入口）"
 
+# theirs INFRA-020 叠加：不生成 .pyc（rootfs 只读时字节码写入会静默失败并拖慢冷启动）
 ENV TZ=Asia/Shanghai \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
 
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
-    && adduser --disabled-password --gecos "" --uid 10001 appuser
+    && adduser --disabled-password --gecos "" --shell /usr/sbin/nologin --uid 10001 appuser
 
 WORKDIR /app
 

@@ -110,7 +110,9 @@
       <template #header>
         <div class="card-header">
           <span>指标数据明细</span>
-          <el-button type="primary" size="small" :icon="Plus" @click="showDataDialog = true">录入数据</el-button>
+          <!-- BERNDRG-009：本服务对 quota.t_quota_qc_data 只读，原先挂的"录入数据"按钮
+               打到不存在的 POST /quality/data；指标录入归医疗服务质量分析（quota 服务）。 -->
+          <span class="text-secondary">指标数据由医疗服务质量分析录入/跑批生成</span>
         </div>
       </template>
       <el-table :data="qualityData" stripe v-loading="loadingData" size="small">
@@ -152,54 +154,15 @@
       />
     </el-card>
 
-    <!-- 录入数据对话框 -->
-    <el-dialog v-model="showDataDialog" title="录入指标数据" width="480px">
-      <el-form :model="dataForm" label-width="100px" ref="dataFormRef" :rules="dataRules">
-        <el-form-item label="指标" prop="indicator_code">
-          <el-select v-model="dataForm.indicator_code" placeholder="选择指标" style="width: 100%">
-            <el-option
-              v-for="ind in indicators.filter(i => i.is_active)"
-              :key="ind.indicator_code"
-              :label="ind.indicator_name"
-              :value="ind.indicator_code"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="科室">
-          <el-select v-model="dataForm.dept_id" placeholder="全院" clearable style="width: 100%">
-            <el-option v-for="d in deptList" :key="d.id" :label="d.dept_name" :value="d.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="周期开始" prop="period_start">
-          <el-date-picker v-model="dataForm.period_start" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="周期结束" prop="period_end">
-          <el-date-picker v-model="dataForm.period_end" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="指标值" prop="value">
-          <el-input-number v-model="dataForm.value" :precision="2" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="来源说明">
-          <el-input v-model="dataForm.source_note" type="textarea" :rows="2" placeholder="数据来源说明" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="showDataDialog = false">取消</el-button>
-        <el-button type="primary" @click="submitData" :loading="submitting">提交</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import * as echarts from 'echarts'
 import {
   listQualityIndicators,
   listQualityData,
-  createQualityData,
   getQualityTrends,
   getQualityDeptSummary,
   type QualityIndicator,
@@ -223,25 +186,6 @@ const dataPage = ref(1)
 const timeRange = ref('month')
 const customRange = ref<[string, string] | null>(null)
 const filterDept = ref<number | null>(null)
-
-// 录入数据
-const showDataDialog = ref(false)
-const submitting = ref(false)
-const dataFormRef = ref<any>(null)
-const dataForm = reactive({
-  indicator_code: '',
-  dept_id: null as number | null,
-  period_start: '',
-  period_end: '',
-  value: 0,
-  source_note: '',
-})
-const dataRules = {
-  indicator_code: [{ required: true, message: '请选择指标', trigger: 'change' }],
-  period_start: [{ required: true, message: '请选择周期开始', trigger: 'change' }],
-  period_end: [{ required: true, message: '请选择周期结束', trigger: 'change' }],
-  value: [{ required: true, message: '请输入指标值', trigger: 'blur' }],
-}
 
 let trendChart: echarts.ECharts | null = null
 
@@ -385,26 +329,6 @@ async function loadDeptSummary() {
 }
 
 const deptTotal = ref(0)
-
-async function submitData() {
-  if (!dataFormRef.value) return
-  await dataFormRef.value.validate(async (valid: boolean) => {
-    if (!valid) return
-    submitting.value = true
-    try {
-      await createQualityData({
-        ...dataForm,
-        dept_id: dataForm.dept_id,
-      })
-      ElMessage.success('数据录入成功')
-      showDataDialog.value = false
-      loadData()
-      loadDeptSummary()
-    } finally {
-      submitting.value = false
-    }
-  })
-}
 
 onMounted(async () => {
   try {

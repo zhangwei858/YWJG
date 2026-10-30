@@ -34,7 +34,7 @@ async def list_cases(
     page_size: int = Query(20, ge=1, le=100),
     dept_id: int | None = Query(None, ge=1),
     drug_category: str | None = Query(None, max_length=64),
-    month: str | None = Query(None, max_length=7, regex="^\d{4}-\d{2}$"),
+    month: str | None = Query(None, max_length=7, regex=r"^\d{4}-\d{2}$"),
     sort_field: str = Query("record_month", regex="^(record_month|usage_rate|ddd_value|unreasonable_count)$"),
     sort_order: str = Query("DESC", regex="^(ASC|DESC)$"),
     user: CurrentUser = Depends(require_permission("drug_usage:read")),

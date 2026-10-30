@@ -8,6 +8,7 @@ localStorage（前端已移除硬编码自动登录，测试不再依赖它）�
 """
 import json
 import os
+import sys
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -16,10 +17,12 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SCREEN_DIR = os.path.join(ROOT, "screenshots")
 os.makedirs(SCREEN_DIR, exist_ok=True)
 
-QA_USER = os.environ.get("QA_USER", "user_admin")
-QA_PASS = os.environ.get("QA_PASS", "Admin@2026!")
-# 这对凭据由 qa-tests/seed_test_data.sql 的 0b 段建（id 9002，角色 admin → is_admin 绕过权限点）；
-# 重建库跑完该种子文件才能登录。生产库不存在此账号，也不得把该口令当真实凭据。
+sys.path.insert(0, os.path.dirname(ROOT))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
+# 这对凭据由执行者按 qa-tests/seed_test_data.sql 建到"测试实例"（id 9002，角色 admin → is_admin 绕过权限点）；
+# 生产库不存在此账号。源码不再内置口令（INFRA-025）。
 
 # 5 个前端 × 主要路由（从各前端 src/router/index.ts 真实提取）
 # backend: 该前端对应后端端口（API 登录用）
@@ -123,9 +126,15 @@ def scan_page(page, name, base, route, results):
     bad_requests = []
     handlers = []
 
+    pageerrors = []
+
     def on_console(msg):
         if msg.type == "error" and not any(k in msg.text for k in IGNORE_CONSOLE):
             console_errors.append(msg.text[:300])
+
+    def on_pageerror(err):
+        # 2026-10-31 整合排障：未处理 Promise 拒绝不走 console.error，需单独捕获
+        pageerrors.append(str(err)[:300])
 
     def on_response(resp):
         if resp.status >= 500:
@@ -133,6 +142,7 @@ def scan_page(page, name, base, route, results):
 
     page.on("console", on_console)
     page.on("response", on_response)
+    page.on("pageerror", on_pageerror)
 
     entry = {"frontend": name, "route": route, "url": f"{base}{route}"}
     try:
@@ -149,6 +159,7 @@ def scan_page(page, name, base, route, results):
             "ok": not blank and not console_errors and not bad_requests,
             "blank_page": blank,
             "console_errors": console_errors[:5],
+            "page_errors": pageerrors[:5],
             "http_5xx": bad_requests[:5],
             "text_len": len(body_text),
             "screenshot": os.path.relpath(shot, ROOT),
@@ -160,7 +171,7 @@ def scan_page(page, name, base, route, results):
         page.remove_listener("response", on_response)
     results.append(entry)
     status = "OK " if entry.get("ok") else "FAIL"
-    detail = entry.get("error") or f"console={len(console_errors)} 5xx={len(bad_requests)} blank={entry.get('blank_page')}"
+    detail = entry.get("error") or f"console={len(console_errors)} pageerr={len(pageerrors)} 5xx={len(bad_requests)} blank={entry.get('blank_page')}"
     print(f"[{status}] {name} {route}  {detail[:120]}")
 
 

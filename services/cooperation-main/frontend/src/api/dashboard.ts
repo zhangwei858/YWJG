@@ -61,8 +61,8 @@ export interface AlertItem {
   title: string
   detail: string
   severity: string  // expired | urgent | warning | notice
+  dept_name?: string  // 预警所属科室（CM-019：后端带科室名，无值/全院级预警可缺省）
   link: string
-  dept_name?: string  // 预警所属科室（全院级预警后端可缺省）
   created_at: string | null
 }
 

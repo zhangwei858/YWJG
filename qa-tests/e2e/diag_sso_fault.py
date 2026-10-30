@@ -2,9 +2,16 @@
 
 用法：./qa-tests/.venv/bin/python qa-tests/e2e/diag_sso_fault.py
 """
+import os
+import sys
 import time
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 PORTAL = "http://localhost:3001"
 TARGET_NAME = "医疗质控与安全预警"
@@ -38,9 +45,9 @@ with sync_playwright() as p:
     portal = portal_ctx.new_page()
     portal.goto(f"{PORTAL}/login", wait_until="networkidle")
     inputs = portal.locator("input[placeholder*='账号'], input[placeholder*='用户名'], input[type='text']").all()
-    portal.locator("input[type='password']").first.fill("Admin@2026!")
+    portal.locator("input[type='password']").first.fill(QA_PASS)
     if inputs:
-        inputs[0].fill("user_admin")
+        inputs[0].fill(QA_USER)
     portal.locator("button:has-text('登 录'), button:has-text('Login')").first.click()
     portal.wait_for_load_state("networkidle")
     portal.wait_for_timeout(1500)

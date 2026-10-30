@@ -123,7 +123,26 @@ def iter_rows(ws_data, mapping: dict[str, str], synced_at: datetime, month: str)
                 if v == "":
                     v = None
             vals[col] = v
+        # 日期列对齐下游契约：medical_record_fact 守卫为 ^YYYY/M/D$（斜杠纯日期），
+        # xlsx 标准数据是 ISO 格式，入院/出院时间在此转斜杠
+        for col in ("rysj", "cysj"):
+            if col in vals and vals[col] is not None:
+                vals[col] = _to_slash_date(vals[col])
         yield vals
+
+
+def _to_slash_date(v: object) -> object:
+    """ISO/带时间日期串 → 'YYYY/M/D' 纯日期（下游视图正则契约）。"""
+    s = str(v).strip()
+    if "/" in s:
+        return s
+    date_part = s.split(" ")[0]
+    y, _, mmd = date_part.partition("-")
+    mm, _, d = mmd.partition("-")
+    try:
+        return f"{int(y)}/{int(mm)}/{int(d)}"
+    except ValueError:
+        return v
 
 
 def _to_str(v: object) -> str | None:

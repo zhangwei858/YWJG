@@ -14,19 +14,19 @@ from ..sql import consume as sql
 logger = logging.getLogger(__name__)
 
 
-async def _refresh_mr_flat(db) -> int:
-    """P1-2：全量刷新病案物化平表 drg.t_drg_mr_flat（sp_refresh_mr_flat）。
+async def _refresh_mr_wide_mv(db) -> float:
+    """批次末尾全量刷新病案宽表物化 drg.mv_drg_mr_wide（sp_refresh_mv_drg_mr_wide）。
 
-    t_drg_mr 家族是平表的数据源（消费链路 ods_ba → drg_case_batch → t_drg_mr → 平表），
-    批次写入完成后必须刷新，报表读路径（bern-drg/quota 的 sql/ 模块）才可见增量。
-    返回刷新后的平表行数（供日志与批次信息记录）。
+    V6__drg_mr_wide_mv 的刷新约定：任何写入 drg.t_drg_mr/_diag/_oper/_fee 的批处理
+    结束后必须调用一次（存储过程事务内 DELETE+INSERT，读方由 InnoDB MVCC 保证
+    看到完整旧快照）。读模型（v_drg_mr_wide → 物化表）依赖本挂钩保证增量病案可见。
+    返回刷新耗时（秒，供日志与批次信息记录）。
     """
     started = time.monotonic()
-    await db.execute("CALL `drg`.`sp_refresh_mr_flat`()")
-    rows = await db.fetchval("SELECT COUNT(*) FROM `drg`.`t_drg_mr_flat`")
-    logger.info("t_drg_mr_flat 平表刷新完成：%s 行，耗时 %.2fs",
-                rows, time.monotonic() - started)
-    return int(rows or 0)
+    await db.execute("CALL `drg`.`sp_refresh_mv_drg_mr_wide`()")
+    elapsed = time.monotonic() - started
+    logger.info("mv_drg_mr_wide 宽表物化刷新完成，耗时 %.2fs", elapsed)
+    return elapsed
 
 
 async def run_drg_case_batch(db) -> tuple[int, str]:
@@ -80,13 +80,14 @@ async def run_drg_case_batch(db) -> tuple[int, str]:
         watermark=(f"{last_wm}|{last_id}" if last_wm else None),
         rows_total=rows_total,
     )
-    # P1-2：批次末尾刷新病案物化平表（读模型），失败不吞——异常上抛让批次标 failed。
-    # 数据未刷新比旧数据更危险：报表读路径已切到平表，静默跳过刷新会让增量病案
-    # 对报表不可见且无任何告警，宁可整批 failed 逼出人工介入。
-    flat_rows = await _refresh_mr_flat(db)
+    # 批次末尾刷新宽表物化（读模型），失败不吞——异常上抛让批次标 failed。
+    # 数据未刷新比旧数据更危险：报表读路径（v_drg_mr_wide → mv_drg_mr_wide）已切到
+    # 物化表，静默跳过刷新会让增量病案对报表不可见且无任何告警，宁可整批 failed
+    # 逼出人工介入。
+    mv_elapsed = await _refresh_mr_wide_mv(db)
     return processed, (
         f"ods_ba→t_drg_mr 增量 {processed} 行（映射 {len(zh_cols)}/{len(sql.MR_COLUMN_MAP)} 列，"
-        f"累计 {rows_total}）；平表刷新 {flat_rows} 行"
+        f"累计 {rows_total}）；mv_drg_mr_wide 刷新 {mv_elapsed:.2f}s"
     )
 
 

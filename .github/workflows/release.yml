@@ -1,16 +1,25 @@
 name: Release
 
 # 触发条件：
-#   - 手动 workflow_dispatch（默认推 staging + 可选推 release）
+#   - CI 在 master / version-* 上成功之后（workflow_run，失败则不发布）
+#   - 手动 workflow_dispatch（默认推 staging + 可选推 release；人工显式触发，不受 CI gate 约束）
 #   - 打 tag vX.Y.Z（自动推精确 tag + 里程碑 + latest）
-#   - push master（推 staging tag）
 #
 # GHCR 认证使用 GitHub 内置 GITHUB_TOKEN，无需额外 Secrets。
 # 镜像命名：ghcr.io/zhangwei858/ywjg-<svc>-<tier>:<tag>
 
+# 默认最小权限，任务内按需提权（INFRA-024）：
+# 原 push-staging 未声明 packages: write，推 staging tag 会 403。
+permissions:
+  contents: read
+
 on:
+  workflow_run:
+    # 发布必须排在 CI 之后：CI 失败/取消时本工作流不会触发成功路径
+    workflows: ["CI"]
+    types: [completed]
+    branches: [master, "version-*"]
   push:
-    branches: [master]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -26,42 +35,63 @@ jobs:
   derive:
     name: 推导版本信息
     runs-on: ubuntu-latest
+    # workflow_run 触发时只有 CI 成功才继续；tag / 手动触发照常
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       is_release: ${{ steps.meta.outputs.is_release }}
+      created_at: ${{ steps.meta.outputs.created_at }}
+      branch: ${{ steps.meta.outputs.branch }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # 需要 git log 查找最近 tag
+          # workflow_run 默认检出默认分支，必须显式对齐到触发 CI 的那次提交
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
 
       - id: meta
         run: |
-          # 优先取 git tag，其次从 master push 递增 minor，version-* 分支递增 patch
-          if [[ "${{ github.ref_type }}" == "tag" ]]; then
-            TAG="${{ github.ref_name }}"
-          elif [[ "${GITHUB_HEAD_REF:-}" == "refs/heads/master" ]]; then
-            LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
-            CLEAN=$(echo "$LATEST" | sed 's/-.*//')
-            MAJOR=$(echo "$CLEAN" | cut -d. -f1 | tr -d 'v')
-            MINOR=$(echo "$CLEAN" | cut -d. -f2)
-            TAG="v${MAJOR}.$((MINOR + 1)).0"
+          # 优先取 git tag，其次 master 递增 minor，version-* 分支递增 patch。
+          # 用默认环境变量而不是 ${{ github.ref }}：push 事件没有 GITHUB_HEAD_REF，
+          # 原来的 `GITHUB_HEAD_REF == "refs/heads/master"` 恒假，master push 会掉进 patch 分支（INFRA-024）。
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            BRANCH=""
           else
-            # version-*：最近 tag 的 patch 号 +1，保证每次触发都生成新 tag
-            LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
-            CLEAN=$(echo "$LATEST" | sed 's/-.*//')
-            MAJOR=$(echo "$CLEAN" | cut -d. -f1 | tr -d 'v')
-            MINOR=$(echo "$CLEAN" | cut -d. -f2)
-            PATCH=$(echo "$CLEAN" | cut -d. -f3)
-            TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+            # workflow_run 的 GITHUB_REF 是默认分支，真实触发分支在 event.workflow_run.head_branch
+            BRANCH="${GITHUB_REF_NAME}"
+            if [[ "${GITHUB_EVENT_NAME:-}" == "workflow_run" ]]; then
+              BRANCH="${{ github.event.workflow_run.head_branch }}"
+            fi
+            if [[ "$BRANCH" == "master" ]]; then
+              LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
+              CLEAN=$(echo "$LATEST" | sed 's/-.*//')
+              MAJOR=$(echo "$CLEAN" | cut -d. -f1 | tr -d 'v')
+              MINOR=$(echo "$CLEAN" | cut -d. -f2)
+              TAG="v${MAJOR}.$((MINOR + 1)).0"
+            else
+              # version-*：最近 tag 的 patch 号 +1，保证每次触发都生成新 tag
+              LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.1.0")
+              CLEAN=$(echo "$LATEST" | sed 's/-.*//')
+              MAJOR=$(echo "$CLEAN" | cut -d. -f1 | tr -d 'v')
+              MINOR=$(echo "$CLEAN" | cut -d. -f2)
+              PATCH=$(echo "$CLEAN" | cut -d. -f3)
+              TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
           fi
           CLEAN_TAG=$(echo "$TAG" | sed 's/-.*//')
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$CLEAN_TAG" >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           # 正式 release = 手动打的 git tag（VX.Y.Z 三点式），master push 和 version-* 分支递增不算
-          is_release=$( [[ "${{ github.ref_type }}" == "tag" ]] && echo true || echo false )
+          is_release=$( [[ "${GITHUB_REF_TYPE:-}" == "tag" ]] && echo true || echo false )
+          echo "is_release=$is_release" >> "$GITHUB_OUTPUT"
+          # OCI created 标签用生成时刻（原来引用的 steps.meta 在 build 任务里不存在，恒为空）
+          echo "created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           echo "Tag:    $TAG"
-          echo "Release: $( [[ "${{ steps.meta.outputs.is_release }}" == "true" ]] && echo '是' || echo '否' )"
+          echo "Branch: ${BRANCH:-<tag>}"
+          echo "Release: $is_release"
 
   # ──────────────────────────────────────────────
   # Job 2：构建并推送 12 个镜像到 GHCR
@@ -80,6 +110,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
 
       - name: 登录 GHCR
         uses: docker/login-action@v3
@@ -129,7 +161,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.derive.outputs.version }}
-            org.opencontainers.image.created=${{ steps.meta.outputs.created_at || github.event.push.head_commit.timestamp }}
+            org.opencontainers.image.created=${{ needs.derive.outputs.created_at }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             ywjg.service=${{ matrix.service }}-backend
           cache-from: type=gha
@@ -153,7 +185,7 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.derive.outputs.version }}
-            org.opencontainers.image.created=${{ steps.meta.outputs.created_at || github.event.push.head_commit.timestamp }}
+            org.opencontainers.image.created=${{ needs.derive.outputs.created_at }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             ywjg.service=${{ matrix.service }}-frontend
           cache-from: type=gha
@@ -186,9 +218,15 @@ jobs:
     name: 推送 staging 浮动 tag
     runs-on: ubuntu-latest
     needs: [derive, build-and-push]
-    if: needs.derive.outputs.is_release == 'false' && contains(github.ref, 'refs/heads/master')
+    if: needs.derive.outputs.is_release == 'false' && needs.derive.outputs.branch == 'master'
+    # 推 staging tag 也是写 GHCR：缺这条会 403（INFRA-024）
+    permissions:
+      packages: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
       - name: 登录 GHCR
         uses: docker/login-action@v3
         with:

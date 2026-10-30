@@ -136,10 +136,10 @@
 
       <el-alert
         class="mb-md"
-        type="warning"
+        type="info"
         :closable="false"
         show-icon
-        title="TEMP：元数据发现会把源字段同名直通到目标列并覆盖现有映射；DDL 仅生成草稿登记审计，落库必须走 Migration Runner。"
+        title="TEMP：元数据发现只把尚未映射的源字段按同名直通追加，已有人工映射原样保留；目标列不存在于 ods 表的源字段会列入待人工处理清单，不会静默写入。DDL 仅生成草稿登记审计，落库必须走 Migration Runner。"
       />
 
       <el-table :data="fields" v-loading="loading" stripe max-height="520" size="small">
@@ -186,7 +186,10 @@
     <!-- 试跑结果弹窗 -->
     <el-dialog v-model="previewVisible" title="试跑结果（只读）" width="960px" destroy-on-close>
       <div v-if="previewData" class="mb-md text-secondary">
-        拉取 {{ previewData.rows?.length || 0 }} 行，耗时 {{ previewData.elapsed_ms }}ms
+        取样 {{ previewData.total }} 行，展示前 {{ previewData.rows.length }} 行，耗时 {{ previewData.elapsed_ms }}ms
+      </div>
+      <div v-if="nullRateText" class="mb-md text-secondary" style="font-size: 12px; line-height: 1.6">
+        空值率：{{ nullRateText }}
       </div>
       <el-table :data="previewData?.rows || []" stripe size="small" max-height="480">
         <el-table-column
@@ -205,7 +208,7 @@
     </el-dialog>
 
     <!-- DDL 弹窗 -->
-    <el-dialog v-model="ddlVisible" title="ods 建表 DDL 草稿（TEMP）" width="760px" destroy-on-close>
+    <el-dialog v-model="ddlVisible" title="ods 建表 DDL 草稿（TEMP）" width="880px" destroy-on-close>
       <el-alert
         class="mb-md"
         type="warning"
@@ -213,7 +216,64 @@
         show-icon
         title="禁止直接在库上执行：请落成 V{n+1}__xxx.sql 走 Migration Runner。"
       />
-      <pre class="ddl-pre mono">{{ ddlText }}</pre>
+      <el-descriptions v-if="ddl" :column="1" border size="small" class="mb-md">
+        <el-descriptions-item label="唯一键">
+          <span class="mono">{{ ddl.unique_key.length ? ddl.unique_key.join(', ') : '（本表无唯一键）' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="唯一键来源">
+          {{ ddl.unique_key_source || '-' }}
+          <el-tag
+            v-if="ddl.existing_unique_key.length"
+            size="small"
+            :type="ddl.matches_existing ? 'success' : 'danger'"
+            style="margin-left: 8px"
+          >
+            {{ ddl.matches_existing ? '与现表唯一键一致' : `与现表唯一键不一致（现表：${ddl.existing_unique_key.join(', ')}）` }}
+          </el-tag>
+          <el-tag v-else size="small" type="info" style="margin-left: 8px">现表无唯一键可比对</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="审计登记">
+          {{ ddl.deduped
+            ? '与已登记的历史 DDL 逐字相同，本次未重复入账'
+            : '已作为新记录登记 df_ddl_history' }}
+          <span class="mono text-secondary" style="margin-left: 8px">{{ ddl.ddl_hash.slice(0, 12) }}</span>
+        </el-descriptions-item>
+      </el-descriptions>
+      <pre class="ddl-pre mono">{{ ddl?.ddl }}</pre>
+
+      <!-- DF-033：df_ddl_history 改前只写不读，登记等于丢进黑洞 -->
+      <div class="flex-between" style="margin-top: 16px">
+        <span class="card-title">DDL 生成历史（共 {{ ddlHistoryTotal }} 条）</span>
+      </div>
+      <el-table :data="ddlHistory" v-loading="loadingHistory" size="small" max-height="220">
+        <el-table-column label="生成时间" width="150">
+          <template #default="{ row }">{{ fmt(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="指纹" width="120">
+          <template #default="{ row }">
+            <span class="mono" :class="{ 'text-secondary': row.ddl_hash !== ddl?.ddl_hash }">
+              {{ row.ddl_hash.slice(0, 12) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.status === 'applied' ? 'success' : 'info'">
+              {{ ddlStatusName(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="迁移文件" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.migration_file" class="mono">{{ row.migration_file }}</span>
+            <span v-else class="text-secondary">未落迁移</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="落库时间" width="150">
+          <template #default="{ row }">{{ row.applied_at ? fmt(row.applied_at) : '-' }}</template>
+        </el-table-column>
+      </el-table>
+
       <template #footer>
         <el-button @click="ddlVisible = false">关闭</el-button>
         <el-button type="primary" @click="copyDdl">复制 DDL</el-button>
@@ -226,9 +286,11 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import dayjs from 'dayjs'
 import {
   getView, updateView, discoverFields, replaceViewFields, previewRun, generateDdl,
-  type ViewDetail, type FieldMap, type PreviewRunResult,
+  listDdlHistory,
+  type ViewDetail, type FieldMap, type PreviewResult, type DdlResult, type DdlHistoryRow,
 } from '@/api/views'
 import { listConnections, type SourceConnection } from '@/api/connections'
 import { useAuthStore } from '@/stores/auth'
@@ -261,19 +323,34 @@ const previewing = ref(false)
 const generating = ref(false)
 
 const previewVisible = ref(false)
-const previewData = ref<PreviewRunResult | null>(null)
+const previewData = ref<PreviewResult | null>(null)
 const previewCols = computed<string[]>(() => {
+  if (previewData.value?.columns.length) return previewData.value.columns
   const rows = previewData.value?.rows || []
   return rows.length ? Object.keys(rows[0]) : []
 })
+/** 只列有空值的列，全清的列不占版面 */
+const nullRateText = computed(() => {
+  const rates = previewData.value?.null_rate || {}
+  const hits = Object.entries(rates).filter(([, v]) => v > 0)
+  if (!hits.length) return ''
+  return hits.map(([c, v]) => `${c} ${(v * 100).toFixed(1)}%`).join('｜')
+})
 
 const ddlVisible = ref(false)
-const ddlText = ref('')
+const ddl = ref<DdlResult | null>(null)
+const ddlHistory = ref<DdlHistoryRow[]>([])
+const ddlHistoryTotal = ref(0)
+const loadingHistory = ref(false)
+
+function fmt(t: string | null | undefined): string {
+  return t ? dayjs(t).format('MM-DD HH:mm') : '-'
+}
 
 async function load() {
   loading.value = true
   try {
-    connections.value = await listConnections()
+    connections.value = (await listConnections()).items
     detail.value = await getView(viewId)
     const v = detail.value!.view
     Object.assign(baseForm, {
@@ -316,7 +393,12 @@ async function onDiscover() {
   discovering.value = true
   try {
     const res = await discoverFields(viewId)
-    ElMessage.success(res.message || `已生成 ${res.mapped} 列映射`)
+    ElMessage.success(
+      `发现 ${res.fields.length} 列：新增直通 ${res.added.length} 列、保留人工映射 ${res.kept} 列，映射共 ${res.mapped} 列`)
+    if (res.skipped.length) {
+      ElMessage.warning(
+        `${res.skipped.length} 列需人工处理：${res.skipped.map(s => s.source_field).join('、')}`)
+    }
     await load()
   } finally {
     discovering.value = false
@@ -360,17 +442,28 @@ async function onPreviewRun() {
 async function onGenerateDdl() {
   generating.value = true
   try {
-    const res = await generateDdl(viewId)
-    ddlText.value = res.ddl
+    ddl.value = await generateDdl(viewId)
     ddlVisible.value = true
+    await loadDdlHistory()
   } finally {
     generating.value = false
   }
 }
 
+async function loadDdlHistory() {
+  loadingHistory.value = true
+  try {
+    const res = await listDdlHistory(viewId, { page: 1, page_size: 20 })
+    ddlHistory.value = res.items
+    ddlHistoryTotal.value = res.total
+  } finally {
+    loadingHistory.value = false
+  }
+}
+
 async function copyDdl() {
   try {
-    await navigator.clipboard.writeText(ddlText.value)
+    await navigator.clipboard.writeText(ddl.value?.ddl || '')
     ElMessage.success('DDL 已复制到剪贴板')
   } catch {
     ElMessage.warning('复制失败，请手动选择复制')
@@ -387,6 +480,11 @@ const STATUS_TAGS: Record<string, string> = {
 }
 function statusName(s: string) { return STATUS_NAMES[s] || s }
 function statusTag(s: string) { return STATUS_TAGS[s] || 'info' }
+
+const DDL_STATUS_NAMES: Record<string, string> = {
+  generated: '草稿已生成', applied: '已落迁移',
+}
+function ddlStatusName(s: string) { return DDL_STATUS_NAMES[s] || s }
 
 onMounted(load)
 </script>

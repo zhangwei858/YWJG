@@ -10,7 +10,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="仅文件导入型接口可上传（xlsx/csv，≤50MB）；同一文件哈希重复上传将被幂等拒绝；列头与接口规范不符时逐条报错。"
+        title="仅文件导入型接口可上传（xlsx/csv，≤50MB；.xls 老格式请先另存为 xlsx）；同一文件哈希重复上传将被幂等拒绝；列头与接口规范不符时整批拒绝并给出原因。"
       />
 
       <!-- 上传区 -->
@@ -45,14 +45,13 @@
         </el-form-item>
       </el-form>
 
-      <!-- 导入结果（P1-4：契约与后端对齐 status=imported/rejected） -->
-      <el-result
-        v-if="lastResult"
-        :icon="lastResult.status === 'imported' ? 'success' : 'error'"
-        :title="lastResult.status === 'imported' ? '导入成功' : '导入失败'"
-      >
+      <!-- 导入结果 -->
+      <el-result v-if="lastResult" :icon="resultMeta.icon" :title="resultMeta.title">
         <template #sub-title>
-          <p>总行数 {{ lastResult.total }} · 写入 {{ lastResult.imported }} · 错误 {{ lastResult.errors?.length || 0 }}</p>
+          <p v-if="lastResult.status === 'duplicate'">
+            该文件此前已导入成功（记录 #{{ lastResult.import_id }}），本次未重复写入
+          </p>
+          <p v-else>总行数 {{ lastResult.total ?? 0 }} · 写入 {{ lastResult.imported }}</p>
           <p v-if="lastResult.batch_id" class="text-secondary">批次号：{{ lastResult.batch_id }}</p>
         </template>
         <template #extra v-if="lastResult.errors?.length">
@@ -90,17 +89,33 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <!-- 改前固定 LIMIT 200：第 201 条导入记录在界面上不存在，也不告诉用户被截断 -->
+      <el-pagination
+        class="mt-md"
+        layout="total, prev, pager, next"
+        :total="historyTotal"
+        :current-page="historyPage"
+        :page-size="historySize"
+        @current-change="onHistoryPage"
+      />
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import type { UploadFile } from 'element-plus'
 import { listViews, type ViewDef } from '@/api/views'
-import { listImports, uploadImport, type ImportRecord, type ImportResult } from '@/api/imports'
+import {
+  listImports,
+  uploadImport,
+  type ImportRecord,
+  type ImportResult,
+  type ImportStatus,
+} from '@/api/imports'
 
 const fileViews = ref<ViewDef[]>([])
 const uploadViewCode = ref('')
@@ -108,6 +123,9 @@ const selectedFile = ref<File | null>(null)
 const uploading = ref(false)
 const lastResult = ref<ImportResult | null>(null)
 const records = ref<ImportRecord[]>([])
+const historyTotal = ref(0)
+const historyPage = ref(1)
+const historySize = ref(50)
 const loadingHistory = ref(false)
 let timer: number | undefined
 
@@ -115,30 +133,45 @@ function fmt(t: string): string {
   return t ? dayjs(t).format('MM-DD HH:mm:ss') : ''
 }
 
-// P1-4：历史表状态口径与后端 df_import_file.status 对齐
+// 台账里的状态只有解析中/已导入/已拒绝三种（导入是整批事务，不存在"部分成功"）
 const STATUS_NAMES: Record<string, string> = {
-  pending: '待处理', parsing: '解析中', imported: '已导入',
-  rejected: '已拒绝', success: '成功', partial: '部分成功', failed: '失败',
+  pending: '待处理', parsing: '解析中', imported: '已导入', rejected: '已拒绝',
 }
 const STATUS_TAGS: Record<string, string> = {
-  pending: 'info', parsing: 'primary', imported: 'success',
-  rejected: 'danger', success: 'success', partial: 'warning', failed: 'danger',
+  pending: 'info', parsing: 'primary', imported: 'success', rejected: 'danger',
 }
 function importStatusName(s: string) { return STATUS_NAMES[s] || s }
 function importStatusTag(s: string) { return STATUS_TAGS[s] || 'info' }
 
+const RESULT_META: Record<ImportStatus, { icon: 'success' | 'warning' | 'error'; title: string }> = {
+  imported: { icon: 'success', title: '导入成功' },
+  rejected: { icon: 'error', title: '整批拒绝（未写入任何行）' },
+  duplicate: { icon: 'warning', title: '重复文件（幂等跳过）' },
+}
+const resultMeta = computed(
+  () => (lastResult.value && RESULT_META[lastResult.value.status]) || { icon: 'info' as const, title: '' },
+)
+
 async function loadFileViews() {
-  const all = await listViews()
-  fileViews.value = all.filter(v => v.sync_mode === 'file_import')
+  // 下拉选项需要全集，取满单页上限即可（文件导入型视图是个位数量级）
+  const res = await listViews({ page_size: 500 })
+  fileViews.value = res.items.filter((v) => v.sync_mode === 'file_import')
 }
 
 async function loadHistory() {
   loadingHistory.value = true
   try {
-    records.value = await listImports()
+    const res = await listImports({ page: historyPage.value, page_size: historySize.value })
+    records.value = res.items
+    historyTotal.value = res.total
   } finally {
     loadingHistory.value = false
   }
+}
+
+function onHistoryPage(p: number) {
+  historyPage.value = p
+  loadHistory()
 }
 
 function onFileChange(file: UploadFile) {
@@ -150,15 +183,17 @@ async function onUpload() {
   if (!selectedFile.value || !uploadViewCode.value) return
   uploading.value = true
   try {
-    const res: ImportResult = await uploadImport(uploadViewCode.value, selectedFile.value)
+    const res = await uploadImport(uploadViewCode.value, selectedFile.value)
     lastResult.value = res
-    // P1-4：成功判定对齐后端 status（imported=全部成功，rejected=整批拒绝/部分失败）
     if (res.status === 'imported') {
-      ElMessage.success(`导入成功：写入 ${res.imported} 行`)
+      ElMessage.success(`导入成功：写入 ${res.imported}/${res.total} 行`)
+    } else if (res.status === 'duplicate') {
+      ElMessage.warning('重复文件，已幂等跳过')
     } else {
-      ElMessage.error(`导入失败（${res.errors?.[0] || '详见错误信息'}）`)
+      ElMessage.error('整批拒绝，详见错误信息')
     }
     selectedFile.value = null
+    historyPage.value = 1
     await loadHistory()
   } finally {
     uploading.value = false

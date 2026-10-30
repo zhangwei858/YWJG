@@ -62,6 +62,25 @@ export function getAnalyticsFilters(params?: { month_start?: string; month_end?:
   return request.get<AnalyticsFilters>('/analytics-filters', { params })
 }
 
+/** DRG 运行统计（全院口径，BERNDRG-021：后端一直有，前端从未调用） */
+export interface DrgStatistics {
+  case_count: number
+  avg_los: number | null
+  total_cost: number | null
+  avg_cost: number | null
+  death_count: number
+  mortality_rate: number | null
+  surgery_count: number
+  surgery_rate: number | null
+  day_surgery_count: number
+  los_missing: number
+  cost_missing: number
+}
+
+export function getDrgStatistics(params?: { year?: number; dept_code?: string }) {
+  return request.get<{ statistics: DrgStatistics }>('/statistics', { params })
+}
+
 /** 获取病组/病种列表（分页排序筛选） */
 export function getDiseaseGroups(params?: {
   month_key?: string

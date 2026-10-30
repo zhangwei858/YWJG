@@ -26,6 +26,12 @@ logger = logging.getLogger(__name__)
 _DEFAULT_FALLBACK_FILE = os.path.join(
     tempfile.gettempdir(), "ywjg-local-key-store.json")
 
+# CM-029：降级存储（无 Redis）的容量闸门。键只增不减会在长期运行的进程里
+# 无上限增长（rt:/blacklist: 每登录、每登出各留一条），过期条目又只在被读到时才删。
+_MEMORY_MAX_KEYS = 5000
+# 吊销记录不参与常规淘汰：淘汰一条 blacklist:{jti} = 把已登出的 access token 放回可用状态。
+_NO_EVICTION_PREFIX = "blacklist:"
+
 
 class RedisClient:
     def __init__(self):
@@ -37,6 +43,10 @@ class RedisClient:
         self._file_loaded = False
         self._file_mtime = 0.0
         self._io_lock = asyncio.Lock()
+        # DF-008：本进程登记过的租约键（文件存储里以第三位标记持久化，跨进程可见）。
+        # 租约键不参与容量淘汰：挤掉一条锁键等于把正在跑的批次让给第二个 worker，
+        # 故障形态是"同一任务双跑、水位互相覆盖"，比容量超限更贵。
+        self._leases: set[str] = set()
 
     def _set_fallback_path(self, path: str) -> None:
         self._fallback_path = path
@@ -55,23 +65,47 @@ class RedisClient:
                 # 整体替换而非 merge：其他进程的 delete 才能在本进程可见
                 # （写路径 set/delete 都同步落盘，内存与文件始终一致）
                 loaded = {}
+                leases = set()
                 for k, item in (data or {}).items():
-                    if isinstance(item, list) and len(item) == 2:
+                    if isinstance(item, list) and len(item) >= 2:
                         loaded[k] = (str(item[0]), float(item[1]))
+                        if len(item) >= 3 and item[2]:
+                            leases.add(k)
                 self._memory = loaded
+                self._leases = leases
                 self._file_mtime = mtime
         except Exception as exc:  # 文件损坏/占用不应拖垮认证
             logger.warning("本地降级存储读取失败（忽略）：%s", exc)
+
+    def _prune(self) -> None:
+        """容量闸门（CM-029）：先扫掉过期条目，仍超限再按插入序淘汰最旧的键。
+
+        淘汰顺序按 dict 插入序（≈写入序），黑名单键跳过——吊销记录被提前淘汰
+        等于让已登出的 access token 复活；若只剩黑名单键仍超限，则宁可超容量
+        也保留吊销语义（记 WARN，正常量级不会走到这一步）。
+        """
+        now = time.time()
+        for key in [k for k, (_, e) in self._memory.items() if e and e <= now]:
+            self._memory.pop(key, None)
+        if len(self._memory) <= _MEMORY_MAX_KEYS:
+            return
+        for key in list(self._memory):
+            if len(self._memory) <= _MEMORY_MAX_KEYS:
+                break
+            if key.startswith(_NO_EVICTION_PREFIX) or key in self._leases:
+                continue
+            self._memory.pop(key, None)
+        if len(self._memory) > _MEMORY_MAX_KEYS:
+            logger.warning("降级存储仅剩黑名单/租约键且超过 %d 条，为保证登出吊销与分布式锁不回退，不予淘汰",
+                           _MEMORY_MAX_KEYS)
 
     def _persist_file(self) -> None:
         """整体重写降级文件（临时文件 + 原子替换，避免读到半截 JSON）。"""
         path = self._fallback_path
         try:
-            now = time.time()
-            clean = {
-                k: [v, e] for k, (v, e) in self._memory.items()
-                if e == 0 or e > now
-            }
+            self._prune()
+            clean = {k: ([v, e, 1] if k in self._leases else [v, e])
+                     for k, (v, e) in self._memory.items()}
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(clean, f, ensure_ascii=False)
@@ -172,6 +206,53 @@ class RedisClient:
             if expire_at and time.time() >= expire_at:
                 return None
             return v
+
+    # ------------------------------------------------------------------ 租约锁（DF-008）
+    # 三步都要在"一次判定 + 一次写"里完成：改前调度器用 GET 再 DEL，两个 worker
+    # 同时释放/同时占锁时会出现"删掉别人的锁"和"同一任务双跑"。
+    _LUA_SETNX = ("if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then return 1 end return 0")
+    _LUA_RENEW = ("if redis.call('GET', KEYS[1]) == ARGV[1] "
+                  "then return redis.call('EXPIRE', KEYS[1], ARGV[2]) end return 0")
+    _LUA_RELEASE = ("if redis.call('GET', KEYS[1]) == ARGV[1] "
+                    "then return redis.call('DEL', KEYS[1]) end return 0")
+
+    async def set_if_absent(self, key: str, value: str, ttl: int) -> bool:
+        """原子占锁：键不存在才写入并带 TTL；成功 True，被他人持有 False。"""
+        if self._client is not None:
+            return bool(await self._client.eval(self._LUA_SETNX, 1, key, value, int(ttl)))
+        async with self._io_lock:
+            self._load_file_if_changed()
+            if self._mem_get(key) is not None:
+                return False
+            self._memory[key] = (value, time.time() + ttl)
+            self._leases.add(key)
+            self._persist_file()
+            return True
+
+    async def renew(self, key: str, token: str, ttl: int) -> bool:
+        """心跳续租：只有当前持有者能续（锁 TTL 不必再按"最坏跑批时长"写死）。"""
+        if self._client is not None:
+            return bool(await self._client.eval(self._LUA_RENEW, 1, key, token, int(ttl)))
+        async with self._io_lock:
+            self._load_file_if_changed()
+            if self._mem_get(key) != token:
+                return False
+            self._memory[key] = (token, time.time() + ttl)
+            self._persist_file()
+            return True
+
+    async def compare_delete(self, key: str, token: str) -> bool:
+        """CAS 释放：判定与删除原子化，绝不删别人的锁。"""
+        if self._client is not None:
+            return bool(await self._client.eval(self._LUA_RELEASE, 1, key, token))
+        async with self._io_lock:
+            self._load_file_if_changed()
+            if self._mem_get(key) != token:
+                return False
+            self._memory.pop(key, None)
+            self._leases.discard(key)
+            self._persist_file()
+            return True
 
 
 redis_client = RedisClient()

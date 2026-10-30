@@ -1,11 +1,9 @@
 /**
- * 科室 API
+ * 科室 API（uaca-pre 侧）
  *
- * 2026-10-28 审核清理：移除后端不存在路由的死代码函数
- * （createDepartment / updateDepartment / deleteDepartment /
- *   getDepartmentSummary / listDepartmentPhysicians——后端仅提供
- *   GET /departments（树）与 GET /departments/flat（扁平）两个只读路由，
- *   科室写操作归 administration 服务）。
+ * UACA-027：本服务后端只提供只读 tree/flat（科室主数据的维护归 administration
+ * 8004，见 services/administration/backend/src/api/v1/departments.py）。
+ * 原 summary/CRUD/physicians 五个声明在本服务恒 404 且无任何页面调用，已删除。
  */
 import request from '@/utils/request'
 

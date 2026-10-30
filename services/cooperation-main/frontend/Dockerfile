@@ -1,7 +1,7 @@
 # 前端构建（npm workspaces：构建上下文为仓库根目录）
 # docker-compose 中 context 需为 ../..，本文件路径 services/cooperation-main/frontend/Dockerfile
 # 规范 §4.3：多阶段构建、运行层非 root、固定时区 Asia/Shanghai、HEALTHCHECK、LABEL
-FROM node:20-alpine AS build
+FROM node:20.18.0-alpine AS build
 
 WORKDIR /app
 
@@ -24,7 +24,7 @@ COPY services/cooperation-main/frontend services/cooperation-main/frontend
 RUN npm run build --workspace services/cooperation-main/frontend
 
 # ---------- 运行层：nginx 非 root + 固定时区 + 健康检查 ----------
-FROM nginx:1.25-alpine
+FROM nginx:1.25.5-alpine
 ARG VERSION=0.1.0
 
 LABEL maintainer="ywjg-platform" \

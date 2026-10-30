@@ -24,6 +24,7 @@ from ..core.exceptions import ValidationError
 from ..database import db
 from ..sql import audit as audit_sql
 from ywjg_common.auth.audit_service import _mask_audit_data
+from ywjg_common.sqlbind import LIKE_ESCAPE_SQL, like_contains
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +83,9 @@ async def list_audit_logs(
         args.append(user_id)
         idx += 1
     if user_name:
-        where.append(f"user_name LIKE ${idx}")
-        args.append(f"%{user_name}%")
+        # CM-023：通配符必须转义，否则 user_name=% 让过滤条件形同失效、直接返回全表
+        where.append(f"user_name LIKE ${idx}{LIKE_ESCAPE_SQL}")
+        args.append(like_contains(user_name))
         idx += 1
     if module:
         where.append(f"module = ${idx}")

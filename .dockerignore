@@ -13,4 +13,13 @@ docs
 scripts
 *.log
 *.md
+# 口令/密钥/虚拟环境绝不进镜像构建上下文（INFRA-029）
 env.conf
+env.conf.*
+.venv
+**/.venv
+.secrets.local
+deploy/secrets
+**/secrets
+*.pem
+*.key

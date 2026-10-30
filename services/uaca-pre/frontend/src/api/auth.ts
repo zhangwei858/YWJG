@@ -57,3 +57,11 @@ export function refreshToken(refreshToken: string): Promise<RefreshResult> {
 export function getCurrentUser(): Promise<UserInfo> {
   return request.get<UserInfo>('/auth/me')
 }
+
+/** 自助修改密码（UACA-012：密码过期时唯一自救路径，后端已免权限码） */
+export function changeOwnPassword(userId: number, oldPassword: string, newPassword: string): Promise<void> {
+  return request.put(`/users/${userId}/password`, {
+    old_password: oldPassword,
+    new_password: newPassword,
+  }) as any
+}

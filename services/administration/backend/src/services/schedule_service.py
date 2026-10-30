@@ -137,7 +137,22 @@ async def my_schedule(user_id: int) -> list[dict]:
     physician_id = await db.fetchval(sql.MY_PHYSICIAN_ID_GET, user_id)
     if not physician_id:
         return []
-    rows = await db.fetch(sql.MY_SCHEDULE_LIST, physician_id)
+    rows = await db.fetch(
+        """
+        SELECT s.id, s.physician_id, s.dept_id, s.schedule_date, s.shift_type,
+               s.status, s.substitute_id, s.remark,
+               p.name AS physician_name, p.physician_code,
+               d.dept_name, p2.name AS substitute_name
+        FROM t_admin_schedule s
+        LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
+        LEFT JOIN `public`.`department` d ON s.dept_id = d.id
+        LEFT JOIN t_admin_physician p2 ON s.substitute_id = p2.id
+        WHERE s.physician_id = $1 AND s.is_deleted = 0
+            AND s.schedule_date >= CURRENT_DATE
+        ORDER BY s.schedule_date ASC, s.shift_type
+        """,
+        physician_id,
+    )
     return [_format(r) for r in rows]
 
 

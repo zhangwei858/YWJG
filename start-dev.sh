@@ -8,14 +8,18 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# 仓库根的 .venv：Linux/macOS 在 bin/，Windows(Git Bash) 在 Scripts/
-VENV="$SCRIPT_DIR/.venv"
+# 虚拟环境在 services/.venv（依赖清单与共享包都按 monorepo 装在那一层）；
+# 只有旧工作副本才在仓库根 .venv，保留回退探测（INFRA-004）。
+VENV="$SCRIPT_DIR/services/.venv"
+[ -x "$VENV/Scripts/python.exe" ] || [ -x "$VENV/bin/python" ] || VENV="$SCRIPT_DIR/.venv"
 if [ -x "$VENV/Scripts/python.exe" ]; then
   PYTHON="$VENV/Scripts/python.exe"
 elif [ -x "$VENV/bin/python" ]; then
   PYTHON="$VENV/bin/python"
 else
-  echo "[ERROR] 找不到 $VENV 虚拟环境（先 python -m venv .venv && 安装依赖）"
+  echo "[ERROR] 找不到虚拟环境（优先 services/.venv，回退仓库根 .venv）"
+  echo "        新建：python -m venv services/.venv"
+  echo "              services/.venv/Scripts/pip install -e packages/shared-python -r services/<服务>/backend/requirements.txt"
   exit 1
 fi
 LOG_DIR="$SCRIPT_DIR/.logs/dev"
@@ -59,6 +63,13 @@ fi
 export JWT_PRIVATE_KEY_PATH="$(pwd)/.secrets.local/jwt-private.pem"
 export JWT_PUBLIC_KEY_PATH="$(pwd)/.secrets.local/jwt-public.pem"
 
+# UACA-015：PII 加密密钥（手机号/身份证 AES-256-GCM）——随机 32 字节，只落 gitignore 目录
+if [ ! -s ".secrets.local/aes-key" ]; then
+  echo "[INFO] 生成本地 PII 加密密钥 → .secrets.local/aes-key"
+  openssl rand -base64 24 > .secrets.local/aes-key
+fi
+export ENCRYPTION_KEY_FILE="$(pwd)/.secrets.local/aes-key"
+
 cmd="${1:-start}"
 
 # 从 env.conf 取单个键（只 grep 不 source：口令里有 $ / 反引号时 source 会被 shell 展开）
@@ -88,7 +99,7 @@ case "$cmd" in
       echo "[ERROR] MySQL 连接失败（$(conf_get DB_HOST):$(conf_get DB_PORT), user=$(conf_get DB_USER)）"
       echo "  请先启动 MySQL：brew services start mysql@8.0"
       echo "  或用基础设施容器：docker compose -f docker-compose.infra.yml up -d mysql"
-      echo "  新库还需落地基线：.venv/Scripts/python.exe tools/mysql-migration/apply_baselines.py"
+      echo "  新库还需落地基线：$PYTHON tools/mysql-migration/apply_baselines.py"
       exit 1
     fi
     echo "[OK] MySQL 连接正常"
@@ -132,13 +143,15 @@ case "$cmd" in
       fi
 
       DIST_DIR="$SCRIPT_DIR/services/$name/frontend/dist"
+      # 后端地址用 127.0.0.1：Windows 上 localhost 先解析 ::1，后端只监听 IPv4，
+      # 每次代理都要等 IPv6 连接超时（实测 +2s/请求）。
       case "$name" in
-        cooperation-main) PROXY="/api/v1/cooperation:http://localhost:8001" ;;
-        uaca-pre)         PROXY="/api/v1/uaca:http://localhost:8002" ;;
-        quota)            PROXY="/api/v1/quota:http://localhost:8003" ;;
-        administration)   PROXY="/api/v1/admin:http://localhost:8004" ;;
-        bern-drg)         PROXY="/api/v1/drg:http://localhost:8006 --proxy /api/v1/quota:http://localhost:8003" ;;
-        data-front)       PROXY="/api/v1/df:http://localhost:8007" ;;
+        cooperation-main) PROXY="/api/v1/cooperation:http://127.0.0.1:8001" ;;
+        uaca-pre)         PROXY="/api/v1/uaca:http://127.0.0.1:8002" ;;
+        quota)            PROXY="/api/v1/quota:http://127.0.0.1:8003" ;;
+        administration)   PROXY="/api/v1/admin:http://127.0.0.1:8004" ;;
+        bern-drg)         PROXY="/api/v1/drg:http://127.0.0.1:8006 --proxy /api/v1/quota:http://127.0.0.1:8003" ;;
+        data-front)       PROXY="/api/v1/df:http://127.0.0.1:8007" ;;
       esac
 
       "$PYTHON" "$SCRIPT_DIR/services/spa_server.py" "$port" "$DIST_DIR" --proxy $PROXY >"$log" 2>&1 &

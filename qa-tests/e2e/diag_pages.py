@@ -1,6 +1,13 @@
 """定点诊断：抓取 committees 与 training/courses 页面的全部失败请求与响应。"""
 import os
+import sys
+
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from qa_creds import require_creds  # noqa: E402
+
+QA_USER, QA_PASS = require_creds()
 
 BASE = "http://localhost:3004"
 TARGETS = ["/medical-admin/committees", "/medical-admin/training/courses"]
@@ -11,8 +18,8 @@ def login(page):
     inputs = page.locator("input[placeholder*='账号'], input[placeholder*='用户名'], input[type='text']").all()
     pwd = page.locator("input[type='password']").first
     if inputs:
-        inputs[0].fill("user_admin")
-    pwd.fill("Admin@2026!")
+        inputs[0].fill(QA_USER)
+    pwd.fill(QA_PASS)
     page.locator("button:has-text('登'), button:has-text('Login'), button:has-text('登录')").first.click()
     page.wait_for_load_state("networkidle")
     page.wait_for_timeout(1200)

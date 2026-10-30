@@ -2,6 +2,7 @@
  * 绩效回传文件导入 API（CMS_V_BRXX / CMS_V_KSZS 月度 xlsx/csv）
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 export interface ImportRecord {
   id: number
@@ -15,23 +16,31 @@ export interface ImportRecord {
   created_at: string
 }
 
-/** 导入结果（P1-4 契约对齐：以后端 engine/file_importer.py 实际返回为准——
- * 重复文件整批拒绝时 total/batch_id 缺省，故为可选字段） */
+/** 与 `engine/file_importer.py:import_file` 的返回形状一一对应（DF-010） */
+export type ImportStatus = 'imported' | 'rejected' | 'duplicate'
+
 export interface ImportResult {
-  status: 'imported' | 'rejected'
+  status: ImportStatus
+  /** 实际写入/覆盖的行数 */
   imported: number
-  total?: number
+  /** 文件数据行数；duplicate 未解析文件，为 null */
+  total: number | null
   errors: string[]
-  batch_id?: number
+  batch_id: number | null
+  import_id: number
 }
 
-export function listImports(viewDefId?: number): Promise<ImportRecord[]> {
-  return request.get<ImportRecord[]>('/imports', {
-    params: viewDefId ? { view_def_id: viewDefId } : {},
+export function listImports(params: { viewDefId?: number; page?: number; page_size?: number } = {}) {
+  return request.get<PageResult<ImportRecord>>('/imports', {
+    params: {
+      view_def_id: params.viewDefId,
+      page: params.page,
+      page_size: params.page_size,
+    },
   })
 }
 
-export function uploadImport(viewCode: string, file: File): Promise<ImportResult> {
+export function uploadImport(viewCode: string, file: File) {
   const form = new FormData()
   form.append('file', file)
   return request.post<ImportResult>(`/imports/${viewCode}`, form, {

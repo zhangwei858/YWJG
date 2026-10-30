@@ -4,7 +4,7 @@
   ERROR            非 owner 服务对他域对象执行写操作（DML），且不在已知违规清单
   ERROR            未加库名限定的跨库引用：MySQL 没有 search_path，裸写他域表会直接
                    报表不存在（迁移前 PG 靠 search_path 兜底，这类写法当时是能跑的）
-  KNOWN-VIOLATION  约定文档 2.4 节列出的历史违规（整改后清单置空，转为 ERROR）
+  ERROR            已知违规清单里已过整改期限的条目（到期即硬失败，CI 变红）
   WARN             不在约定文档 3.1 白名单内的新增跨 schema 只读依赖（提醒评审）
 
 用法：python3 qa-tests/schema_check.py   （存在 ERROR 时退出码 1，可接入 CI）
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,7 +56,7 @@ ALLOWED_CROSS_READS = {
         "admin.t_admin_incident", "admin.t_admin_policy", "admin.t_admin_superv_plan",
         "admin.t_admin_superv_rec",
         "public.audit_log",    # 审计日志查询页（audit_service 只读）
-        "public.sys_config",   # V-2 待下线：配置读写统一走 uaca-pre
+        "public.sys_config",   # 配置查询页只读（写路径 V-2 已下线，写走 uaca-pre）
     },
     "quota": {
         "drg.t_drg_mr", "drg.t_drg_cn_catalog", "drg.t_drg_dept_dict", "drg.t_drg_perf_ind",
@@ -64,7 +65,7 @@ ALLOWED_CROSS_READS = {
         "drg.medical_record_fact", "drg.t_drg_cn_drg", "drg.t_drg_cn_drg_weight",
         "drg.t_drg_cn_mdc", "drg.t_drg_group", "drg.t_drg_hqms_single_disease",
         "drg.v_drg_mr_wide",
-        # P1-2：病案报表读路径切换到 bern-drg 物化平表（随 drg_case_batch 刷新）
+        # P1-2：病案报表读路径切换到 drg 物化平表（随 drg_case_batch 刷新；已核实 quota medical_analytics 直读）
         "drg.t_drg_mr_flat",
         "admin.t_admin_physician",  # 科室医师计数/在职校验
     },
@@ -77,17 +78,14 @@ PUBLIC_READABLE = {
     "department", "institution",
 }
 
-# 已知违规（约定文档 2.4，整改后置空）：{(服务, schema.表): 说明}
+# 已知违规（约定文档 2.4）：{(服务, schema.表): (说明, 整改期限 YYYY-MM-DD)}
+# V-1/V-2 已于 2026-10-24 整改（写路由下线），清单置空；今后新增条目必须带期限，
+# 超过期限未整改 → ERROR（CI 直接变红），不再允许"永久 KNOWN"。
 # V-3（quota 目录导入器直写 drg 域表）已于 2026-09-23 整改：
 #   seed_catalogs.py 迁为 tools/seed_drg_catalogs.py 独立运维脚本，建表 DDL 归 bern-drg V3。
 # V-4（auth_service 复制簇直写 public.sys_user 登录态）已于 2026-09-23 整改：
 #   统一实现收敛至 packages/shared-python/ywjg_common/auth/，services/*/src 内不再有写点。
-KNOWN_VIOLATIONS = {
-    ("quota", "public.department"):
-        "V-1 quota 的 department 写路径待下线（保留 GET，写走 administration API）",
-    ("cooperation-main", "public.sys_config"):
-        "V-2 cooperation-main 的 sys_config 写路径待下线（配置修改走 uaca-pre）",
-}
+KNOWN_VIOLATIONS: dict[tuple[str, str], tuple[str, str]] = {}
 
 # 跨域写契约白名单（约定文档 3.2）：{（消费方, "库.表"）: 契约说明}
 # 与 KNOWN_VIOLATIONS（历史违规待整改）不同——本清单是已评审登记的常驻跨域写契约。
@@ -95,6 +93,7 @@ KNOWN_VIOLATIONS = {
 CONTRACT_WRITES = {
     # 质量看板录入契约：质量看板页归属 bern-drg（服务架构全景图），页面录入落
     # quota 域质量数据表（bern-drg 既有跨库读同表）；owner=quota 保留完整读写权。
+    # 2026-10-30 整合核实：bern-drg sql/quality.py 仍有 INSERT INTO quota.t_quota_qc_data，契约成立。
     ("bern-drg", "quota.t_quota_qc_data"):
         "质量看板录入契约：bern-drg 页面录入 → quota.t_quota_qc_data（owner=quota 保留读写权）",
 }
@@ -106,8 +105,10 @@ TRIGGER_ONLY = {"audit_log"}
 # 登录失败（含账号不存在）无 sys_user 行变更，触发器无法落审计；
 # UACA-020 由 uaca-pre auth_service._audit_login 写精简 INSERT（不含全行 JSON，敏感列查询侧脱敏）
 TRIGGER_ONLY_KNOWN = {
-    # 2026-10-29 S7 收敛后语句落位 src/sql/auth.py（调用点仍在 auth_service._audit_login）
-    ("uaca-pre", "services/uaca-pre/backend/src/sql/auth.py"):
+    # 2026-10-30 整合注：合并裁决后 uaca auth_service 恢复内联 SQL（原 S7 收敛的 sql/auth.py
+    # 成孤儿已删），直写点在 auth_service.py:114；unify_audit_context 仅补共享审计上下文取值，
+    # 直写例外保留。
+    ("uaca-pre", "services/uaca-pre/backend/src/services/auth_service.py"):
         "UACA-020 登录成功/失败精简审计写点（触发器覆盖不到账号不存在的失败登录）",
 }
 
@@ -128,7 +129,7 @@ RE_CONN_DB = re.compile(r"(?:connect_kwargs|create_database)\(\s*[\"'](\w+)[\"']
 def load_all_tables() -> set[tuple[str, str]]:
     """(库, 表) 全集——取自各服务将要落地的 MySQL 迁移脚本，不连库。
 
-    迁移脚本按 `USE 库;` 分段（公共表落 public，业务表落本域库），
+    迁移脚本按 USE ``库``; 分段（公共表落 public，业务表落本域库），
     所以裸名建表要归到当前 USE 的库，不能一律算成服务默认库。
     """
     tables: set[tuple[str, str]] = set()
@@ -225,10 +226,19 @@ def main() -> int:
                         if (svc, obj) in CONTRACT_WRITES:
                             knowns.append(f"[CONTRACT] {svc} -> {obj} : 跨域写（已登记契约） @ {loc} — {CONTRACT_WRITES[(svc, obj)]}")
                             continue
-                        msg = f"[KNOWN-VIOLATION] {svc} -> {obj} : 写操作，owner={owner} @ {loc} — {KNOWN_VIOLATIONS.get((svc, obj), '')}" \
-                            if (svc, obj) in KNOWN_VIOLATIONS else \
-                            f"[ERROR] {svc} -> {obj} : 写操作，owner={owner} @ {loc}"
-                        (knowns if (svc, obj) in KNOWN_VIOLATIONS else errors).append(msg)
+                        entry = KNOWN_VIOLATIONS.get((svc, obj))
+                        if not entry:
+                            errors.append(f"[ERROR] {svc} -> {obj} : 写操作，owner={owner} @ {loc}")
+                        else:
+                            reason, expires = entry
+                            if date.today() > date.fromisoformat(expires):
+                                errors.append(
+                                    f"[ERROR] {svc} -> {obj} : 已知违规已到期（整改期限 {expires}）"
+                                    f" @ {loc} — {reason}")
+                            else:
+                                knowns.append(
+                                    f"[KNOWN-VIOLATION] {svc} -> {obj} : 写操作，owner={owner}"
+                                    f" @ {loc} — {reason}（整改期限 {expires}）")
             for m in RE_READ.findall(src):
                 r = resolve(m, base_db)
                 if not r:
@@ -260,9 +270,9 @@ def main() -> int:
     print("-" * 78)
     print(f"结果：ERROR={len(errors)}  KNOWN-VIOLATION={len(knowns)}  WARN={len(warns)}")
     if errors:
-        print("退出码 1：存在未登记的违规写路径")
+        print("退出码 1：存在未登记或已到期的违规写路径")
         return 1
-    print("退出码 0：无未登记违规（KNOWN 项见约定 2.4 整改计划）")
+    print("退出码 0：无违规写路径（KNOWN 清单未过期项见上）")
     return 0
 
 

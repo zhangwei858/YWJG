@@ -21,15 +21,44 @@ from typing import Any, Sequence
 
 from pymysql.converters import escape_string
 
-__all__ = ["bind", "literal", "BindingError"]
+__all__ = ["bind", "literal", "escape_like", "like_contains", "like_prefix", "BindingError"]
 
 logger = logging.getLogger(__name__)
 
 _PARAM = re.compile(r"\$(\d+)")
 
+# LIKE 的通配符转义字符（MySQL 默认亦为反斜杠，显式写 ESCAPE 子句以免疫
+# NO_BACKSLASH_ESCAPES 之类的会话 sql_mode 变化）
+LIKE_ESCAPE = "\\"
+LIKE_ESCAPE_SQL = " ESCAPE '\\\\'"
+
 
 class BindingError(ValueError):
     """占位符与实参不匹配。"""
+
+
+def escape_like(text: str) -> str:
+    r"""转义用户输入中的 LIKE 通配符（CM-023）。
+
+    未转义时用户提交的 `%`/`_` 会被当作通配符解释：`user_name=%` 直接匹配全表，
+    把"按名过滤"放大成"无条件全量返回"（信息超读 + 慢查询）。反斜杠必须先替换，
+    否则会把后续替换结果再转义一遍。
+    """
+    return (
+        text.replace(LIKE_ESCAPE, LIKE_ESCAPE + LIKE_ESCAPE)
+        .replace("%", LIKE_ESCAPE + "%")
+        .replace("_", LIKE_ESCAPE + "_")
+    )
+
+
+def like_contains(text: str) -> str:
+    """子串匹配的 LIKE 模式（搭配 `LIKE $n{LIKE_ESCAPE_SQL}`）。"""
+    return f"%{escape_like(text)}%"
+
+
+def like_prefix(text: str) -> str:
+    """前缀匹配的 LIKE 模式（搭配 `LIKE $n{LIKE_ESCAPE_SQL}`，可用索引）。"""
+    return f"{escape_like(text)}%"
 
 
 def literal(value: Any) -> str:

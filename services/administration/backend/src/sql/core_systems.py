@@ -116,13 +116,15 @@ INSERT INTO t_admin_core_exec (
 
 # =====================================================
 # 唯一性校验：同一制度同一天同一科室不重复执行记录
+# 与 uk_core_exec_slot 同口径（COALESCE(is_deleted,0)=0 才算活跃行）；
+# 唯一键是并发下的最终兜底，这里的预检只负责把常见情况变成可读的 422。
 # =====================================================
 CORE_SYSTEM_EXEC_DUPLICATE_CHECK = """
 SELECT id FROM t_admin_core_exec
 WHERE system_config_id = $1
   AND exec_dept_id = $2
   AND exec_date = $3
-  AND is_deleted = 0
+  AND COALESCE(is_deleted, 0) = 0
 """
 
 # =====================================================

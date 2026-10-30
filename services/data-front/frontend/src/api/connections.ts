@@ -2,7 +2,7 @@
  * 源库连接管理 API
  */
 import request from '@/utils/request'
-import type { MessageResult } from './types'
+import type { ListResult } from './types'
 
 export interface SourceConnection {
   id: number
@@ -31,28 +31,28 @@ export interface ConnectionPayload {
   status: number
 }
 
-/** 连接测试响应（data={ok,message}，message 为后端探测结果描述） */
-export interface TestConnectionResult {
+export function listConnections() {
+  return request.get<ListResult<SourceConnection>>('/connections')
+}
+
+export function createConnection(data: ConnectionPayload) {
+  return request.post('/connections', data)
+}
+
+export function updateConnection(id: number, data: ConnectionPayload) {
+  return request.put(`/connections/${id}`, data)
+}
+
+export function deleteConnection(id: number) {
+  return request.delete(`/connections/${id}`)
+}
+
+export interface TestResult {
   ok: boolean
+  /** 已脱敏：保留 ORA-/errno 等错误码，抹掉主机、端口、库名与账号（DF-030） */
   message: string
 }
 
-export function listConnections(): Promise<SourceConnection[]> {
-  return request.get<SourceConnection[]>('/connections')
-}
-
-export function createConnection(data: ConnectionPayload): Promise<MessageResult> {
-  return request.post<MessageResult>('/connections', data)
-}
-
-export function updateConnection(id: number, data: ConnectionPayload): Promise<MessageResult> {
-  return request.put<MessageResult>(`/connections/${id}`, data)
-}
-
-export function deleteConnection(id: number): Promise<MessageResult> {
-  return request.delete<MessageResult>(`/connections/${id}`)
-}
-
-export function testConnection(id: number): Promise<TestConnectionResult> {
-  return request.post<TestConnectionResult>(`/connections/${id}/test`)
+export function testConnection(id: number) {
+  return request.post<TestResult>(`/connections/${id}/test`)
 }
