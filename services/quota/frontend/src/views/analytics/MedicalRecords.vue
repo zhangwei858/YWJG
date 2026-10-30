@@ -11,7 +11,7 @@
         <el-select v-model="deptCode" placeholder="全部科室" clearable filterable style="width: 180px" @change="page=1; loadList()">
           <el-option v-for="d in deptList" :key="d.dept_code" :label="d.dept_name" :value="d.dept_code" />
         </el-select>
-        <el-input v-model="keyword" placeholder="病案号/姓名/诊断名称" clearable style="width: 200px" @keyup.enter="page=1; loadList()" @clear="page=1; loadList()" />
+        <el-input v-model="keyword" placeholder="病案号/诊断名称" clearable style="width: 200px" @keyup.enter="page=1; loadList()" @clear="page=1; loadList()" />
         <span class="filter-label">手术</span>
         <el-select v-model="surgeryFilter" placeholder="全部" clearable style="width: 100px" @change="page=1; loadList()">
           <el-option label="有手术" :value="1" />
@@ -99,7 +99,6 @@
       <div v-if="currentRecord" v-loading="detailLoading">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="病案号">{{ currentRecord.patient_no || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="就诊次数">{{ currentRecord.visit_count }}</el-descriptions-item>
           <el-descriptions-item label="科室">{{ currentRecord.dept_name }}</el-descriptions-item>
           <el-descriptions-item label="性别/年龄">{{ [currentRecord.gender, currentRecord.age].filter(Boolean).join(' / ') || '-' }}</el-descriptions-item>
           <el-descriptions-item label="主要诊断编码">{{ currentRecord.dx_code || '-' }}</el-descriptions-item>
@@ -223,7 +222,8 @@ async function loadList() {
 
 async function handleExport() {
   try {
-    const data = await exportMedicalRecords({
+    // 后端返回 { total, items }（服务端分批拉取拼接），先解构再导出
+    const { total, items } = await exportMedicalRecords({
       month_key: monthKey.value || undefined,
       dept_code: deptCode.value || undefined,
       keyword: keyword.value || undefined,
@@ -254,9 +254,9 @@ async function handleExport() {
         { key: 'admission_way', label: '入院途径' },
         { key: 'record_quality', label: '病案质量' },
       ],
-      data as unknown as Array<Record<string, unknown>>,
+      items as unknown as Array<Record<string, unknown>>,
     )
-    ElMessage.success(`已导出 ${data.length} 条记录`)
+    ElMessage.success(`已导出 ${total} 条记录`)
   } catch {
     /* 拦截器已提示 */
   }

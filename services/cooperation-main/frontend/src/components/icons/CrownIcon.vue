@@ -1,1 +1,0 @@
-<template><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M5.361 4.885A7 7 0 0 1 12 2a7.001 7.001 0 0 1 6.639 2.885L18.22 8l-3.619 1.206L12 5.5l-2.601 3.706L5.78 8l-.419-3.115zM4 10v2a5 5 0 0 0 5 5h6a5 5 0 0 0 5-5v-2h2v2a7 7 0 0 1-7 7H11a7 7 0 0 1-7-7v-2h0z"/></svg></template>

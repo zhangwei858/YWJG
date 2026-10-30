@@ -2,6 +2,7 @@
  * 运行监控 API：批次列表/统计/对账/重跑
  */
 import request from '@/utils/request'
+import type { MessageResult } from './types'
 
 export interface BatchRow {
   id: number
@@ -44,22 +45,22 @@ export interface CheckResult {
   diff_detail_json: string | null
 }
 
-export function listBatches(params: { task_type?: string; view_def_id?: number; limit?: number }) {
-  return request.get('/batches', { params })
+export function listBatches(params: { task_type?: string; view_def_id?: number; limit?: number }): Promise<BatchRow[]> {
+  return request.get<BatchRow[]>('/batches', { params })
 }
 
-export function getBatchStats() {
-  return request.get('/batches/stats')
+export function getBatchStats(): Promise<BatchStats> {
+  return request.get<BatchStats>('/batches/stats')
 }
 
-export function getBatchChecks(batchId: number) {
-  return request.get(`/batches/${batchId}/checks`)
+export function getBatchChecks(batchId: number): Promise<CheckResult[]> {
+  return request.get<CheckResult[]>(`/batches/${batchId}/checks`)
 }
 
-export function runBatchChecks(batchId: number) {
-  return request.post(`/batches/${batchId}/check`)
+export function runBatchChecks(batchId: number): Promise<CheckResult[]> {
+  return request.post<CheckResult[]>(`/batches/${batchId}/check`)
 }
 
-export function rerunBatch(batchId: number) {
-  return request.post(`/batches/${batchId}/rerun`)
+export function rerunBatch(batchId: number): Promise<MessageResult> {
+  return request.post<MessageResult>(`/batches/${batchId}/rerun`)
 }

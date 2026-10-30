@@ -1,5 +1,11 @@
 /**
  * 科室 API
+ *
+ * 2026-10-28 审核清理：移除后端不存在路由的死代码函数
+ * （createDepartment / updateDepartment / deleteDepartment /
+ *   getDepartmentSummary / listDepartmentPhysicians——后端仅提供
+ *   GET /departments（树）与 GET /departments/flat（扁平）两个只读路由，
+ *   科室写操作归 administration 服务）。
  */
 import request from '@/utils/request'
 
@@ -23,29 +29,9 @@ export interface DepartmentTreeNode extends Department {
 }
 
 export function listDepartmentsTree(): Promise<DepartmentTreeNode[]> {
-  return request.get('/departments') as any
+  return request.get<DepartmentTreeNode[]>('/departments')
 }
 
 export function listDepartmentsFlat(): Promise<Department[]> {
-  return request.get('/departments/flat') as any
-}
-
-export function getDepartmentSummary(): Promise<any[]> {
-  return request.get('/departments/summary') as any
-}
-
-export function createDepartment(data: any): Promise<Department> {
-  return request.post('/departments', data) as any
-}
-
-export function updateDepartment(id: number, data: any): Promise<Department> {
-  return request.put(`/departments/${id}`, data) as any
-}
-
-export function deleteDepartment(id: number): Promise<void> {
-  return request.delete(`/departments/${id}`) as any
-}
-
-export function listDepartmentPhysicians(id: number): Promise<any[]> {
-  return request.get(`/departments/${id}/physicians`) as any
+  return request.get<Department[]>('/departments/flat')
 }

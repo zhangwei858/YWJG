@@ -35,18 +35,26 @@ export interface LoginResult {
   user: UserInfo
 }
 
+/** 刷新令牌响应（后端 RefreshResponse） */
+export interface RefreshResult {
+  access_token: string
+  refresh_token: string
+  token_type: string
+  expires_in: number
+}
+
 export function login(data: LoginParams): Promise<LoginResult> {
-  return request.post('/auth/login', data) as any
+  return request.post<LoginResult>('/auth/login', data)
 }
 
 export function logout(refreshToken: string): Promise<void> {
-  return request.post('/auth/logout', { refresh_token: refreshToken }) as any
+  return request.post<void>('/auth/logout', { refresh_token: refreshToken })
 }
 
-export function refreshToken(refreshToken: string): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
-  return request.post('/auth/refresh', { refresh_token: refreshToken }) as any
+export function refreshToken(refreshToken: string): Promise<RefreshResult> {
+  return request.post<RefreshResult>('/auth/refresh', { refresh_token: refreshToken })
 }
 
 export function getCurrentUser(): Promise<UserInfo> {
-  return request.get('/auth/me') as any
+  return request.get<UserInfo>('/auth/me')
 }

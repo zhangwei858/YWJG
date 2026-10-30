@@ -10,7 +10,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="仅文件导入型接口可上传（xlsx/xls/csv，≤50MB）；同一文件哈希重复上传将被幂等拒绝；列头与接口规范不符时逐条报错。"
+        title="仅文件导入型接口可上传（xlsx/csv，≤50MB）；同一文件哈希重复上传将被幂等拒绝；列头与接口规范不符时逐条报错。"
       />
 
       <!-- 上传区 -->
@@ -30,7 +30,7 @@
             :show-file-list="false"
             :auto-upload="false"
             :on-change="onFileChange"
-            accept=".xlsx,.xls,.csv"
+            accept=".xlsx,.csv"
           >
             <el-button icon="Upload">{{ selectedFile?.name || '选择文件' }}</el-button>
           </el-upload>
@@ -45,14 +45,14 @@
         </el-form-item>
       </el-form>
 
-      <!-- 导入结果 -->
+      <!-- 导入结果（P1-4：契约与后端对齐 status=imported/rejected） -->
       <el-result
         v-if="lastResult"
-        :icon="lastResult.status === 'success' ? 'success' : 'error'"
-        :title="`导入${lastResult.status === 'success' ? '成功' : '失败'}`"
+        :icon="lastResult.status === 'imported' ? 'success' : 'error'"
+        :title="lastResult.status === 'imported' ? '导入成功' : '导入失败'"
       >
         <template #sub-title>
-          <p>总行数 {{ lastResult.total_rows }} · 写入 {{ lastResult.inserted }} · 错误 {{ lastResult.error_rows }}</p>
+          <p>总行数 {{ lastResult.total }} · 写入 {{ lastResult.imported }} · 错误 {{ lastResult.errors?.length || 0 }}</p>
           <p v-if="lastResult.batch_id" class="text-secondary">批次号：{{ lastResult.batch_id }}</p>
         </template>
         <template #extra v-if="lastResult.errors?.length">
@@ -115,26 +115,27 @@ function fmt(t: string): string {
   return t ? dayjs(t).format('MM-DD HH:mm:ss') : ''
 }
 
+// P1-4：历史表状态口径与后端 df_import_file.status 对齐
 const STATUS_NAMES: Record<string, string> = {
-  pending: '待处理', parsing: '解析中', success: '成功',
-  partial: '部分成功', failed: '失败', duplicate: '重复文件',
+  pending: '待处理', parsing: '解析中', imported: '已导入',
+  rejected: '已拒绝', success: '成功', partial: '部分成功', failed: '失败',
 }
 const STATUS_TAGS: Record<string, string> = {
-  pending: 'info', parsing: 'primary', success: 'success',
-  partial: 'warning', failed: 'danger', duplicate: 'warning',
+  pending: 'info', parsing: 'primary', imported: 'success',
+  rejected: 'danger', success: 'success', partial: 'warning', failed: 'danger',
 }
 function importStatusName(s: string) { return STATUS_NAMES[s] || s }
 function importStatusTag(s: string) { return STATUS_TAGS[s] || 'info' }
 
 async function loadFileViews() {
-  const all = (await listViews()) as any
-  fileViews.value = (all as ViewDef[]).filter(v => v.sync_mode === 'file_import')
+  const all = await listViews()
+  fileViews.value = all.filter(v => v.sync_mode === 'file_import')
 }
 
 async function loadHistory() {
   loadingHistory.value = true
   try {
-    records.value = (await listImports()) as any
+    records.value = await listImports()
   } finally {
     loadingHistory.value = false
   }
@@ -149,14 +150,13 @@ async function onUpload() {
   if (!selectedFile.value || !uploadViewCode.value) return
   uploading.value = true
   try {
-    const res: any = await uploadImport(uploadViewCode.value, selectedFile.value)
+    const res: ImportResult = await uploadImport(uploadViewCode.value, selectedFile.value)
     lastResult.value = res
-    if (res.status === 'success') {
-      ElMessage.success(`导入成功：写入 ${res.inserted} 行`)
-    } else if (res.status === 'partial') {
-      ElMessage.warning(`部分成功：${res.inserted} 行写入，${res.error_rows} 行错误`)
+    // P1-4：成功判定对齐后端 status（imported=全部成功，rejected=整批拒绝/部分失败）
+    if (res.status === 'imported') {
+      ElMessage.success(`导入成功：写入 ${res.imported} 行`)
     } else {
-      ElMessage.error('导入失败，详见错误信息')
+      ElMessage.error(`导入失败（${res.errors?.[0] || '详见错误信息'}）`)
     }
     selectedFile.value = null
     await loadHistory()

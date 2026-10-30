@@ -63,7 +63,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 ### 2.3 所有权意味着什么
 
 1. **DDL 变更权**：一个对象的 `CREATE / ALTER / DROP / CREATE INDEX / COMMENT` 只能出现在 **owner 服务** 的 migration 目录（`services/<svc>/backend/db/migration/`）中。其他服务的 migration 脚本中出现非自有对象的 DDL，视为违规，审核不通过。
-2. **写权限（DML）**：只有 owner 服务可以对对象执行 `INSERT / UPDATE / DELETE / TRUNCATE`。`audit_log` 例外：仅允许通过触发器写入，任何服务不得直接对其发 DML。
+2. **写权限（DML）**：只有 owner 服务可以对对象执行 `INSERT / UPDATE / DELETE / TRUNCATE`。`audit_log` 例外：仅允许通过触发器写入，任何服务不得直接对其发 DML（唯一备案例外见 **5.3**，仅限 uaca-pre 登录审计）。
 3. **月分区维护**：`audit_log` 是 `PARTITION BY RANGE COLUMNS (created_at)` 的原生分区表，边界写在 uaca-pre 的 V1 基线里（因此是**固定日期**）。MySQL 的 RANGE 分区不会自动扩展，缺分区时新数据静默落进 `audit_log_pmax`——不报错，但分区裁剪失效。约定：
    - 安装时：`tools/mysql-migration/apply_baselines.py` 落地基线后自动补建到未来 2 个月。
    - 运行期：cron 每月执行 `python tools/mysql-migration/audit_partitions.py --apply`（缺分区时退出码 1，可挂报警）；幂等，只在不足时 `REORGANIZE PARTITION audit_log_pmax`。
@@ -78,7 +78,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 |---|------|------|---------|
 | V-1 | quota 具备 `department` 写路径（INSERT/UPDATE/软删） | `services/quota/backend/src/sql/departments.py` + `services/department_service.py` + `api/v1/departments.py` | 下线写接口（仅保留 GET），写操作走 administration 的 API |
 | V-2 | cooperation-main 具备 `sys_config` 写路径（PUT /system/configs） | `services/cooperation-main/backend/src/services/config_service.py` + `api/v1/system.py` | 下线读写接口，配置修改统一走 uaca-pre（schema_check 的 WARN 连带项一并消除） |
-| U-1（例外，不整改） | uaca-pre `auth_service._audit_login` 对 `public.audit_log` 直接 INSERT（2026-10-22 审计修复 UACA-020） | `services/uaca-pre/backend/src/services/auth_service.py` | 仅触发器写入规则的登记例外：失败登录（账号不存在）无 sys_user 行变更，触发器覆盖不到；由 owner 服务补写精简审计行（不含 before/after 全列 JSON、无敏感列，查询侧脱敏）。已在 `schema_check.py` 的 `TRIGGER_ONLY_KNOWN` 通道登记 |
+| U-1（例外，不整改） | uaca-pre `auth_service._audit_login` 对 `public.audit_log` 直接 INSERT（2026-10-22 审计修复 UACA-020） | `services/uaca-pre/backend/src/services/auth_service.py` | 仅触发器写入规则的登记例外（备案细则见 **5.3**）：失败登录（账号不存在）无 sys_user 行变更，触发器覆盖不到；由 owner 服务补写精简审计行（不含 before/after 全列 JSON、无敏感列，查询侧脱敏）。已在 `schema_check.py` 的 `TRIGGER_ONLY_KNOWN` 通道登记 |
 **已整改**：
 
 | # | 违规 | 整改记录 |
@@ -102,6 +102,7 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 | cooperation-main → public | `audit_log`, `sys_config` | 审计日志查询页；sys_config 随 V-2 下线 |
 | quota → drg | `t_drg_mr`, `t_drg_cn_catalog`, `t_drg_dept_dict`, `t_drg_perf_ind`, `t_drg_single_disease`, `t_drg_surgery_catalog`（6 张） | 质控指标计算引用 DRG 明细 |
 | quota → drg | `medical_record_fact`, `t_drg_cn_drg`, `t_drg_cn_drg_weight`, `t_drg_cn_mdc`, `t_drg_group`, `t_drg_hqms_single_disease`, `v_drg_mr_wide`（7 张） | 医疗数据分析页（`medical_analytics_service`） |
+| quota → drg | `t_drg_mr_flat`（1 张） | 医疗数据分析页 P1-2 读路径切换：病案报表改读 bern-drg 物化平表（**物化读模型，随 drg_case_batch 跑批末尾 `sp_refresh_mr_flat` 全量刷新**，V8 建 bern-drg 基线）；`medical_record_fact`/`v_drg_mr_wide` 旧条目保留（视图仍在，供其他潜在消费方兼容） |
 | quota → admin | `t_admin_physician` | 科室删除前校验、医师计数列 |
 | uaca-pre → admin | `t_admin_physician` | 科室删除前医师计数 |
 | bern-drg → quota | `t_quota_qc_data`, `t_quota_qc_ind`（2 张） | DRG 分析引用质控结果 |
@@ -109,10 +110,18 @@ MySQL 按业务域拆成 5 个 database（MySQL 的 database 即 schema，没有
 
 ### 3.2 契约条款
 
-1. **只读**：跨 schema 访问只允许 `SELECT`。任何对他域/他 owner 对象的 `INSERT / UPDATE / DELETE / TRUNCATE / DDL` 均违规（2.4 的已知项除外，整改后清零）。
+1. **只读**：跨 schema 访问只允许 `SELECT`。任何对他域/他 owner 对象的 `INSERT / UPDATE / DELETE / TRUNCATE / DDL` 均违规（2.4 的已知项除外，整改后清零；**3.2a 已登记的跨域写契约除外**）。
 2. **新增依赖需评审**：新增跨 schema 直读时，PR 描述中必须说明"为什么不走提供方的 API"。评审原则：高频大结果集的统计查询允许直读；单条/事务性查询优先走 API。
 3. **消费方适配责任**：owner 对被依赖对象做破坏性变更时，**未取得全部消费方适配确认前不得合入**。
 4. **禁止传递依赖**：消费方不得基于他域表创建自己的视图/物化视图/触发器（避免变更影响链不可见）。
+
+### 3.2a 跨域写契约白名单（2026-10-28 登记）
+
+与 2.4"历史违规待整改"性质不同：以下为已评审登记的**常驻跨域写契约**，`qa-tests/schema_check.py` 的 `CONTRACT_WRITES` 清单同步维护，登记必须写明数据流向与原因。
+
+| 消费方 → 对象 | 契约说明 |
+|--------------|---------|
+| bern-drg → `quota.t_quota_qc_data` | 质量看板录入契约：质量看板页（QualityDashboard.vue）归属 bern-drg（见《服务架构全景图》），页面录入直接写入 quota 域质量数据表（bern-drg 对同表本就有跨库只读依赖）；前端只与本服务后端通信，不引入跨服务 HTTP。owner=quota 保留完整读写权，结构变更按 3.3 履行通知义务 |
 
 ### 3.3 变更分级与流程（owner 义务）
 
@@ -181,6 +190,20 @@ python3 qa-tests/schema_check.py
 | 验收结果 | `verify_baselines.py` 35 项通过 / 0 失败；`schema_check.py` ERROR=0 KNOWN-VIOLATION=4 WARN=0（V-3/V-4 已整改清零，余 V-1 三处 + V-2 一处行级命中）；`check_service_sql.py` 532 条静态语句 0 失败；`sweep_read_paths.py` 运行时扫掠 SQL 失败 0 |
 
 以下 5.2 为 PG 时代的落地记录，保留仅供追溯（其中的 search_path / advisory lock / 序列限定名等表述已被上表取代）。
+
+### 5.3 备案条款：`audit_log` 直写白名单（UACA-020 登录审计降噪，2026-10-28 架构裁决备案）
+
+约定 2.3 第 2 条"`audit_log` 仅触发器可写"的唯一登记例外，白名单式备案如下：
+
+| 项 | 内容 |
+|------|------|
+| 备案对象 | `services/uaca-pre/backend/src/services/auth_service.py` 的 `_audit_login()`（对 `public.audit_log` 直接 INSERT） |
+| 业务场景 | 登录成功（`LOGIN`）/ 登录失败（`LOGIN_FAIL`）精简审计行。失败登录（账号不存在等）不产生任何 `sys_user` 行变更，触发器覆盖不到，必须由应用侧直写补记（2.4 表 U-1 条目） |
+| 设计依据 | UACA-020 登录审计降噪：登录心跳/失败计数走触发器会产生全行审计噪音，登录审计改为应用直写精简行（不含 before/after 全列 JSON、无敏感列），并带 `request_ip` / `user_agent` / `user_role` 上下文 |
+| 白名单范围 | **路径唯一**：全仓仅此一处直写（`schema_check.py` 的 `TRIGGER_ONLY_KNOWN` 通道同步登记）；**主体唯一**：仅 uaca-pre（`audit_log` owner 服务）可用，其余 5 个服务仍一律禁止直写，审计需求一律走各表触发器 |
+| 失败语义 | 直写失败仅 `logger.warning`（含堆栈）不影响登录主流程，审计缺失由告警日志兜底可追溯 |
+| 变更约束 | 该例外仅限登录/登出审计场景；uaca-pre 若需扩展直写范围（新 module/action），须先修订本备案并同步 `schema_check.py`，否则按违规处理 |
+
 
 ### 5.2 PG 时代落地记录（存档，2026-08-17 实施完成 + 审核跟进修复）
 

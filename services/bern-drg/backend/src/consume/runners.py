@@ -7,15 +7,38 @@ drg_dict_batch：ods_dict_dept → t_drg_dept_dict；ods_dip_case(drgdm/drgmc) �
 from __future__ import annotations
 
 import logging
+import time
 
 from ..sql import consume as sql
 
 logger = logging.getLogger(__name__)
 
 
+async def _refresh_mr_flat(db) -> int:
+    """P1-2：全量刷新病案物化平表 drg.t_drg_mr_flat（sp_refresh_mr_flat）。
+
+    t_drg_mr 家族是平表的数据源（消费链路 ods_ba → drg_case_batch → t_drg_mr → 平表），
+    批次写入完成后必须刷新，报表读路径（bern-drg/quota 的 sql/ 模块）才可见增量。
+    返回刷新后的平表行数（供日志与批次信息记录）。
+    """
+    started = time.monotonic()
+    await db.execute("CALL `drg`.`sp_refresh_mr_flat`()")
+    rows = await db.fetchval("SELECT COUNT(*) FROM `drg`.`t_drg_mr_flat`")
+    logger.info("t_drg_mr_flat 平表刷新完成：%s 行，耗时 %.2fs",
+                rows, time.monotonic() - started)
+    return int(rows or 0)
+
+
 async def run_drg_case_batch(db) -> tuple[int, str]:
     state = await sql.get_state(db, "drg_case_batch")
-    wm = state["watermark_value"] if state else None
+    # 水位为 (synced_at, _id) 二元组；历史水位无 _id 段时按 0 起步
+    # （同秒行会被重放一遍，replace_mr_row 幂等，无副作用）
+    wm_raw = (state["watermark_value"] if state else None) or ""
+    if "|" in wm_raw:
+        init_wm, _, init_id = wm_raw.partition("|")
+        last_wm, last_id = (init_wm or None), int(init_id or 0)
+    else:
+        last_wm, last_id = (wm_raw or None), 0
     rows_total = (state["rows_processed"] if state else 0) or 0
 
     cols = await sql.mr_columns(db)
@@ -26,31 +49,44 @@ async def run_drg_case_batch(db) -> tuple[int, str]:
     src_cols = [mapping[z] for z in zh_cols]
     cols_sql = ", ".join(src_cols)
 
-    processed, max_wm, last_wm = 0, wm, wm
+    # P0-1：删除键按映射反查列索引（不写死 2/3），只以病案号判空跳过
+    bah_idx = zh_cols.index("病案号")
+    zycs_idx = zh_cols.index("住院次数") if "住院次数" in zh_cols else None
+
+    processed = 0
     while True:
-        rows = await sql.fetch_ba_increment(db, cols_sql, last_wm, limit=2000)
+        rows = await sql.fetch_ba_increment(db, cols_sql, last_wm, last_id, limit=2000)
         if not rows:
             break
         for r in rows:
             values = [r.get(src) for src in src_cols]
-            if values[0] is None:  # 无病案号跳过
+            bah = values[bah_idx]
+            if bah is None or not str(bah).strip():  # 空病案号才跳过
+                logger.warning("ods_ba 行 _id=%s 病案号为空，跳过", r.get("_id"))
                 continue
-            await sql.replace_mr_row(db, zh_cols, values)
+            zycs = values[zycs_idx] if zycs_idx is not None else None
+            await sql.replace_mr_row(db, zh_cols, values, str(bah), zycs)
             processed += 1
-        last_wm = str(rows[-1]["synced_at"])
-        if rows[-1]["synced_at"] is not None:
-            s = str(rows[-1]["synced_at"])
-            if max_wm is None or s > max_wm:
-                max_wm = s
+        # 游标 = 末行 (synced_at, _id)：ORDER BY synced_at, _id 下末行即最大游标
+        last_row = rows[-1]
+        if last_row["synced_at"] is not None:
+            last_wm = str(last_row["synced_at"])
+            last_id = int(last_row["_id"])
         if len(rows) < 2000:
             break
     rows_total += processed
     await sql.set_state(
-        db, task_code="drg_case_batch", watermark=max_wm, rows_total=rows_total
+        db, task_code="drg_case_batch",
+        watermark=(f"{last_wm}|{last_id}" if last_wm else None),
+        rows_total=rows_total,
     )
+    # P1-2：批次末尾刷新病案物化平表（读模型），失败不吞——异常上抛让批次标 failed。
+    # 数据未刷新比旧数据更危险：报表读路径已切到平表，静默跳过刷新会让增量病案
+    # 对报表不可见且无任何告警，宁可整批 failed 逼出人工介入。
+    flat_rows = await _refresh_mr_flat(db)
     return processed, (
         f"ods_ba→t_drg_mr 增量 {processed} 行（映射 {len(zh_cols)}/{len(sql.MR_COLUMN_MAP)} 列，"
-        f"累计 {rows_total}）"
+        f"累计 {rows_total}）；平表刷新 {flat_rows} 行"
     )
 
 

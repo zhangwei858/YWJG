@@ -1,10 +1,16 @@
-"""三级公立医院绩效考核种子数据。"""
+"""三级公立医院绩效考核种子数据。
+
+P1-4：模拟成绩仅在开发环境且表为空时生成；生产环境跳过，
+避免随机假数据混入真实考核结果。
+"""
 from __future__ import annotations
 
 import logging
 import random
 
+from ..config import get_settings
 from ..database import db
+from ..sql import assessment as sql
 
 logger = logging.getLogger(__name__)
 
@@ -56,23 +62,29 @@ PH_ASSESSMENT_INDICATORS = [
 
 
 async def seed_ph_assessment() -> int:
-    """初始化 t_quota_ph_ind 和 t_quota_ph_score 种子数据。"""
+    """初始化 t_quota_ph_ind 和 t_quota_ph_score 种子数据。
+
+    P1-4 门控：仅 development/dev 环境且表为空时生成（指标定义为
+    考核框架、成绩为 random 模拟值）。production 一律跳过并记录日志，
+    由真实国考数据回填流程负责生产数据。
+    """
+    app_env = (get_settings().app_env or "").lower()
+    # P1-4 门控：白名单 dev/development 且表空才生成；其余环境（含 production）跳过
+    if app_env not in ("dev", "development"):
+        logger.info("[seed] 非开发环境跳过绩效考核模拟种子数据（app_env=%s）", app_env)
+        return 0
+
     # 检查是否已有数据
-    count = await db.fetchval("SELECT COUNT(*) FROM t_quota_ph_ind")
+    count = await db.fetchval(sql.PH_IND_COUNT)
     if count and int(count) > 0:
         logger.info("[seed] ph_assessment 数据已存在，跳过")
         return 0
 
     # 插入指标
-    insert_ind = """
-        INSERT INTO t_quota_ph_ind
-            (dimension, indicator_code, indicator_name, unit, target_value, direction, is_national_monitor, weight, sort_order)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-    """
     inserted_ids: list[int] = []
     for idx, ind in enumerate(PH_ASSESSMENT_INDICATORS):
         new_id = await db.insert(
-            insert_ind,
+            sql.PH_IND_INSERT,
             ind["dim"], ind["code"], ind["name"], ind["unit"],
             ind["target"], ind["dir"],
             1 if ind["monitor"] else 0,
@@ -83,12 +95,6 @@ async def seed_ph_assessment() -> int:
             inserted_ids.append(int(new_id))
 
     # 插入成绩（模拟三甲医院水平，baseLevel 0.82）
-    insert_score = """
-        INSERT INTO t_quota_ph_score
-            (indicator_id, current_value, score, max_score, national_avg, province_avg,
-             rank_national, rank_province, trend, status, eval_period, data_source, remark)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-    """
     trends = ["上升", "上升", "持平", "下降"]
     statuses = ["优秀", "达标", "待改进", "不达标"]
     data_sources = ["国家卫健委直报系统", "省卫健委质控平台", "HIS系统提取", "DRG分组器", "病案首页系统"]
@@ -116,7 +122,7 @@ async def seed_ph_assessment() -> int:
         status = random.choices(statuses, weights=[0.15, 0.55, 0.22, 0.08])[0]
 
         await db.execute(
-            insert_score,
+            sql.PH_SCORE_INSERT,
             ind_id, current_value, score, max_score,
             national_avg, province_avg,
             rank_national, rank_province,

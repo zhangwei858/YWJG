@@ -173,3 +173,20 @@ WHERE is_deleted = 0
       SELECT id FROM t_admin_train_enroll WHERE course_id = $1
   ))
 """
+
+# =====================================================
+# 服务层辅助查询
+# =====================================================
+ENROLL_COUNT_BY_COURSE = "SELECT COUNT(*) FROM t_admin_train_enroll WHERE course_id=$1 AND is_deleted=0"
+
+# 按登录用户解析医师档案 id（sys_user.physician_id）
+USER_PHYSICIAN_ID_GET = "SELECT physician_id FROM `public`.`sys_user` WHERE id = $1 AND is_deleted = 0"
+
+PHYSICIAN_EXIST_GET = "SELECT id, name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0"
+
+ENROLL_GET_BY_ID = "SELECT id, course_id FROM t_admin_train_enroll WHERE id=$1 AND physician_id=$2 AND is_deleted=0"
+
+# 防重复刷分（ADMIN-010）：已通过即锁定；未及格允许重考
+PASSED_EXAM_GET = """
+SELECT id FROM t_admin_train_exam WHERE enrollment_id = $1 AND passed = 1 AND is_deleted = 0 LIMIT 1
+"""

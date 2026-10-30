@@ -8,6 +8,7 @@ import logging
 from typing import Any, Optional
 
 from ..database import db
+from ..sql import med_admin as sql
 
 logger = logging.getLogger(__name__)
 
@@ -15,15 +16,11 @@ logger = logging.getLogger(__name__)
 async def get_modules() -> dict[str, Any]:
     """获取医务管理功能模块清单。"""
     # 模块列表
-    modules = await db.fetch(
-        "SELECT * FROM t_admin_mod_modules ORDER BY version, sort_order"
-    )
+    modules = await db.fetch(sql.MODULE_ALL)
     module_list = [dict(r) for r in modules]
 
     # 功能子项
-    functions = await db.fetch(
-        "SELECT * FROM t_admin_mod_functions ORDER BY module_id, sort_order"
-    )
+    functions = await db.fetch(sql.FUNCTION_ALL)
     func_list = [dict(r) for r in functions]
 
     # 按模块分组
@@ -77,28 +74,15 @@ async def get_module_activities(
     dept_id: Optional[int] = None,
 ) -> dict[str, Any]:
     """获取模块活动数据。"""
-    mod = await db.fetch(
-        "SELECT id, module_name FROM t_admin_mod_modules WHERE module_index=$1 AND version=$2",
-        module_index, version,
-    )
+    mod = await db.fetch(sql.MODULE_BY_INDEX, module_index, version)
     if not mod:
         return {"moduleName": "", "stats": [], "activities": []}
     mod_id = mod[0]["id"]
     module_name = mod[0]["module_name"]
 
-    where = "WHERE module_id = $1"
-    args: list[Any] = [mod_id]
-    idx = 2
-    if dept_id:
-        where += f" AND department_id = ${idx}"
-        args.append(dept_id)
-        idx += 1
-    where += " AND is_deleted = 0"
+    where, args = sql.build_activity_filter(mod_id, dept_id=dept_id)
 
-    activities = await db.fetch(
-        f"SELECT * FROM t_admin_mod_activities {where} ORDER BY created_date DESC",
-        *args,
-    )
+    activities = await db.fetch(sql.activity_list_sql(where), *args)
     act_list = [dict(r) for r in activities]
 
     # 统计

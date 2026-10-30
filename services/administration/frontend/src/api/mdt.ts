@@ -2,6 +2,7 @@
  * MDT 会诊管理 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 /** MDT 申请参数 */
 export interface MdtApplyData {
@@ -60,29 +61,52 @@ export interface MdtQuery {
   keyword?: string
 }
 
+/** MDT 申请创建结果 */
+export interface MdtApplyResult {
+  id: number
+  mdt_no: string
+  status: number
+  status_name: string
+}
+
+/** MDT 审批/完成结果 */
+export interface MdtStatusResult {
+  id: number
+  status: number
+  status_name: string
+}
+
+/** MDT 成员添加结果 */
+export interface MdtMemberAddResult {
+  id: number
+  mdt_id: number
+  physician_id: number
+  role: string
+}
+
 /** MDT 列表（分页） */
-export function getMdtList(params: MdtQuery) {
-  return request.get('/mdt', { params })
+export function getMdtList(params: MdtQuery): Promise<PageResult<MdtItem>> {
+  return request.get<PageResult<MdtItem>>('/mdt', { params })
 }
 
 /** MDT 详情 */
-export function getMdt(id: number) {
-  return request.get(`/mdt/${id}`)
+export function getMdt(id: number): Promise<MdtDetail> {
+  return request.get<MdtDetail>(`/mdt/${id}`)
 }
 
 /** 申请 MDT */
-export function applyMdt(data: MdtApplyData) {
-  return request.post('/mdt', data)
+export function applyMdt(data: MdtApplyData): Promise<MdtApplyResult> {
+  return request.post<MdtApplyResult>('/mdt', data)
 }
 
 /** 审批 MDT */
-export function approveMdt(id: number, data: { approved: boolean; comment?: string }) {
-  return request.post(`/mdt/${id}/approve`, data)
+export function approveMdt(id: number, data: { approved: boolean; comment?: string }): Promise<MdtStatusResult> {
+  return request.post<MdtStatusResult>(`/mdt/${id}/approve`, data)
 }
 
 /** 添加参与人员 */
-export function addMdtMember(id: number, data: { physician_id: number; role?: string }) {
-  return request.post(`/mdt/${id}/members`, data)
+export function addMdtMember(id: number, data: { physician_id: number; role?: string }): Promise<MdtMemberAddResult> {
+  return request.post<MdtMemberAddResult>(`/mdt/${id}/members`, data)
 }
 
 /** 完成 MDT */
@@ -90,6 +114,6 @@ export function completeMdt(id: number, data: {
   conclusion?: string
   follow_up_date?: string
   follow_up_result?: string
-}) {
-  return request.post(`/mdt/${id}/complete`, data)
+}): Promise<MdtStatusResult> {
+  return request.post<MdtStatusResult>(`/mdt/${id}/complete`, data)
 }

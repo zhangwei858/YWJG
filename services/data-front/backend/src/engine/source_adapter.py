@@ -3,7 +3,11 @@
 统一接口（同步驱动，调用方用 asyncio.to_thread 包裹）：
 - test_connection(cfg) -> (ok, msg)
 - discover(cfg, object_name) -> [{"name": ..., "type": ...}]
-- fetch_page(cfg, object_name, columns, watermark_field, watermark_value, skip, take) -> list[dict]
+- fetch_page(cfg, object_name, columns, watermark_field, tie_field, last_wm, last_tie, take) -> list[dict]
+  增量链路专用 keyset 分页（P0-G 修复：原 OFFSET 分页在拉取期间遇源库并发写入
+  会把窗口后推，未读行被永久跳过）
+- fetch_page_offset(cfg, object_name, columns, skip, take, order_by) -> list[dict]
+  仅全量字典小表 / 试跑预览使用
 - count_incremental(cfg, object_name, watermark_field, watermark_value) -> int
 
 安全底线：对象名/列名一律走 IDENT 白名单正则校验后拼接，值全部走绑定变量。
@@ -11,6 +15,8 @@
 from __future__ import annotations
 
 import re
+
+from ..sql import source_query as source_sql
 
 IDENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_$#]{0,127}$")
 
@@ -23,6 +29,18 @@ def _assert_ident(name: str) -> str:
     if not name or not IDENT_RE.match(name):
         raise AdapterError(f"非法标识符: {name!r}")
     return name
+
+
+def _src_ident(name: str, db_type: str) -> str:
+    """源库标识符：白名单校验后按方言归一（SQL 中一律不加引号，大小写不敏感）。
+
+    Oracle 未加引号的标识符内部统一归一为大写，此处显式 upper() 统一口径；
+    SQL Server 对象/列名默认按库排序规则（CI，大小写不敏感）解析，原样传递。
+    大小写不敏感依据：Oracle SQL 语言参考（非引用标识符不区分大小写）、
+    SQL Server 常规默认排序规则 SQL_Latin1_General_CP1_CI_AS。
+    """
+    ident = _assert_ident(name)
+    return ident.upper() if db_type == "oracle" else ident
 
 
 def _connect_oracle(cfg: dict):
@@ -53,32 +71,9 @@ def _get_conn(cfg: dict):
 
 # ---------------- 元数据发现 ----------------
 
-_DISCOVER_SQL = {
-    "oracle": """
-        SELECT column_name, data_type ||
-               CASE WHEN char_length IS NOT NULL THEN '(' || char_length || ')'
-                    WHEN data_precision IS NOT NULL THEN '(' || data_precision ||
-                         CASE WHEN data_scale > 0 THEN ',' || data_scale ELSE '' END || ')'
-                    ELSE '' END AS full_type
-        FROM all_tab_columns
-        WHERE owner = USER AND table_name = :1
-        ORDER BY column_id
-    """,
-    "mssql": """
-        SELECT c.name AS column_name,
-               t.name + CASE WHEN c.max_length > 0 AND t.name IN ('varchar','nvarchar','char','nchar')
-                             THEN '(' + CAST(c.max_length AS varchar) + ')' ELSE '' END AS full_type
-        FROM sys.columns c
-        JOIN sys.types t ON t.user_type_id = c.user_type_id
-        WHERE c.object_id = OBJECT_ID(%s)
-        ORDER BY c.column_id
-    """,
-}
-
-
 def discover(cfg: dict, object_name: str) -> list[dict]:
     obj = _assert_ident(object_name)
-    sql = _DISCOVER_SQL[cfg["db_type"]]
+    sql = source_sql.DISCOVER_ORACLE if cfg["db_type"] == "oracle" else source_sql.DISCOVER_MSSQL
     with _get_conn(cfg) as conn:
         cur = conn.cursor()
         if cfg["db_type"] == "oracle":
@@ -94,37 +89,69 @@ def discover(cfg: dict, object_name: str) -> list[dict]:
 # ---------------- 数据拉取 ----------------
 
 def fetch_page(cfg: dict, object_name: str, columns: list[str],
-               watermark_field: str | None, watermark_value,
-               skip: int, take: int) -> list[dict]:
-    """分页拉取；watermark_field 有值时按 > :w 增量过滤（绑定变量防注入）。"""
-    obj = _assert_ident(object_name)
-    cols = ", ".join(_assert_ident(c) for c in columns)
-    wm = _assert_ident(watermark_field) if watermark_field else None
+               watermark_field: str, tie_field: str | None,
+               last_wm, last_tie, take: int) -> list[dict]:
+    """增量 keyset 分页（P0-G 修复：替代原 OFFSET 分页）。
 
-    where = ""
-    params: list = []
+    游标语义（last_wm/last_tie 由调用方按"上一页最后一行"传入）：
+    - last_wm 为 None：首次拉取，无水位过滤（ORDER BY 保证页序稳定）
+    - last_tie 为 None：断点续跑（持久化的只有水位值）→ ``wm >= :last``，
+      整组重拉同水位行，配合目标表 upsert 幂等无副作用，上一轮页边界截断行不丢
+    - last_tie 给定且 tie 列有效：页内元组游标 → ``(wm > :last) OR (wm = :last AND tie > :last_tie)``
+    - last_tie 给定但 tie 退化（=水位列自身）：页内 ``wm > :last``——同水位组跨页
+      边界存在截断风险，由下轮断点重拉兜底（见 sync_runner._pick_tie_field 注释）
 
-    def ph(i: int) -> str:
-        return f":{i}" if cfg["db_type"] == "oracle" else "%s"
+    水位/游标值全部走绑定变量（datetime/Decimal 由驱动按原生类型发送）。
+    """
+    db_type = cfg["db_type"]
+    obj = _src_ident(object_name, db_type)
+    cols_sql = "*" if columns == ["*"] else ", ".join(_src_ident(c, db_type) for c in columns)
+    wm = _src_ident(watermark_field, db_type)
+    tie = _src_ident(tie_field, db_type) if tie_field and tie_field != watermark_field else None
 
-    conds = []
-    if wm and watermark_value is not None:
-        conds.append(f"{wm} > {ph(len(params) + 1)}")
-        params.append(watermark_value)
-    where = (" WHERE " + " AND ".join(conds)) if conds else ""
-    sql = (
-        f"SELECT {cols} FROM {obj}{where} "
-        f"ORDER BY {wm or cols.split(',')[0]} "
-        f"OFFSET {int(skip)} ROWS FETCH NEXT {int(take)} ROWS ONLY"
-    )
+    if db_type == "oracle":
+        sql, params = source_sql.build_keyset_page_oracle(
+            obj, cols_sql, wm, tie, last_wm, last_tie, take,
+        )
+        with _get_conn(cfg) as conn:
+            cur = conn.cursor()
+            cur.execute(sql, dict(enumerate(params, start=1)) if params else None)
+            col_names = [d[0].lower() for d in cur.description]
+            return [dict(zip(col_names, row)) for row in cur.fetchall()]
 
+    if db_type == "mssql":
+        sql, params = source_sql.build_keyset_page_mssql(
+            obj, cols_sql, wm, tie, last_wm, last_tie, take,
+        )
+        with _get_conn(cfg) as conn:
+            cur = conn.cursor()
+            cur.execute(sql, params if params else None)
+            col_names = [d[0].lower() for d in cur.description]
+            return [dict(zip(col_names, row)) for row in cur.fetchall()]
+
+    raise AdapterError(f"不支持的数据库类型: {db_type}")
+
+
+def fetch_page_offset(cfg: dict, object_name: str, columns: list[str],
+                      skip: int, take: int, order_by: str | None = None) -> list[dict]:
+    """OFFSET 分页：仅全量字典小表与试跑预览使用（增量链路必须用 fetch_page keyset）。
+
+    全量模式面向字典小表，拉取期间源库 churn 低且目标 upsert 幂等，OFFSET 风窗
+    偏移风险可接受；columns=["*"] 时直接 SELECT *（试跑用，`*` 不走标识符校验）。
+    """
+    db_type = cfg["db_type"]
+    obj = _src_ident(object_name, db_type)
+    cols_sql = "*" if columns == ["*"] else ", ".join(_src_ident(c, db_type) for c in columns)
+    if order_by:
+        order = f" ORDER BY {_src_ident(order_by, db_type)}"
+    elif db_type == "mssql":
+        order = source_sql.ORDER_BY_NULL_MSSQL  # MSSQL 的 OFFSET/FETCH 必须带 ORDER BY
+    else:
+        order = ""
+    sql = source_sql.build_offset_page(obj, cols_sql, order, skip, take)
     with _get_conn(cfg) as conn:
         cur = conn.cursor()
-        if cfg["db_type"] == "oracle":
-            # oracle 绑定变量 :1/:2...
-            cur.execute(sql, dict(enumerate(params, start=1)) if params else None)
-        else:
-            cur.execute(sql, params if params else None)
+        cur.execute(sql)
         col_names = [d[0].lower() for d in cur.description]
         return [dict(zip(col_names, row)) for row in cur.fetchall()]
 
@@ -132,22 +159,21 @@ def fetch_page(cfg: dict, object_name: str, columns: list[str],
 def fetch_relations(cfg: dict, object_name: str, relation_field: str,
                     relations: list[str], take: int = 1000) -> list[dict]:
     """整组刷新：按 relation 清单拉取全部明细（分批 IN 查询）。"""
-    obj = _assert_ident(object_name)
-    rel = _assert_ident(relation_field)
+    db_type = cfg["db_type"]
+    obj = _src_ident(object_name, db_type)
+    rel = _src_ident(relation_field, db_type)
     out: list[dict] = []
     with _get_conn(cfg) as conn:
         cur = conn.cursor()
         for i in range(0, len(relations), take):
             chunk = relations[i:i + take]
-            if cfg["db_type"] == "oracle":
-                binds = ", ".join(f":{n + 1}" for n in range(len(chunk)))
+            if db_type == "oracle":
                 cur.execute(
-                    f"SELECT * FROM {obj} WHERE {rel} IN ({binds})",
+                    source_sql.build_relations_oracle(obj, rel, len(chunk)),
                     dict(enumerate(chunk, start=1)),
                 )
             else:
-                binds = ", ".join(["%s"] * len(chunk))
-                cur.execute(f"SELECT * FROM {obj} WHERE {rel} IN ({binds})", chunk)
+                cur.execute(source_sql.build_relations_mssql(obj, rel, len(chunk)), chunk)
             col_names = [d[0].lower() for d in cur.description]
             out.extend(dict(zip(col_names, row)) for row in cur.fetchall())
     return out
@@ -158,9 +184,9 @@ def test_connection(cfg: dict) -> tuple[bool, str]:
         with _get_conn(cfg) as conn:
             cur = conn.cursor()
             if cfg["db_type"] == "oracle":
-                cur.execute("SELECT banner FROM v$version FETCH FIRST 1 ROWS ONLY")
+                cur.execute(source_sql.PROBE_ORACLE)
             else:
-                cur.execute("SELECT @@VERSION")
+                cur.execute(source_sql.PROBE_MSSQL)
             return True, str(cur.fetchone()[0])[:200]
     except Exception as e:  # noqa: BLE001 - 测试连接需返回任意错误信息
         return False, f"{type(e).__name__}: {e}"[:500]

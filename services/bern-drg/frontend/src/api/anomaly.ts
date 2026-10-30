@@ -111,6 +111,9 @@ export interface AnomalyQueryParams {
   anomaly_type?: string
   status?: number
   drg_group?: string
+  keyword?: string
+  start_date?: string
+  end_date?: string
 }
 
 /** 处理请求参数 */

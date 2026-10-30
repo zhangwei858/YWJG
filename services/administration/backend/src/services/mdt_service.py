@@ -8,7 +8,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..core.exceptions import NotFoundError, ValidationError
+from ..core.exceptions import ValidationError
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..database import db
 from ..schemas.mdt import MdtComplete, MdtMemberAdd, MdtApprove
 from ..sql import mdt as sql
@@ -36,24 +37,30 @@ async def create_mdt(title: str, disease_type: str | None, apply_dept_id: int,
         mdt_no = f"MDT{datetime.now().strftime('%Y%m%d%H%M%S%f')[:18]}"
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "mdt")
+        # P1-1A：写路径落 org_id（V6 已补列并对齐 V4 修复口径）
         new_id = await conn.insert(
             sql.MDT_INSERT,
             mdt_no, title, disease_type, apply_dept_id, operator_id,
-            apply_reason, planned_time, location, operator_id,
+            apply_reason, planned_time, location, org_id, operator_id,
         )
-    logger.info("MDT申请: id=%s no=%s dept=%s applicant=%s", new_id, mdt_no, apply_dept_id, operator_id)
+    logger.info("MDT申请: id=%s no=%s dept=%s applicant=%s org=%s",
+                new_id, mdt_no, apply_dept_id, operator_id, org_id)
     return {"id": new_id, "mdt_no": mdt_no, "status": 0, "status_name": STATUS_MAP[0]}
 
 
 async def list_mdts(page: int = 1, page_size: int = 10,
                     status: int | None = None, apply_dept_id: int | None = None,
-                    keyword: str | None = None) -> dict:
+                    keyword: str | None = None,
+                    org_id: int | None = None) -> dict:
     """分页查询 MDT 列表。"""
     # MDT_LIST_SELECT 已含 WHERE c.is_deleted = 0，此处只追加过滤条件
     where = ""
     args: list[Any] = []
     idx = 1
 
+    # 机构隔离（口径对齐 V4 已修复模块：org_id = $n OR org_id IS NULL）
+    if org_id is not None:
+        where += f" AND (c.org_id = ${idx} OR c.org_id IS NULL)"; args.append(org_id); idx += 1
     if status is not None:
         where += f" AND c.status = ${idx}"; args.append(status); idx += 1
     if apply_dept_id is not None:
@@ -82,11 +89,11 @@ async def list_mdts(page: int = 1, page_size: int = 10,
     }
 
 
-async def get_mdt(mdt_id: int) -> dict:
+async def get_mdt(mdt_id: int, org_id: int | None = None) -> dict:
     """MDT 详情（含参与人员）。"""
     row = await db.fetchrow(sql.MDT_GET, mdt_id)
-    if not row:
-        raise NotFoundError("MDT 会诊不存在")
+    # P1-1D：按 ID 详情归属校验（BOLA）
+    ensure_accessible(row, "MDT 会诊", org_id)
     members = await db.fetch(sql.MDT_MEMBERS, mdt_id)
     result = _format(row)
     result["members"] = [
@@ -106,13 +113,14 @@ async def get_mdt(mdt_id: int) -> dict:
     return result
 
 
-async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int) -> dict:
+async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int,
+                      org_id: int | None = None) -> dict:
     """审批 MDT 申请。"""
     mdt = await db.fetchrow(
-        "SELECT id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
+        "SELECT id, org_id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
     )
-    if not mdt:
-        raise NotFoundError("MDT 会诊不存在")
+    # P1-1D：归属校验（不存在 404 / 跨机构 403）
+    ensure_accessible(mdt, "MDT 会诊", org_id)
     # 待申请(0)/待审批(1) 可审批；通过 → 已确认(3)，拒绝 → 已拒绝(2)
     if mdt["status"] not in (0, 1):
         raise ValidationError("该 MDT 当前状态不允许审批")
@@ -120,25 +128,32 @@ async def approve_mdt(mdt_id: int, req: MdtApprove, operator_id: int) -> dict:
     new_status = 3 if req.approved else 2
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "mdt")
-        await conn.execute(
+        result = await conn.execute(
             """
             UPDATE t_admin_mdt
             SET status = $2, updated_by = $3, updated_at = NOW()
-            WHERE id = $1 AND is_deleted = 0
+            WHERE id = $1 AND status IN (0, 1) AND (org_id = $4 OR org_id IS NULL)
             """,
-            mdt_id, new_status, operator_id,
+            mdt_id, new_status, operator_id, org_id,
         )
+    if result == "UPDATE 0":
+        # P1-5：并发审批乐观锁——状态在事务外 SELECT 后被并发修改
+        row = await db.fetchrow(
+            "SELECT org_id, status FROM t_admin_mdt WHERE id = $1", mdt_id,
+        )
+        raise_on_zero_update(row, "MDT 会诊", org_id)
     logger.info("MDT审批: id=%s approved=%s operator=%s", mdt_id, req.approved, operator_id)
     return {"id": mdt_id, "status": new_status, "status_name": STATUS_MAP.get(new_status, "")}
 
 
-async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
+async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int,
+                     org_id: int | None = None) -> dict:
     """添加 MDT 参与人员。"""
     mdt = await db.fetchrow(
-        "SELECT id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
+        "SELECT id, org_id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
     )
-    if not mdt:
-        raise NotFoundError("MDT 会诊不存在")
+    # P1-1D：归属校验（BOLA）
+    ensure_accessible(mdt, "MDT 会诊", org_id)
     if mdt["status"] not in (1, 3):
         raise ValidationError("只有待审批或已确认的 MDT 才能添加参与人员")
 
@@ -173,23 +188,29 @@ async def add_member(mdt_id: int, req: MdtMemberAdd, operator_id: int) -> dict:
     return {"id": new_id, "mdt_id": mdt_id, "physician_id": req.physician_id, "role": req.role}
 
 
-async def complete_mdt(mdt_id: int, req: MdtComplete, operator_id: int) -> dict:
+async def complete_mdt(mdt_id: int, req: MdtComplete, operator_id: int,
+                       org_id: int | None = None) -> dict:
     """完成 MDT 会诊。"""
     mdt = await db.fetchrow(
-        "SELECT id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
+        "SELECT id, org_id, status FROM t_admin_mdt WHERE id = $1 AND is_deleted = 0", mdt_id,
     )
-    if not mdt:
-        raise NotFoundError("MDT 会诊不存在")
+    # P1-1D：归属校验（BOLA）
+    ensure_accessible(mdt, "MDT 会诊", org_id)
     if mdt["status"] != 3:
         raise ValidationError("只有已确认的 MDT 才能完成")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "mdt")
-        await conn.execute(
+        result = await conn.execute(
             sql.MDT_UPDATE,
-            mdt_id, 4, req.conclusion, req.follow_up_date, operator_id,
+            mdt_id, 4, req.conclusion, req.follow_up_date, operator_id, org_id,
         )
-        row = await conn.fetchrow(sql.MDT_GET, mdt_id)
+    if result == "UPDATE 0":
+        row = await db.fetchrow(
+            "SELECT org_id, status FROM t_admin_mdt WHERE id = $1", mdt_id,
+        )
+        raise_on_zero_update(row, "MDT 会诊", org_id)
+    row = await db.fetchrow(sql.MDT_GET, mdt_id)
     logger.info("MDT完成: id=%s operator=%s", mdt_id, operator_id)
     return {"id": row["id"], "mdt_no": row["mdt_no"], "status": 4, "status_name": STATUS_MAP[4]}
 

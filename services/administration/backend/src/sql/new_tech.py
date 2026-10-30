@@ -39,3 +39,32 @@ WHERE t.id = $1 AND t.is_deleted = 0
 TECH_EXISTS_CODE = """
 SELECT COUNT(*) FROM t_admin_new_tech WHERE apply_no = $1 AND is_deleted = 0
 """
+
+# =====================================================
+# 写入 / 状态流转
+# =====================================================
+# 申请编号序列（原子递增，防并发撞号 ADMIN-015）
+TECH_SEQ_NEXT = "SELECT `public`.`fn_nextval`('admin.seq_new_tech_no')"
+
+TECH_INSERT = """
+INSERT INTO t_admin_new_tech (
+    apply_no, title, tech_category, apply_physician_id, dept_id,
+    tech_description, literature_ref, risk_assessment,
+    expected_benefit, status, created_by, updated_by, org_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $12)
+"""
+
+TECH_EXIST_GET = "SELECT id, org_id, status FROM t_admin_new_tech WHERE id = $1 AND is_deleted = 0"
+
+TECH_ORG_STATUS_GET = "SELECT org_id, status FROM t_admin_new_tech WHERE id = $1"
+
+# P1-5 同口径：并发流转乐观锁——仅允许从校验通过的前置状态流转；P1-1D：org 归属守卫
+TECH_STATUS_UPDATE = """
+UPDATE t_admin_new_tech
+SET status = $2,
+    approved_by = COALESCE($3, approved_by),
+    committee_opinion = COALESCE($4, committee_opinion),
+    approved_at = CASE WHEN $2 IN (2, 3) THEN NOW() ELSE approved_at END,
+    updated_by = $5, updated_at = NOW()
+WHERE id = $1 AND status = $6 AND (org_id = $7 OR org_id IS NULL)
+"""

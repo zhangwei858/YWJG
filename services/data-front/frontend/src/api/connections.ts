@@ -2,6 +2,7 @@
  * 源库连接管理 API
  */
 import request from '@/utils/request'
+import type { MessageResult } from './types'
 
 export interface SourceConnection {
   id: number
@@ -30,22 +31,28 @@ export interface ConnectionPayload {
   status: number
 }
 
-export function listConnections() {
-  return request.get('/connections')
+/** 连接测试响应（data={ok,message}，message 为后端探测结果描述） */
+export interface TestConnectionResult {
+  ok: boolean
+  message: string
 }
 
-export function createConnection(data: ConnectionPayload) {
-  return request.post('/connections', data)
+export function listConnections(): Promise<SourceConnection[]> {
+  return request.get<SourceConnection[]>('/connections')
 }
 
-export function updateConnection(id: number, data: ConnectionPayload) {
-  return request.put(`/connections/${id}`, data)
+export function createConnection(data: ConnectionPayload): Promise<MessageResult> {
+  return request.post<MessageResult>('/connections', data)
 }
 
-export function deleteConnection(id: number) {
-  return request.delete(`/connections/${id}`)
+export function updateConnection(id: number, data: ConnectionPayload): Promise<MessageResult> {
+  return request.put<MessageResult>(`/connections/${id}`, data)
 }
 
-export function testConnection(id: number) {
-  return request.post(`/connections/${id}/test`)
+export function deleteConnection(id: number): Promise<MessageResult> {
+  return request.delete<MessageResult>(`/connections/${id}`)
+}
+
+export function testConnection(id: number): Promise<TestConnectionResult> {
+  return request.post<TestConnectionResult>(`/connections/${id}/test`)
 }

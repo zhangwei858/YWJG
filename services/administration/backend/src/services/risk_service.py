@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..core.exceptions import NotFoundError, ValidationError
+from ..core.exceptions import ConflictError, NotFoundError, ValidationError
 from ..database import db
 from ..schemas.risk import RiskRuleCreate, RiskRuleUpdate, RiskRuleQuery, RiskAlertQuery, RiskAlertHandle
 from ..sql import risk_alerts as sql_risk
@@ -50,12 +50,7 @@ async def create_rule(req: RiskRuleCreate, user_id: int) -> dict:
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_risk_rule")
         new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_risk_rule (
-                rule_code, rule_name, rule_category, trigger_condition,
-                alert_level, notify_roles, is_active, created_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            """,
+            sql_risk.RULE_INSERT,
             req.rule_code, req.rule_name, req.rule_category,
             req.trigger_condition, req.alert_level,
             req.notify_roles, req.is_active, user_id,
@@ -70,26 +65,13 @@ async def update_rule(rule_id: int, req: RiskRuleUpdate, user_id: int) -> dict:
     if not existing:
         raise NotFoundError("规则不存在")
 
-    set_clauses = []
-    args: list[Any] = [rule_id]
-    idx = 2
-    if req.rule_name is not None:
-        set_clauses.append(f"rule_name = ${idx}"); args.append(req.rule_name); idx += 1
-    if req.trigger_condition is not None:
-        set_clauses.append(f"trigger_condition = ${idx}"); args.append(req.trigger_condition); idx += 1
-    if req.alert_level is not None:
-        set_clauses.append(f"alert_level = ${idx}"); args.append(req.alert_level); idx += 1
-    if req.notify_roles is not None:
-        set_clauses.append(f"notify_roles = ${idx}"); args.append(req.notify_roles); idx += 1
-    if req.is_active is not None:
-        set_clauses.append(f"is_active = ${idx}"); args.append(req.is_active); idx += 1
-    set_clauses.append(f"updated_by = ${idx}"); args.append(user_id); idx += 1
-    set_clauses.append(f"updated_at = NOW()")
-
-    sql = f"UPDATE t_admin_risk_rule SET {', '.join(set_clauses)} WHERE id = $1 AND is_deleted = 0"
+    update_sql, values = sql_risk.build_rule_update(
+        req.rule_name, req.trigger_condition, req.alert_level,
+        req.notify_roles, req.is_active, user_id,
+    )
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_risk_rule")
-        await conn.execute(sql, *args)
+        await conn.execute(update_sql, rule_id, *values)
     logger.info("更新风险预警规则: id=%s operator=%s", rule_id, user_id)
     return await get_rule(rule_id)
 
@@ -101,10 +83,7 @@ async def delete_rule(rule_id: int, user_id: int) -> None:
         raise NotFoundError("规则不存在")
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_risk_rule")
-        await conn.execute(
-            "UPDATE t_admin_risk_rule SET is_deleted = 1, updated_by = $2 WHERE id = $1 AND is_deleted = 0",
-            rule_id, user_id,
-        )
+        await conn.execute(sql_risk.RULE_SOFT_DELETE, rule_id, user_id)
     logger.info("删除风险预警规则: id=%s operator=%s", rule_id, user_id)
 
 
@@ -148,10 +127,7 @@ async def list_alerts(req: RiskAlertQuery) -> dict:
 
 async def handle_alert(alert_id: int, req: RiskAlertHandle, user_id: int) -> dict:
     """处理预警记录。"""
-    existing = await db.fetchrow(
-        "SELECT id, status FROM t_admin_risk_alert WHERE id = $1 AND is_deleted = 0",
-        alert_id,
-    )
+    existing = await db.fetchrow(sql_risk.ALERT_EXIST_GET, alert_id)
     if not existing:
         raise NotFoundError("预警记录不存在")
     if existing["status"] == 1:
@@ -159,40 +135,20 @@ async def handle_alert(alert_id: int, req: RiskAlertHandle, user_id: int) -> dic
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_risk_alert")
-        await conn.execute(
-            """
-            UPDATE t_admin_risk_alert
-            SET status = 1, handled_by = $2, handled_at = NOW(),
-                handle_note = $3, updated_at = NOW()
-            WHERE id = $1
-            """,
+        # P1-5：并发处理乐观锁——仅"待处理(0)/已忽略(2)"可处理
+        result = await conn.execute(
+            sql_risk.ALERT_HANDLE_UPDATE,
             alert_id, user_id, req.handle_note,
         )
+    if result == "UPDATE 0":
+        raise ConflictError("预警状态已变更，请刷新后重试")
     logger.info("处理风险预警: id=%s operator=%s", alert_id, user_id)
     return await get_alert(alert_id)
 
 
 async def get_alert(alert_id: int) -> dict:
     """获取单条预警详情。"""
-    row = await db.fetchrow(
-        """
-        SELECT
-            a.id, a.rule_id, a.triggered_by,
-            a.entity_type, a.entity_id,
-            a.alert_level, a.alert_message,
-            a.status, a.handled_by, a.handled_at, a.handle_note,
-            a.created_at,
-            r.rule_code, r.rule_name,
-            u_real.real_name AS triggered_by_name,
-            u_handle.real_name AS handled_by_name
-        FROM t_admin_risk_alert a
-        LEFT JOIN t_admin_risk_rule r ON a.rule_id = r.id AND r.is_deleted = 0
-        LEFT JOIN `public`.`sys_user` u_real ON a.triggered_by = u_real.id AND u_real.is_deleted = 0
-        LEFT JOIN `public`.`sys_user` u_handle ON a.handled_by = u_handle.id AND u_handle.is_deleted = 0
-        WHERE a.id = $1 AND a.is_deleted = 0
-        """,
-        alert_id,
-    )
+    row = await db.fetchrow(sql_risk.ALERT_DETAIL_GET, alert_id)
     if not row:
         raise NotFoundError("预警记录不存在")
     return _format_alert(row)

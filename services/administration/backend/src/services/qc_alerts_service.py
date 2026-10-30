@@ -9,6 +9,8 @@ import logging
 from typing import Any, Optional
 
 from ..database import db
+from ..core.ownership import raise_on_zero_update
+from ..sql import qc_alerts as sql
 
 logger = logging.getLogger(__name__)
 
@@ -19,48 +21,20 @@ async def list_alerts(
     level: Optional[str] = None,
     status: Optional[str] = None,
     dept_id: Optional[int] = None,
+    org_id: Optional[int] = None,
 ) -> dict[str, Any]:
     """预警列表分页。"""
-    where = "WHERE qa.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-
-    if level:
-        where += f" AND qa.level = ${idx}"
-        args.append(level)
-        idx += 1
-    if status:
-        where += f" AND qa.status = ${idx}"
-        args.append(status)
-        idx += 1
-    if dept_id:
-        where += f" AND (qa.department_id = ${idx} OR qa.department_id IS NULL)"
-        args.append(dept_id)
-        idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, level=level,
+                                        status=status, dept_id=dept_id)
 
     # 总数
-    count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM t_admin_qc_alert qa {where}",
-        *args,
-    )
+    count_row = await db.fetch(sql.count_sql(where), *args)
     total = int(count_row[0]["c"]) if count_row else 0
 
     # 列表（按级别优先级排序：红色>橙色>黄色，再按创建时间倒序）
     offset = (page - 1) * page_size
     rows = await db.fetch(
-        f"""
-        SELECT
-            qa.id, qa.level, qa.title, qa.message, qa.status,
-            qa.handler, qa.handled_at, qa.created_at,
-            d.dept_name
-        FROM t_admin_qc_alert qa
-        LEFT JOIN `public`.`department` d ON d.id = qa.department_id AND d.is_deleted = 0
-        {where}
-        ORDER BY
-            CASE qa.level WHEN '红色' THEN 1 WHEN '橙色' THEN 2 WHEN '黄色' THEN 3 END,
-            qa.created_at DESC
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, len(args) + 1, len(args) + 2),
         *args,
         page_size,
         offset,
@@ -80,16 +54,23 @@ async def handle_alert(
     handler: str,
     status: str,
     user_id: int,
+    org_id: Optional[int] = None,
 ) -> bool:
-    """处理预警（更新处理人和状态）。"""
+    """处理预警（更新处理人和状态）。
+
+    P1-5 同口径：UPDATE 0 行时重查行区分 404（不存在）/ 403（跨机构）/
+    409（状态已变更），由 raise_on_zero_update 统一抛出。
+    """
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_qc_alert")
+        # P1-1D：org 归属守卫；P1-5：状态机前置守卫（见 sql.QC_ALERT_HANDLE_UPDATE）
         result = await conn.execute(
-            """
-            UPDATE t_admin_qc_alert
-            SET handler = $1, status = $2, handled_at = NOW()
-            WHERE id = $3 AND is_deleted = 0
-            """,
-            handler, status, alert_id,
+            sql.QC_ALERT_HANDLE_UPDATE,
+            handler, status, alert_id, org_id,
         )
-    return result != "UPDATE 0"
+    if result == "UPDATE 0":
+        row = await db.fetchrow(
+            "SELECT org_id, status FROM t_admin_qc_alert WHERE id = $1", alert_id,
+        )
+        raise_on_zero_update(row, "质控预警", org_id)
+    return True

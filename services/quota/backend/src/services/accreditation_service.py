@@ -1,13 +1,16 @@
 """等级评审服务。
 
 融合 hospital-quality-platform 的 accreditation 模块。
+SQL 集中在 sql/accreditation（S7 起），本模块只做编排与等级判定。
 """
 from __future__ import annotations
 
 import logging
 from typing import Any, Optional
 
+from ..core.exceptions import NotFoundError
 from ..database import db
+from ..sql import accreditation as sql
 
 logger = logging.getLogger(__name__)
 
@@ -15,25 +18,7 @@ logger = logging.getLogger(__name__)
 async def get_overview() -> dict[str, Any]:
     """等级评审总览（等级判定 + 章节统计）。"""
     # 总体统计
-    overall = await db.fetch(
-        """
-        SELECT
-            COUNT(DISTINCT ai.id) as total_indicators,
-            SUM(CASE WHEN ai.is_key = 1 THEN 1 ELSE 0 END) as key_indicators,
-            COUNT(DISTINCT acs.id) as total_scores,
-            ROUND(AVG(acs.compliance_rate), 1) as avg_rate,
-            SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant,
-            SUM(CASE WHEN acs.status = '基本符合' THEN 1 ELSE 0 END) as partial,
-            SUM(CASE WHEN acs.status = '不符合' THEN 1 ELSE 0 END) as noncompliant,
-            SUM(CASE WHEN acs.status = '不适用' THEN 1 ELSE 0 END) as not_applicable,
-            SUM(CASE WHEN ai.is_key = 1 AND acs.status = '符合' THEN 1 ELSE 0 END) as key_compliant,
-            SUM(CASE WHEN acs.compliance_rate >= 90 THEN 1 ELSE 0 END) as excellent_count
-        FROM t_quota_acc_ind ai
-        JOIN t_quota_acc_sec ase ON ase.id = ai.section_id
-        JOIN t_quota_acc_chap ac ON ac.id = ase.chapter_id
-        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
-        """
-    )
+    overall = await db.fetch(sql.ACCREDITATION_OVERVIEW)
     ov = overall[0] if overall else {}
 
     # 等级判定
@@ -52,54 +37,15 @@ async def get_overview() -> dict[str, Any]:
         grade, grade_desc = "丙等", "需改进后重新评审"
 
     # 章节统计
-    chapter_rows = await db.fetch(
-        """
-        SELECT
-            ac.id, ac.chapter_number, ac.chapter_name, ac.part,
-            COUNT(DISTINCT ai.id) as total_indicators,
-            SUM(CASE WHEN ai.is_key = 1 THEN 1 ELSE 0 END) as key_indicators,
-            ROUND(AVG(acs.compliance_rate), 1) as avg_rate,
-            SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant,
-            SUM(CASE WHEN acs.status = '基本符合' THEN 1 ELSE 0 END) as partial,
-            SUM(CASE WHEN acs.status = '不符合' THEN 1 ELSE 0 END) as noncompliant
-        FROM t_quota_acc_chap ac
-        LEFT JOIN t_quota_acc_sec ase ON ase.chapter_id = ac.id
-        LEFT JOIN t_quota_acc_ind ai ON ai.section_id = ase.id
-        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
-        GROUP BY ac.id, ac.chapter_number, ac.chapter_name, ac.part
-        ORDER BY ac.sort_order
-        """
-    )
+    chapter_rows = await db.fetch(sql.ACCREDITATION_CHAPTER_STATS)
     chapter_stats = [dict(r) for r in chapter_rows]
 
     # 专业类别统计（Top 8）
-    cat_rows = await db.fetch(
-        """
-        SELECT
-            ai.category,
-            COUNT(DISTINCT ai.id) as total,
-            ROUND(AVG(acs.compliance_rate), 1) as avg_rate,
-            SUM(CASE WHEN acs.status = '符合' THEN 1 ELSE 0 END) as compliant
-        FROM t_quota_acc_ind ai
-        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
-        WHERE ai.category IS NOT NULL
-        GROUP BY ai.category
-        ORDER BY avg_rate DESC
-        LIMIT 8
-        """
-    )
+    cat_rows = await db.fetch(sql.ACCREDITATION_CATEGORY_TOP)
     category_stats = [dict(r) for r in cat_rows]
 
     # 评审结果分布
-    status_rows = await db.fetch(
-        """
-        SELECT acs.status, COUNT(*) as count
-        FROM t_quota_acc_score acs
-        WHERE acs.is_deleted = 0
-        GROUP BY acs.status
-        ORDER BY count DESC
-        """
-    )
+    status_rows = await db.fetch(sql.ACCREDITATION_SCORE_STATUS_DIST)
     score_stats = [dict(r) for r in status_rows]
 
     return {
@@ -118,19 +64,7 @@ async def get_overview() -> dict[str, Any]:
 
 async def get_chapters() -> list[dict[str, Any]]:
     """获取完整的章节-小节-指标树。"""
-    chapters = await db.fetch(
-        """
-        SELECT ac.id, ac.part, ac.chapter_number, ac.chapter_name, ac.description,
-               ase.id as section_id, ase.section_number, ase.section_name,
-               ase.description as section_desc,
-               ai.id as indicator_id, ai.indicator_code, ai.indicator_name,
-               ai.category, ai.requirement, ai.target_value, ai.unit, ai.is_key
-        FROM t_quota_acc_chap ac
-        LEFT JOIN t_quota_acc_sec ase ON ase.chapter_id = ac.id
-        LEFT JOIN t_quota_acc_ind ai ON ai.section_id = ase.id
-        ORDER BY ac.sort_order, ase.sort_order, ai.sort_order
-        """
-    )
+    chapters = await db.fetch(sql.ACCREDITATION_CHAPTER_TREE)
 
     # 构建树形结构
     result: dict[int, dict] = {}
@@ -175,21 +109,7 @@ async def get_chapters() -> list[dict[str, Any]]:
 async def get_section_indicators(section_id: int) -> dict[str, Any]:
     """获取单个小节的指标详情（含评分）。"""
     rows = await db.fetch(
-        """
-        SELECT
-            ai.id, ai.indicator_code, ai.indicator_name, ai.category,
-            ai.requirement, ai.target_value, ai.unit, ai.is_key,
-            COALESCE(acs.compliance_rate, 0) as compliance_rate,
-            COALESCE(acs.status, '未评审') as status,
-            COALESCE(acs.evaluator, '') as evaluator,
-            COALESCE(acs.eval_date, '') as eval_date,
-            COALESCE(acs.evidence, '') as evidence,
-            COALESCE(acs.issues, '') as issues
-        FROM t_quota_acc_ind ai
-        LEFT JOIN t_quota_acc_score acs ON acs.indicator_id = ai.id AND acs.is_deleted = 0
-        WHERE ai.section_id = $1
-        ORDER BY ai.sort_order
-        """,
+        sql.ACCREDITATION_SECTION_INDICATORS,
         section_id,
     )
     return {
@@ -207,21 +127,22 @@ async def update_score(
     issues: Optional[str],
     updated_by: int,
 ) -> bool:
-    """更新评审评分。"""
+    """更新评审评分（upsert：每指标仅保留一行最新评分）。
+
+    P0-E 修复：
+    - 写入前校验指标存在，杜绝孤儿评分行（此前任意 indicator_id 都能插入成功）；
+    - V5 迁移已为 t_quota_acc_score 补 UNIQUE KEY (indicator_id)（唯一键取
+      indicator_id 单列：全部读写在代码中均不按 department_id 区分评分行，
+      department_id 恒 NULL），ON DUPLICATE KEY UPDATE 自此真正生效；
+    - ON DUP 分支附带 is_deleted = 0：命中软删行时复活，避免评分"消失"。
+    """
+    indicator = await db.fetchval(sql.ACCREDITATION_INDICATOR_EXISTS, indicator_id)
+    if not indicator:
+        raise NotFoundError(f"评审指标 {indicator_id} 不存在")
+
     new_id = await db.insert(
-        """
-        INSERT INTO t_quota_acc_score (
-            indicator_id, compliance_rate, status, evaluator, evidence, issues, updated_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-        ON DUPLICATE KEY UPDATE
-            compliance_rate = VALUES(compliance_rate),
-            status = VALUES(status),
-            evaluator = VALUES(evaluator),
-            evidence = VALUES(evidence),
-            issues = VALUES(issues),
-            updated_by = VALUES(updated_by),
-            updated_at = NOW(), id = LAST_INSERT_ID(id)
-        """,
+        sql.ACCREDITATION_SCORE_UPSERT,
         indicator_id, compliance_rate, status, evaluator, evidence, issues, updated_by,
     )
+    logger.info("评审评分更新: indicator_id=%s status=%s score_id=%s", indicator_id, status, new_id)
     return bool(new_id)

@@ -8,7 +8,10 @@ import logging
 from datetime import date, timedelta
 from typing import Any, Optional
 
+from pymysql.err import IntegrityError
+
 from ..core.exceptions import ConflictError, NotFoundError, ValidationError
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..database import db
 from src.schemas.credential import (
     CredentialApply,
@@ -72,18 +75,24 @@ async def apply_credential(req: CredentialApply, applicant_id: int) -> dict:
     # 5. 创建申请记录（status=0 待审批）
     async with db.transaction() as conn:
         await db.set_user_context(conn, applicant_id, None, "credential")
-        # 查询操作者的 org_id
-        org_id = await db.fetchval("SELECT org_id FROM `public`.`sys_user` WHERE id = $1", applicant_id)
-        new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_credential (
-                apply_no, physician_id, credential_type, credential_subtype,
-                scope, status, org_id, apply_date, created_by, updated_by
-            ) VALUES ($1, $2, $3, $4, $5, 0, $6, NOW(), $7, $7)
-            """,
-            apply_no, req.physician_id, req.credential_type,
-            req.credential_subtype, req.scope, org_id, applicant_id,
+        # P3-⑨：事务内复用事务连接 conn 执行，避免嵌套 db.* 触发连接复用告警
+        org_id = await conn.fetchval(
+            "SELECT org_id FROM `public`.`sys_user` WHERE id = $1", applicant_id
         )
+        try:
+            new_id = await conn.insert(
+                """
+                INSERT INTO t_admin_credential (
+                    apply_no, physician_id, credential_type, credential_subtype,
+                    scope, status, org_id, apply_date, created_by, updated_by
+                ) VALUES ($1, $2, $3, $4, $5, 0, $6, NOW(), $7, $7)
+                """,
+                apply_no, req.physician_id, req.credential_type,
+                req.credential_subtype, req.scope, org_id, applicant_id,
+            )
+        except IntegrityError:
+            # P1-6：并发"查后插"竞态兜底（未加唯一索引，遗留说明见审核回复）
+            raise ConflictError("该资质类型已有有效记录或待审批申请，请勿重复提交")
 
     logger.info(
         "资质申请提交: id=%s apply_no=%s physician=%s type=%s",
@@ -100,7 +109,8 @@ async def apply_credential(req: CredentialApply, applicant_id: int) -> dict:
 # 资质审批
 # =====================================================
 async def approve_credential(
-    credential_id: int, req: CredentialApprove, operator_id: int
+    credential_id: int, req: CredentialApprove, operator_id: int,
+    org_id: int | None = None,
 ) -> dict:
     """审批资质申请。"""
     # 1. 查询资质记录
@@ -110,6 +120,8 @@ async def approve_credential(
     )
     if not cred:
         raise NotFoundError("资质记录不存在")
+    # P1-1D：归属校验（不存在 404 / 跨机构 403）
+    ensure_accessible(cred, "资质记录", org_id)
     if cred["status"] != 0:
         raise ValidationError("该资质申请状态不允许审批")
 
@@ -132,7 +144,8 @@ async def approve_credential(
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "credential")
         if req.action == "approve":
-            await conn.execute(
+            # P1-5：并发审批乐观锁——status = 0 守卫（既有正确示范，此处补 affected 校验与 org 守卫）
+            result = await conn.execute(
                 """
                 UPDATE t_admin_credential
                 SET status = 1,
@@ -143,14 +156,14 @@ async def approve_credential(
                     approve_comment = $5,
                     updated_by = $6,
                     updated_at = NOW()
-                WHERE id = $1 AND status = 0
+                WHERE id = $1 AND status = 0 AND (org_id = $7 OR org_id IS NULL)
                 """,
                 credential_id, now, expiry_date, operator_id,
-                req.comment, operator_id,
+                req.comment, operator_id, org_id,
             )
             logger.info("资质审批通过: id=%s operator=%s", credential_id, operator_id)
         else:  # reject
-            await conn.execute(
+            result = await conn.execute(
                 """
                 UPDATE t_admin_credential
                 SET status = 4,
@@ -158,14 +171,19 @@ async def approve_credential(
                     approve_comment = $3,
                     updated_by = $4,
                     updated_at = NOW()
-                WHERE id = $1 AND status = 0
+                WHERE id = $1 AND status = 0 AND (org_id = $5 OR org_id IS NULL)
                 """,
-                credential_id, operator_id, req.comment, operator_id,
+                credential_id, operator_id, req.comment, operator_id, org_id,
             )
             logger.info(
                 "资质审批拒绝: id=%s operator=%s reason=%s",
                 credential_id, operator_id, req.comment,
             )
+    if result == "UPDATE 0":
+        row = await db.fetchrow(
+            "SELECT org_id, status FROM t_admin_credential WHERE id = $1", credential_id,
+        )
+        raise_on_zero_update(row, "资质记录", org_id)
 
     return {
         "credential_id": credential_id,
@@ -180,9 +198,19 @@ async def approve_credential(
 # 撤销资质
 # =====================================================
 async def revoke_credential(
-    credential_id: int, reason: str, operator_id: int
+    credential_id: int, reason: str, operator_id: int,
+    org_id: int | None = None,
 ) -> None:
     """撤销有效资质。"""
+    cred = await db.fetchrow(
+        "SELECT id, org_id FROM t_admin_credential WHERE id = $1 AND is_deleted = 0",
+        credential_id,
+    )
+    if not cred:
+        raise NotFoundError("资质记录不存在")
+    # P1-1D：归属校验（BOLA）
+    ensure_accessible(cred, "资质记录", org_id)
+
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "credential")
         result = await conn.execute(
@@ -194,11 +222,15 @@ async def revoke_credential(
                 updated_by = $3,
                 updated_at = NOW()
             WHERE id = $1 AND status = 1 AND is_deleted = 0
+              AND (org_id = $4 OR org_id IS NULL)
             """,
-            credential_id, reason, operator_id,
+            credential_id, reason, operator_id, org_id,
         )
     if result == "UPDATE 0":
-        raise NotFoundError("资质不存在或状态不允许撤销")
+        row = await db.fetchrow(
+            "SELECT org_id, status FROM t_admin_credential WHERE id = $1", credential_id,
+        )
+        raise_on_zero_update(row, "资质记录", org_id)
     logger.info("资质撤销: id=%s operator=%s reason=%s", credential_id, operator_id, reason)
 
 
@@ -391,18 +423,25 @@ async def my_pending_tasks() -> list[dict]:
 # =====================================================
 # 到期预警
 # =====================================================
-async def get_expiry_alerts(alert_level: Optional[int] = None) -> dict:
+async def get_expiry_alerts(alert_level: Optional[int] = None,
+                            org_id: int | None = None) -> dict:
     """查询资质到期预警列表。"""
+    # P1-1D：到期预警查询补机构隔离（口径对齐 get_statistics 的 (org_id = $1 OR org_id IS NULL)）
+    org_clause = " AND (c.org_id = $1 OR c.org_id IS NULL) " if org_id is not None else ""
+    org_args: list[Any] = [org_id] if org_id is not None else []
+
     # alert_level 是 SELECT 别名，MySQL 不能在 WHERE 引用，套派生表过滤
     if alert_level is not None:
+        level_param = len(org_args) + 1
         rows = await db.fetch(
-            f"SELECT * FROM ({cred_sql.CREDENTIAL_EXPIRY_LIST}) x "
-            "WHERE x.alert_level = $1 ORDER BY x.expiry_date ASC",
-            alert_level,
+            f"SELECT * FROM ({cred_sql.CREDENTIAL_EXPIRY_LIST}{org_clause}) x "
+            f"WHERE x.alert_level = ${level_param} ORDER BY x.expiry_date ASC",
+            *org_args, alert_level,
         )
     else:
         rows = await db.fetch(
-            cred_sql.CREDENTIAL_EXPIRY_LIST + " ORDER BY expiry_date ASC"
+            cred_sql.CREDENTIAL_EXPIRY_LIST + org_clause + " ORDER BY expiry_date ASC",
+            *org_args,
         )
     items = [
         {

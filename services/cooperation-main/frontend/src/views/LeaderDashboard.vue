@@ -164,14 +164,14 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
-import { getLeaderDashboard, getAlerts, getPendingTasks, type LeaderDashboard, type CredentialAlerts, type PendingTask } from '@/api/dashboard'
+import { getLeaderDashboard, getAlerts, getPendingTasks, type LeaderDashboard, type CredentialAlerts, type PendingTask, type AlertItem } from '@/api/dashboard'
 import ChartCard from '@/components/chart/ChartCard.vue'
 import { Warning, TrendCharts, DataAnalysis, DocumentChecked, FirstAidKit, Check } from '@element-plus/icons-vue'
 
 // ===== KPI =====
 const kpi = ref<Partial<LeaderDashboard['kpi']>>({ total_physicians: 0, credential_compliance_rate: 0, supervision_pass_rate: 0 })
 const credentialAlerts = ref<CredentialAlerts>({ urgent: 0, warning: 0, notice: 0 })
-const deptRanking = ref<any[]>([])
+const deptRanking = ref<LeaderDashboard['dept_ranking']>([])
 const coreTrendData = ref<any>({ months: [], series: [] })
 
 const statCards = computed(() => [
@@ -209,8 +209,8 @@ function taskTime(t: PendingTask): string {
 
 async function loadTasks() {
   try {
-    const res: any = await getPendingTasks({ limit: 8 })
-    pendingTasks.value = Array.isArray(res) ? res : (res?.data ?? [])
+    const res = await getPendingTasks({ limit: 8 })
+    pendingTasks.value = Array.isArray(res) ? res : []
   } catch {
     pendingTasks.value = []
   } finally {
@@ -219,7 +219,7 @@ async function loadTasks() {
 }
 
 // ===== 最新预警 =====
-const latestAlerts = ref<any[]>([])
+const latestAlerts = ref<AlertItem[]>([])
 const loading    = ref(false)
 const todoLoading = ref(false)
 const currentTime = ref('')
@@ -240,7 +240,7 @@ const recordGradeBarOption    = ref<any>(null)
 async function loadData() {
   loading.value = true; todoLoading.value = true
   try {
-    const res: any = await getLeaderDashboard()
+    const res = await getLeaderDashboard()
     if (!res) return
     kpi.value = res.kpi
     credentialAlerts.value = res.credential_alerts
@@ -256,8 +256,8 @@ async function loadData() {
 
 async function loadAlerts() {
   try {
-    const res: any = await getAlerts({ limit: 8 })
-    latestAlerts.value = (res.data || res) || []
+    const res = await getAlerts({ limit: 8 })
+    latestAlerts.value = Array.isArray(res) ? res : []
   } catch {
     // CM-007: 接口失败走空态，不再填充 mock 预警
     latestAlerts.value = []
@@ -266,7 +266,7 @@ async function loadAlerts() {
 
 function renderIncidentChart(trend: Array<{ month:string; count:number; severe_count:number }>) {
   // CM-007: 仅使用真实数据月份，空数据即空轴，不编造月份轴
-  const months = trend.map((t: any) => t.month)
+  const months = trend.map((t) => t.month)
   incidentChartOption.value = {
     tooltip: { trigger: 'axis' },
     legend: { data: ['总数','严重'], right: 12, top: 4, textStyle: { fontSize: 11, color: '#94a3b8' } },
@@ -274,8 +274,8 @@ function renderIncidentChart(trend: Array<{ month:string; count:number; severe_c
     xAxis: { type:'category', data: months, axisLabel:{ color:'#94a3b8', fontSize:11 }, axisLine:{ lineStyle:{ color:'#e2e8f0' } } },
     yAxis: { type:'value', splitLine:{ lineStyle:{ color:'#f1f5f9' } }, axisLabel:{ color:'#94a3b8', fontSize:11 } },
     series: [
-      { name:'总数', type:'bar', data: trend.map((t:any)=>t.count), itemStyle:{ color:'#3b82f6', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
-      { name:'严重', type:'bar', data: trend.map((t:any)=>t.severe_count), itemStyle:{ color:'#f59e0b', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
+      { name:'总数', type:'bar', data: trend.map((t)=>t.count), itemStyle:{ color:'#3b82f6', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
+      { name:'严重', type:'bar', data: trend.map((t)=>t.severe_count), itemStyle:{ color:'#f59e0b', borderRadius:[4,4,0,0] }, barMaxWidth: 32 },
     ],
   }
   incidentLoaded.value = true

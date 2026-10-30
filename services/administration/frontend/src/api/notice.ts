@@ -3,6 +3,7 @@
  * 对应设计稿第4轮 §三 通知公告 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 /** 通知列表项 */
 export interface Notice {
@@ -64,32 +65,52 @@ export interface NoticeQuery {
   keyword?: string
 }
 
+/** 通知创建结果 */
+export interface NoticeCreateResult {
+  notice_id: number
+  status: number
+  status_name: string
+}
+
+/** 标记已阅结果 */
+export interface NoticeReadResult {
+  notice_id: number
+  read: boolean
+}
+
+/** 撤回结果 */
+export interface NoticeRevokeResult {
+  notice_id: number
+  status: number
+  status_name: string
+}
+
 /** 通知列表 */
-export function getNotices(params: NoticeQuery) {
-  return request.get('/notices', { params })
+export function getNotices(params: NoticeQuery): Promise<PageResult<Notice>> {
+  return request.get<PageResult<Notice>>('/notices', { params })
 }
 
 /** 创建通知 */
-export function createNotice(data: NoticeCreateData) {
-  return request.post('/notices', data)
+export function createNotice(data: NoticeCreateData): Promise<NoticeCreateResult> {
+  return request.post<NoticeCreateResult>('/notices', data)
 }
 
 /** 通知详情 */
-export function getNotice(id: number) {
-  return request.get(`/notices/${id}`)
+export function getNotice(id: number): Promise<NoticeDetail> {
+  return request.get<NoticeDetail>(`/notices/${id}`)
 }
 
 /** 标记已阅 */
-export function markNoticeRead(id: number) {
-  return request.post(`/notices/${id}/read`)
+export function markNoticeRead(id: number): Promise<NoticeReadResult> {
+  return request.post<NoticeReadResult>(`/notices/${id}/read`)
 }
 
 /** 已阅统计 */
-export function getNoticeReadStats(id: number) {
-  return request.get(`/notices/${id}/read-stats`)
+export function getNoticeReadStats(id: number): Promise<NoticeReadStats> {
+  return request.get<NoticeReadStats>(`/notices/${id}/read-stats`)
 }
 
 /** 撤回通知 */
-export function revokeNotice(id: number) {
-  return request.delete(`/notices/${id}`)
+export function revokeNotice(id: number): Promise<NoticeRevokeResult> {
+  return request.delete<NoticeRevokeResult>(`/notices/${id}`)
 }

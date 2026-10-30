@@ -5,7 +5,13 @@ from datetime import date
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import success
 from ...services import quality_service
-from ...schemas.quality import QualityIndicatorQuery, QualityDataQuery, QualityTrendQuery, QualityDeptSummaryQuery
+from ...schemas.quality import (
+    QualityDataCreate,
+    QualityIndicatorQuery,
+    QualityDataQuery,
+    QualityTrendQuery,
+    QualityDeptSummaryQuery,
+)
 
 router = APIRouter(prefix="/quality")
 
@@ -30,6 +36,20 @@ async def list_data(
 ):
     result = await quality_service.list_data(QualityDataQuery(indicator_code=indicator_code, dept_id=dept_id, start_date=start_date, end_date=end_date))
     return success(result)
+
+
+@router.post("/data")
+async def create_data(
+    payload: QualityDataCreate,
+    user: CurrentUser = Depends(require_permission("drg:read")),
+):
+    """质量指标数据录入（质量看板"新增数据"）。
+
+    权限沿用本模块现有路由的 drg:read（审核 P2-3 要求对齐现有 quality 路由权限码）；
+    后续如需最小权限可收紧为 drg:write（写操作惯例，参照 /anomalies/*/handle）。
+    """
+    result = await quality_service.create_data(payload, user_id=user.user_id)
+    return success(result, message="录入成功")
 
 
 @router.get("/trends")

@@ -23,13 +23,14 @@ async def get_stats(
     result = await drug_usage_service.get_stats(
         dept_id=dept_id,
         drug_category=drug_category,
+        org_id=user.org_id,
     )
     return success(result)
 
 
 @router.get("/cases")
 async def list_cases(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(20, ge=1, le=100),
     dept_id: int | None = Query(None, ge=1),
     drug_category: str | None = Query(None, max_length=64),
@@ -47,5 +48,6 @@ async def list_cases(
         month=month,
         sort_field=sort_field,
         sort_order=sort_order,
+        org_id=user.org_id,
     )
     return success(result)

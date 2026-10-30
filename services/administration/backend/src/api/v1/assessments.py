@@ -16,7 +16,7 @@ router = APIRouter(prefix="/assessments")
 
 @router.get("")
 async def list_assessments(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=500),
     physician_id: int | None = None,
     assessment_type: str | None = None,

@@ -12,13 +12,16 @@ logger = logging.getLogger(__name__)
 
 
 async def list_anomalies(query: AnomalyQuery, reviewer_id: int | None = None) -> dict:
-    """分页查询异常列表，支持按异常类型、状态、DRG分组筛选。"""
+    """分页查询异常列表，支持按异常类型、状态、DRG分组、病案号/姓名关键词、入院日期筛选。"""
     return await list_anomalies_sql(
         anomaly_type=query.anomaly_type,
         status=query.status,
         drg_group=query.drg_group,
         page=query.page,
         page_size=query.page_size,
+        keyword=query.keyword,
+        start_date=query.start_date,
+        end_date=query.end_date,
     )
 
 

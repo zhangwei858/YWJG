@@ -17,7 +17,7 @@ router = APIRouter(prefix="/notices")
 
 @router.get("")
 async def list_notices(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     notice_type: str | None = None,
     status: int | None = Query(None, ge=1, le=3),
@@ -39,7 +39,7 @@ async def create_notice(
     user: CurrentUser = Depends(require_permission("t_admin_notice:write")),
 ):
     """创建通知（支持立即发布或保存草稿）。"""
-    result = await notice_service.create_notice(req, user.user_id)
+    result = await notice_service.create_notice(req, user.user_id, user.org_id)
     return success(result, "通知已创建")
 
 

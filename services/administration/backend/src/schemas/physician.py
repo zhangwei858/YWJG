@@ -66,8 +66,9 @@ class PhysicianUpdate(BaseModel):
     practice_location: Optional[str] = None
     photo_url: Optional[str] = None
     hire_date: Optional[date] = None
-    phone: Optional[str] = None
-    id_card: Optional[str] = None
+    # P3-07: 补长度上限，防止超长明文进入 AES 加密列（口径与 PhysicianCreate 一致）
+    phone: Optional[str] = Field(None, max_length=16)
+    id_card: Optional[str] = Field(None, max_length=20)
 
 
 class PhysicianStatusChange(BaseModel):

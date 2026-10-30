@@ -5,7 +5,7 @@
       <span v-show="!collapsed" class="logo-text">医务监管系统</span>
     </div>
     <el-menu
-      :default-active="route.path"
+      :default-active="activeMenu"
       :collapse="collapsed"
       background-color="transparent"
       text-color="rgba(199,210,254,0.75)"
@@ -84,6 +84,38 @@ const userStore = useUserStore()
 const collapsed = computed(() => userStore.sidebarCollapsed)
 // 菜单分组默认全部展开
 const openKeys = ref<string[]>(['med-admin', 'personnel', 'assessment-training', 'daily-office'])
+
+// 菜单项 index 清单（与模板 el-menu-item 一致）
+const menuIndexes = [
+  '/medical-admin/med-admin',
+  '/medical-admin/supervisions',
+  '/medical-admin/consultations',
+  '/medical-admin/surgery-reports',
+  '/medical-admin/core-systems',
+  '/medical-admin/physicians',
+  '/medical-admin/departments',
+  '/medical-admin/credentials',
+  '/medical-admin/committees',
+  '/medical-admin/assessments',
+  '/medical-admin/virtues',
+  '/medical-admin/training/courses',
+  '/medical-admin/training/exams',
+  '/medical-admin/training/scores',
+  '/medical-admin/schedules',
+  '/medical-admin/notices',
+  '/medical-admin/policies',
+  '/medical-admin/surveys',
+]
+
+// 当前激活菜单：path 精确或最长前缀匹配，hidden 详情/申请路由激活时高亮父级菜单项
+const activeMenu = computed(() => {
+  const path = route.path
+  return (
+    menuIndexes
+      .filter((idx) => path === idx || path.startsWith(`${idx}/`))
+      .sort((a, b) => b.length - a.length)[0] || path
+  )
+})
 
 function handleSelect(index: string) { router.push(index) }
 function handleOpen() {}

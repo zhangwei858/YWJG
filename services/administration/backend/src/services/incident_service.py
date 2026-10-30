@@ -9,6 +9,7 @@ from datetime import date, datetime
 from typing import Any, Optional
 
 from ..core.exceptions import NotFoundError, ValidationError
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..database import db
 from ..schemas.quality import (
     IncidentDispatch,
@@ -17,6 +18,7 @@ from ..schemas.quality import (
     IncidentRectify,
     IncidentReport,
 )
+from ..sql import incidents as sql
 
 logger = logging.getLogger(__name__)
 
@@ -43,20 +45,13 @@ async def report_incident(req: IncidentReport, reporter_id: int) -> dict:
     actual_reporter = -1 if req.is_anonymous == 1 else reporter_id
 
     # 生成事件编号
-    report_no = await db.fetchval("SELECT `public`.`fn_generate_incident_no`()")
+    report_no = await db.fetchval(sql.INCIDENT_NO_GENERATE)
     # 查询操作者的 org_id
-    org_id = await db.fetchval("SELECT org_id FROM `public`.`sys_user` WHERE id = $1", reporter_id)
+    org_id = await db.fetchval(sql.REPORTER_ORG_GET, reporter_id)
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, actual_reporter if actual_reporter > 0 else None, None, "incident")
-        new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_incident (
-                report_no, reporter_id, physician_id, dept_id, incident_type, incident_level,
-                occur_time, description, patient_influence, immediate_measure,
-                status, is_anonymous, org_id, created_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12, $13)
-            """,
+        new_id = await conn.insert(sql.INCIDENT_INSERT,
             report_no, actual_reporter, req.physician_id, req.dept_id,
             req.incident_type, req.incident_level, req.occur_time,
             req.description, req.patient_influence, req.immediate_measure,
@@ -82,87 +77,31 @@ async def report_incident(req: IncidentReport, reporter_id: int) -> dict:
     }
 
 
-async def get_incident(incident_id: int) -> dict:
+async def get_incident(incident_id: int, org_id: int | None = None) -> dict:
     """事件详情。"""
-    row = await db.fetchrow(
-        """
-        SELECT i.id, i.report_no, i.reporter_id, i.physician_id, i.dept_id,
-               i.incident_type, i.incident_level, i.occur_time, i.description,
-               i.patient_influence, i.immediate_measure, i.status,
-               i.investigator_id, i.investigation_result, i.root_cause,
-               i.rectification_plan, i.rectified_at, i.is_anonymous, i.created_at,
-               p.name AS physician_name, d.dept_name
-        FROM t_admin_incident i
-        LEFT JOIN t_admin_physician p ON i.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN `public`.`department` d ON i.dept_id = d.id AND d.is_deleted = 0
-        WHERE i.id = $1 AND i.is_deleted = 0
-        """,
-        incident_id,
-    )
-    if not row:
+    row = await db.fetchrow(sql.INCIDENT_DETAIL, incident_id)
+    if row is None:
         raise NotFoundError("事件不存在")
+    # P1-1D：详情归属校验（BOLA）——org_id 单查避免污染详情 SQL
+    if org_id is not None:
+        row_org = await db.fetchval(sql.INCIDENT_ORG_GET, incident_id)
+        ensure_accessible({"org_id": row_org}, "不良事件", org_id)
     return _format_incident(row)
 
 
 async def list_incidents(req: IncidentQuery, org_id: int | None = None) -> dict:
     """分页查询不良事件列表。"""
-    where = "WHERE i.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
+    where, args = sql.build_list_filter(org_id=org_id, dept_id=req.dept_id,
+                                        incident_type=req.incident_type,
+                                        incident_level=req.incident_level,
+                                        status=req.status, start_date=req.start_date,
+                                        end_date=req.end_date, keyword=req.keyword)
 
-    # 机构隔离
-    if org_id is not None:
-        where += f" AND (i.org_id = ${idx} OR i.org_id IS NULL)"
-        args.append(org_id)
-        idx += 1
-
-    if req.dept_id:
-        where += f" AND i.dept_id = ${idx}"
-        args.append(req.dept_id)
-        idx += 1
-    if req.incident_type:
-        where += f" AND i.incident_type = ${idx}"
-        args.append(req.incident_type)
-        idx += 1
-    if req.incident_level:
-        where += f" AND i.incident_level = ${idx}"
-        args.append(req.incident_level)
-        idx += 1
-    if req.status is not None:
-        where += f" AND i.status = ${idx}"
-        args.append(req.status)
-        idx += 1
-    if req.start_date:
-        where += f" AND DATE(i.occur_time) >= ${idx}"
-        args.append(req.start_date)
-        idx += 1
-    if req.end_date:
-        where += f" AND DATE(i.occur_time) <= ${idx}"
-        args.append(req.end_date)
-        idx += 1
-    if req.keyword:
-        where += f" AND (i.report_no LIKE ${idx} OR i.description LIKE ${idx})"
-        args.append(f"%{req.keyword}%")
-        idx += 1
-
-    total = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_incident i {where}", *args
-    )
-    # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
+    total = await db.fetchval(sql.count_sql(where), *args)
+    # 分页参数：args 已占用 $1..$n，LIMIT 绑定 $n+1=page_size，OFFSET 绑定 $n+2=offset
     offset = (req.page - 1) * req.page_size
     rows = await db.fetch(
-        f"""
-        SELECT i.id, i.report_no, i.reporter_id, i.physician_id, i.dept_id,
-               i.incident_type, i.incident_level, i.occur_time, i.description,
-               i.status, i.is_anonymous, i.created_at, i.rectified_at,
-               p.name AS physician_name, d.dept_name
-        FROM t_admin_incident i
-        LEFT JOIN t_admin_physician p ON i.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN `public`.`department` d ON i.dept_id = d.id AND d.is_deleted = 0
-        {where}
-        ORDER BY i.occur_time DESC, i.created_at DESC
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, len(args) + 1, len(args) + 2),
         *args, req.page_size, offset,
     )
     items = [_format_incident_brief(r) for r in rows]
@@ -175,38 +114,29 @@ async def list_incidents(req: IncidentQuery, org_id: int | None = None) -> dict:
     }
 
 
-async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int) -> dict:
+async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int,
+                      org_id: int | None = None) -> dict:
     """启动调查。"""
-    incident = await db.fetchrow(
-        "SELECT id, status FROM t_admin_incident WHERE id = $1 AND is_deleted = 0",
-        incident_id,
-    )
-    if not incident:
-        raise NotFoundError("事件不存在")
+    incident = await db.fetchrow(sql.INCIDENT_EXIST_GET, incident_id)
+    # P1-1D：归属校验（不存在 404 / 跨机构 403）
+    ensure_accessible(incident, "不良事件", org_id)
     if incident["status"] != 0:
         raise ValidationError("该事件状态不允许启动调查")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "incident")
-        await conn.execute(
-            """
-            UPDATE t_admin_incident
-            SET status = 1, investigator_id = $2,
-                investigation_result = $3, root_cause = $4,
-                updated_by = $5, updated_at = NOW()
-            WHERE id = $1
-            """,
+        # P1-5：并发乐观锁——仅"已上报(0)"可启动调查；P1-1D：org 归属守卫
+        result = await conn.execute(
+            sql.INCIDENT_INVESTIGATE_UPDATE,
             incident_id, req.investigator_id or user_id,
-            req.investigation_result, req.root_cause, user_id,
+            req.investigation_result, req.root_cause, user_id, org_id,
         )
+        if result == "UPDATE 0":
+            row = await conn.fetchrow(sql.INCIDENT_ORG_STATUS_GET, incident_id)
+            raise_on_zero_update(row, "不良事件", org_id)
         # 同步创建调查记录
         await conn.execute(
-            """
-            INSERT INTO t_admin_incident_inv (
-                report_id, investigator_id, investigation_date,
-                investigation_result, root_cause_analysis, status
-            ) VALUES ($1, $2, NOW(), $3, $4, 0)
-            """,
+            sql.INCIDENT_INV_INSERT,
             incident_id, req.investigator_id or user_id,
             req.investigation_result, req.root_cause,
         )
@@ -214,72 +144,56 @@ async def investigate(incident_id: int, req: IncidentInvestigate, user_id: int) 
     return {"incident_id": incident_id, "status": 1, "status_name": "调查中"}
 
 
-async def dispatch(incident_id: int, req: IncidentDispatch, user_id: int) -> dict:
+async def dispatch(incident_id: int, req: IncidentDispatch, user_id: int,
+                   org_id: int | None = None) -> dict:
     """派发整改：调查中(1) → 待整改(2)（ADMIN-014：避免 1 直达 3，状态 2 从此可达）。"""
-    incident = await db.fetchrow(
-        "SELECT id, status FROM t_admin_incident WHERE id = $1 AND is_deleted = 0",
-        incident_id,
-    )
-    if not incident:
-        raise NotFoundError("事件不存在")
+    incident = await db.fetchrow(sql.INCIDENT_EXIST_GET, incident_id)
+    # P1-1D：归属校验（BOLA）
+    ensure_accessible(incident, "不良事件", org_id)
     if incident["status"] != 1:
         raise ValidationError("仅调查中的事件可以派发整改")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "incident")
-        await conn.execute(
-            """
-            UPDATE t_admin_incident
-            SET status = 2, rectification_plan = COALESCE($2, rectification_plan),
-                updated_by = $3, updated_at = NOW()
-            WHERE id = $1
-            """,
-            incident_id, req.rectification_plan, user_id,
+        # P1-5：并发乐观锁——仅"调查中(1)"可派发整改
+        result = await conn.execute(
+            sql.INCIDENT_DISPATCH_UPDATE,
+            incident_id, req.rectification_plan, user_id, org_id,
         )
+    if result == "UPDATE 0":
+        row = await db.fetchrow(sql.INCIDENT_ORG_STATUS_GET, incident_id)
+        raise_on_zero_update(row, "不良事件", org_id)
     logger.info("不良事件派发整改: id=%s operator=%s", incident_id, user_id)
     return {"incident_id": incident_id, "status": 2, "status_name": "待整改"}
 
 
-async def rectify(incident_id: int, req: IncidentRectify, user_id: int) -> dict:
+async def rectify(incident_id: int, req: IncidentRectify, user_id: int,
+                  org_id: int | None = None) -> dict:
     """提交整改。"""
-    incident = await db.fetchrow(
-        "SELECT id, status FROM t_admin_incident WHERE id = $1 AND is_deleted = 0",
-        incident_id,
-    )
-    if not incident:
-        raise NotFoundError("事件不存在")
+    incident = await db.fetchrow(sql.INCIDENT_EXIST_GET, incident_id)
+    # P1-1D：归属校验（BOLA）
+    ensure_accessible(incident, "不良事件", org_id)
     # 状态机（ADMIN-014）：只有"待整改(2)"才能提交整改完结
     if incident["status"] != 2:
         raise ValidationError("该事件状态不允许提交整改（需先派发整改进入待整改状态）")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "incident")
-        await conn.execute(
-            """
-            UPDATE t_admin_incident
-            SET status = 3, rectification_plan = $2, rectified_at = NOW(),
-                updated_by = $3, updated_at = NOW()
-            WHERE id = $1
-            """,
-            incident_id, req.rectification_plan, user_id,
+        # P1-5 同口径：并发乐观锁——仅"待整改(2)"可提交整改
+        result = await conn.execute(
+            sql.INCIDENT_RECTIFY_UPDATE,
+            incident_id, req.rectification_plan, user_id, org_id,
         )
+    if result == "UPDATE 0":
+        row = await db.fetchrow(sql.INCIDENT_ORG_STATUS_GET, incident_id)
+        raise_on_zero_update(row, "不良事件", org_id)
     logger.info("不良事件整改完成: id=%s operator=%s", incident_id, user_id)
     return {"incident_id": incident_id, "status": 3, "status_name": "已整改"}
 
 
 async def my_reports(reporter_id: int) -> list[dict]:
     """我的上报记录。"""
-    rows = await db.fetch(
-        """
-        SELECT i.id, i.report_no, i.incident_type, i.incident_level, i.occur_time,
-               i.description, i.status, i.created_at, d.dept_name
-        FROM t_admin_incident i
-        LEFT JOIN `public`.`department` d ON i.dept_id = d.id
-        WHERE i.reporter_id = $1 AND i.is_deleted = 0
-        ORDER BY i.created_at DESC
-        """,
-        reporter_id,
-    )
+    rows = await db.fetch(sql.MY_REPORTS_LIST, reporter_id)
     return [
         {
             "id": r["id"],
@@ -302,23 +216,11 @@ async def my_reports(reporter_id: int) -> list[dict]:
 async def get_statistics() -> dict:
     """不良事件统计。"""
     # 按级别统计
-    level_rows = await db.fetch(
-        """
-        SELECT incident_level, COUNT(*) AS cnt
-        FROM t_admin_incident WHERE is_deleted = 0
-        GROUP BY incident_level ORDER BY incident_level
-        """
-    )
+    level_rows = await db.fetch(sql.STAT_BY_LEVEL)
     level_dist = {r["incident_level"]: r["cnt"] for r in level_rows}
 
     # 按类型统计
-    type_rows = await db.fetch(
-        """
-        SELECT incident_type, COUNT(*) AS cnt
-        FROM t_admin_incident WHERE is_deleted = 0
-        GROUP BY incident_type ORDER BY cnt DESC
-        """
-    )
+    type_rows = await db.fetch(sql.STAT_BY_TYPE)
     type_dist = [
         {
             "incident_type": r["incident_type"],
@@ -329,13 +231,7 @@ async def get_statistics() -> dict:
     ]
 
     # 按状态统计
-    status_rows = await db.fetch(
-        """
-        SELECT status, COUNT(*) AS cnt
-        FROM t_admin_incident WHERE is_deleted = 0
-        GROUP BY status ORDER BY status
-        """
-    )
+    status_rows = await db.fetch(sql.STAT_BY_STATUS)
     status_dist = {r["status"]: r["cnt"] for r in status_rows}
 
     total = sum(level_dist.values())

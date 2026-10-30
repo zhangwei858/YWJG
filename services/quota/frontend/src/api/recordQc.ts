@@ -80,7 +80,6 @@ export function getRecordQCCases(params: {
   dept_id?: number
   qc_type?: string
   status?: string
-  keyword?: string
   sort_field?: string
   sort_order?: string
 }) {

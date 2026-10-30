@@ -8,68 +8,33 @@ import logging
 from typing import Any
 
 from ..core.exceptions import NotFoundError
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..database import db
 from ..schemas.quality import VirtueCreate, VirtueQuery
+from ..sql import virtues as sql
 
 logger = logging.getLogger(__name__)
 
+# P3-②：键以前端实际传入值为准（VirtueList.vue 选项为 complaint，非表名）
 EVENT_TYPE_MAP = {
     "banner": "锦旗",
     "thank_letter": "感谢信",
     "refuse_red_envelope": "拒收红包",
-    "t_admin_complaint": "投诉",
+    "complaint": "投诉",
 }
 
 
-async def list_virtues(req: VirtueQuery) -> dict:
+async def list_virtues(req: VirtueQuery, org_id: int | None = None) -> dict:
     """分页查询医德医风记录。"""
-    where = "WHERE v.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-    if req.physician_id:
-        where += f" AND v.physician_id = ${idx}"
-        args.append(req.physician_id)
-        idx += 1
-    if req.dept_id:
-        where += f" AND v.dept_id = ${idx}"
-        args.append(req.dept_id)
-        idx += 1
-    if req.event_type:
-        where += f" AND v.event_type = ${idx}"
-        args.append(req.event_type)
-        idx += 1
-    if req.start_date:
-        where += f" AND v.event_date >= ${idx}"
-        args.append(req.start_date)
-        idx += 1
-    if req.end_date:
-        where += f" AND v.event_date <= ${idx}"
-        args.append(req.end_date)
-        idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, physician_id=req.physician_id,
+                                        dept_id=req.dept_id, event_type=req.event_type,
+                                        start_date=req.start_date, end_date=req.end_date)
 
-    total = await db.fetchval(
-        f"""
-        SELECT COUNT(*) FROM t_admin_virtue v
-        LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
-        {where}
-        """,
-        *args,
-    )
-    # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
+    total = await db.fetchval(sql.count_sql(where), *args)
+    # 分页参数：args 已占用 $1..$n，LIMIT 绑定 $n+1=page_size，OFFSET 绑定 $n+2=offset
     offset = (req.page - 1) * req.page_size
     rows = await db.fetch(
-        f"""
-        SELECT v.id, v.physician_id, v.dept_id, v.event_type, v.event_date,
-               v.description, v.file_path, v.reported_by, v.created_at,
-               p.name AS physician_name, p.physician_code,
-               d.dept_name
-        FROM t_admin_virtue v
-        LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN `public`.`department` d ON v.dept_id = d.id AND d.is_deleted = 0
-        {where}
-        ORDER BY v.event_date DESC, v.created_at DESC
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, len(args) + 1, len(args) + 2),
         *args, req.page_size, offset,
     )
     items = [
@@ -101,18 +66,7 @@ async def list_virtues(req: VirtueQuery) -> dict:
 
 async def get_virtue(virtue_id: int) -> dict:
     """记录详情。"""
-    row = await db.fetchrow(
-        """
-        SELECT v.id, v.physician_id, v.dept_id, v.event_type, v.event_date,
-               v.description, v.file_path, v.reported_by, v.created_at,
-               p.name AS physician_name, p.physician_code, d.dept_name
-        FROM t_admin_virtue v
-        LEFT JOIN t_admin_physician p ON v.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN `public`.`department` d ON v.dept_id = d.id AND d.is_deleted = 0
-        WHERE v.id = $1 AND v.is_deleted = 0
-        """,
-        virtue_id,
-    )
+    row = await db.fetchrow(sql.VIRTUE_DETAIL, virtue_id)
     if not row:
         raise NotFoundError("医德医风记录不存在")
     return {
@@ -132,31 +86,29 @@ async def get_virtue(virtue_id: int) -> dict:
     }
 
 
-async def create_virtue(req: VirtueCreate, user_id: int) -> dict:
+async def create_virtue(req: VirtueCreate, user_id: int, org_id: int | None = None) -> dict:
     """登记医德医风事件。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "virtue")
-        virtue_id = await conn.insert(
-            """
-            INSERT INTO t_admin_virtue (
-                physician_id, dept_id, event_type, event_date, description, file_path, reported_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-            """,
+        # P1-1A：写路径落 org_id
+        virtue_id = await conn.insert(sql.VIRTUE_INSERT,
             req.physician_id, req.dept_id, req.event_type, req.event_date,
-            req.description, req.file_path, user_id,
+            req.description, req.file_path, user_id, org_id,
         )
-    logger.info("医德医风登记: id=%s type=%s t_admin_physician=%s", virtue_id, req.event_type, req.physician_id)
+    logger.info("医德医风登记: id=%s type=%s org=%s physician=%s",
+                virtue_id, req.event_type, org_id, req.physician_id)
     return {"virtue_id": virtue_id, "event_type": req.event_type}
 
 
-async def delete_virtue(virtue_id: int, user_id: int) -> None:
+async def delete_virtue(virtue_id: int, user_id: int, org_id: int | None = None) -> None:
     """删除医德医风记录（软删除）。"""
+    existing = await db.fetchrow(sql.VIRTUE_EXIST_GET, virtue_id)
+    # P1-1D：归属校验（BOLA）
+    ensure_accessible(existing, "医德医风记录", org_id)
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "virtue")
-        result = await conn.execute(
-            "UPDATE t_admin_virtue SET is_deleted = 1 WHERE id = $1 AND is_deleted = 0",
-            virtue_id,
-        )
+        result = await conn.execute(sql.VIRTUE_SOFT_DELETE, virtue_id, org_id)
     if result == "UPDATE 0":
-        raise NotFoundError("记录不存在")
+        row = await db.fetchrow(sql.VIRTUE_ORG_GET, virtue_id)
+        raise_on_zero_update(row, "医德医风记录", org_id)
     logger.info("医德医风记录删除: id=%s operator=%s", virtue_id, user_id)

@@ -12,6 +12,7 @@ from ...core.dependencies import CurrentUserDep
 from ...core.exceptions import AuthError, success
 from ...database import db
 from ...redis_client import redis_client
+from ...sql import auth as auth_sql
 from ywjg_common.security import create_access_token, create_refresh_token, decode_token
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -59,14 +60,7 @@ async def refresh(req: RefreshRequest):
     if str(payload["sub"]) != user_id_stored or token_epoch != current_epoch:
         raise AuthError("刷新令牌已失效，请重新登录")
 
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.status, r.role_code
-        FROM `public`.`sys_user` u JOIN `public`.`sys_role` r ON u.role_id = r.id
-        WHERE u.id = $1 AND u.is_deleted = 0
-        """,
-        int(payload["sub"]),
-    )
+    row = await auth_sql.get_user_role_row(db, int(payload["sub"]))
     if row is None:
         raise AuthError("用户不存在")
     if row["status"] != 1:

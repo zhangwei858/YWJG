@@ -89,7 +89,10 @@
     <el-row :gutter="14" class="mt-md">
       <el-col :span="12">
         <el-card shadow="never" class="panel">
-          <template #header><span class="panel-title">考核周期趋势</span></template>
+          <template #header>
+            <span class="panel-title">考核周期趋势</span>
+            <el-tag type="warning" size="small" effect="plain" style="margin-left:8px">示例数据</el-tag>
+          </template>
           <ChartCard :option="trendOption" :height="220" :loading="!trendLoaded" title="" />
         </el-card>
       </el-col>

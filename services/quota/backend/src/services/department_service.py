@@ -72,6 +72,24 @@ async def update_department(
 ) -> DepartmentOut:
     if req.parent_id == dept_id:
         raise ValidationError("父科室不能是自己")
+    # P3：跨级环校验——沿新 parent 链上溯，不得回到自身（防 A→B→C→A 死环）
+    if req.parent_id:
+        parent = await db.fetchrow(sql.DEPARTMENT_GET, req.parent_id)
+        if not parent:
+            raise ValidationError("父科室不存在")
+        seen: set[int] = {dept_id}
+        cursor = parent
+        while cursor is not None:
+            current_id = cursor["id"]
+            if current_id in seen:
+                raise ValidationError("父科室链路形成环，禁止该层级调整")
+            seen.add(current_id)
+            next_parent_id = cursor.get("parent_id")
+            cursor = (
+                await db.fetchrow(sql.DEPARTMENT_GET, next_parent_id)
+                if next_parent_id
+                else None
+            )
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "department")
@@ -161,13 +179,29 @@ def _row_to_dept_out(row: Any) -> DepartmentOut:
 
 
 def _build_tree(items: list[dict]) -> list[dict]:
-    """扁平列表 → 树。"""
+    """扁平列表 → 树（P3：环检测防死循环）。
+
+    脏数据可能形成 parent 环（A→B→A）：沿环引用的节点不属于任何根，
+    用「可回溯到根」判定丢弃断链节点，避免树遍历方死循环/节点丢失不可见。
+    """
     by_id = {item["id"]: {**item, "children": [], "physician_count": 0} for item in items}
+
+    def _reaches_root(item: dict, visited: set[int]) -> bool:
+        """沿 parent 链上溯能否到达根节点（visited 断环）。"""
+        node_id = item["id"]
+        if node_id in visited:
+            return False
+        visited.add(node_id)
+        parent_id = item.get("parent_id")
+        if not parent_id or parent_id not in by_id:
+            return True
+        return _reaches_root(by_id[parent_id], visited)
+
     roots = []
     for item in items:
         node = by_id[item["id"]]
         parent_id = item.get("parent_id")
-        if parent_id and parent_id in by_id:
+        if parent_id and parent_id in by_id and _reaches_root(item, set()):
             by_id[parent_id]["children"].append(node)
         else:
             roots.append(node)

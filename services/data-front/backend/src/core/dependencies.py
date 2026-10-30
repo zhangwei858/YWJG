@@ -6,9 +6,12 @@ from typing import Annotated
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from ywjg_common.auth.blacklist import assert_jti_not_blacklisted
 from ywjg_common.security import decode_token
 
 from ..database import db
+from ..redis_client import redis_client
+from ..sql import auth as auth_sql
 from .exceptions import AuthError, PermissionError_
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -46,20 +49,12 @@ async def get_current_user(
         user_id = int(payload["sub"])
     except (KeyError, ValueError):
         raise AuthError("令牌无效")
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,
-               u.dept_id, u.org_id, r.role_code, r.role_name,
-               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms
-        FROM `public`.`sys_user` u
-        JOIN `public`.`sys_role` r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN `public`.`sys_role_permission` rp ON rp.role_id = r.id
-        LEFT JOIN `public`.`sys_permission` p ON rp.perm_id = p.id AND p.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0
-        GROUP BY u.id, r.id
-        """,
-        user_id,
-    )
+
+    # S1：登出黑名单消费（logout 写入 blacklist:{jti}，命中即 401；
+    # Redis 不可用时静默跳过，令牌仍有 exp 自然过期兜底）
+    await assert_jti_not_blacklisted(redis_client, AuthError, payload["jti"])
+
+    row = await auth_sql.get_current_user_row(db, user_id)
     if row is None:
         raise AuthError("用户不存在或已删除")
     if row["status"] != 1:

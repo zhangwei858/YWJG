@@ -2,7 +2,7 @@
   <div class="med-admin-page">
     <el-row :gutter="16" v-loading="loading">
       <!-- 统计卡片区 -->
-      <el-col :span="6" v-for="kpi in kpis" :key="kpi.label">
+      <el-col v-for="kpi in kpis" :key="kpi.label" :xs="24" :sm="12" :md="12" :lg="6">
         <el-card shadow="hover" class="stat-card">
           <div class="stat-card-inner">
             <div class="stat-icon" :style="{ background: kpi.bg }">
@@ -26,7 +26,7 @@
         </div>
       </template>
       <el-row :gutter="16">
-        <el-col :span="6" v-for="mod in flagship" :key="mod.id" style="margin-bottom:12px">
+        <el-col v-for="mod in flagship" :key="mod.id" :xs="24" :sm="12" :md="8" :lg="6" style="margin-bottom:12px">
           <el-card shadow="hover" class="module-card" hoverable @click="openModule(mod)">
             <div class="module-icon">{{ mod.module_index }}.</div>
             <div class="module-name">{{ mod.module_name }}</div>
@@ -48,7 +48,7 @@
         </div>
       </template>
       <el-row :gutter="16">
-        <el-col :span="6" v-for="mod in safety" :key="mod.id" style="margin-bottom:12px">
+        <el-col v-for="mod in safety" :key="mod.id" :xs="24" :sm="12" :md="8" :lg="6" style="margin-bottom:12px">
           <el-card shadow="hover" class="module-card" @click="openModule(mod)">
             <div class="module-icon" style="background:rgba(16,185,129,0.12);color:#10b981">{{ mod.module_index }}.</div>
             <div class="module-name">{{ mod.module_name }}</div>
@@ -171,6 +171,8 @@ onMounted(async () => {
   try {
     const res = await getMedAdminModules()
     modules.value = res
+  } catch {
+    // 请求类异常已由 request 拦截器统一弹出提示，此处静默避免双弹
   } finally {
     loading.value = false
   }

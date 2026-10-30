@@ -1,11 +1,14 @@
 """全局异常与统一响应。"""
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================================
@@ -107,6 +110,8 @@ def register_exception_handlers(app: FastAPI) -> None:
         from ..config import get_settings
 
         settings = get_settings()
+        # S2：兜底 500 必须留全栈日志（含 request_id），否则线上不可追溯
+        logger.exception("未处理异常: %s: %s", type(exc).__name__, exc)
         msg = str(exc) if settings.app_debug else "服务器内部错误"
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

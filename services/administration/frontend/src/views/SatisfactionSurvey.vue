@@ -263,27 +263,27 @@
     >
       <el-descriptions :column="2" border v-if="detail">
         <el-descriptions-item label="编号">{{ detail.survey_code }}</el-descriptions-item>
-        <el-descriptions-item label="类型">{{ (detail as any).survey_type_name || detail.survey_type }}</el-descriptions-item>
+        <el-descriptions-item label="类型">{{ detail.survey_type_name || detail.survey_type }}</el-descriptions-item>
         <el-descriptions-item label="标题" :span="2">{{ detail.survey_name }}</el-descriptions-item>
         <el-descriptions-item label="状态">
-          <el-tag :type="statusTag(detail.status)" size="small">{{ (detail as any).status_name || '' }}</el-tag>
+          <el-tag :type="statusTag(detail.status)" size="small">{{ detail.status_name || '' }}</el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="答卷数">{{ (detail as any).response_count ?? 0 }}</el-descriptions-item>
-        <el-descriptions-item label="开始日期">{{ (detail as any).start_date || '不限' }}</el-descriptions-item>
-        <el-descriptions-item label="结束日期">{{ (detail as any).end_date || '不限' }}</el-descriptions-item>
+        <el-descriptions-item label="答卷数">{{ detail.response_count ?? 0 }}</el-descriptions-item>
+        <el-descriptions-item label="开始日期">{{ detail.start_date || '不限' }}</el-descriptions-item>
+        <el-descriptions-item label="结束日期">{{ detail.end_date || '不限' }}</el-descriptions-item>
         <el-descriptions-item label="匿名提交">
-          <el-tag :type="(detail as any).anonymity === 1 ? 'info' : 'warning'" size="small">
-            {{ (detail as any).anonymity === 1 ? '匿名' : '实名' }}
+          <el-tag :type="detail.anonymity === 1 ? 'info' : 'warning'" size="small">
+            {{ detail.anonymity === 1 ? '匿名' : '实名' }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="创建人">{{ (detail as any).creator_name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="创建人">{{ detail.creator_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="描述" :span="2">
-          {{ (detail as any).description || '无' }}
+          {{ detail.description || '无' }}
         </el-descriptions-item>
       </el-descriptions>
       <div v-if="detail" class="mt-4">
         <div class="section-title">题目列表</div>
-        <el-table :data="(detail as any).question_json || []" stripe size="small">
+        <el-table :data="detail.question_json || []" stripe size="small">
           <el-table-column prop="question_text" label="题目" min-width="200" show-overflow-tooltip />
           <el-table-column label="类型" width="100">
             <template #default="{ row }">
@@ -310,7 +310,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
@@ -322,6 +322,7 @@ import {
   getSurveys,
   publishSurvey,
   type SurveyCreateData,
+  type SurveyDetail,
   type SurveyItem,
   type SurveyStatistics,
   type SurveyQuery,
@@ -432,7 +433,7 @@ async function onCreate() {
 
 // ─── 详情 ──────────────────────────────────────────────
 const detailVisible = ref(false)
-const detail = ref<any>(null)
+const detail = ref<SurveyDetail | null>(null)
 async function viewDetail(id: number) {
   detail.value = await getSurvey(id)
   detailVisible.value = true
@@ -455,8 +456,8 @@ async function viewStatistics(id: number) {
   statVisible.value = true
   try {
     statData.value = await getSurveyStatistics(id)
-    // 等 DOM 渲染完再初始化图表
-    await new Promise(r => setTimeout(r, 100))
+    // 等 DOM 渲染完再初始化图表（nextTick 替代 setTimeout 猜测式等待）
+    await nextTick()
     initPieCharts()
   } finally {
     statLoading.value = false

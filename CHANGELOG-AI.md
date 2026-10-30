@@ -8,6 +8,69 @@
 > - "未动声明"必填：明确写出本次**没有**触碰的范围，用于收尾自查是否越界
 > - 验证证据必须真实（命令 + 实际输出结论），禁止"应该没问题"式表述
 
+## 2026-10-30 02:10 | 功能+修复 | P1-2 宽视图物化落地 + 全部遗留收口（质量看板契约/科室字典/纠纷表隔离/部署脚本）
+- 原因：62k 病案实测宽视图实时全量重算成唯一性能瓶颈（medical-safety 全周期 45.6s、records/export 超 30s 触前端超时）；同时收口此前各轮明确记下的遗留项
+- 改动：
+  - services/bern-drg/db/migration/V8__materialize_mr_flat.sql（新增）：物化平表 drg.t_drg_mr_flat（67 列 = 两服务报表消费列并集：直通列 34 + medical_record_fact 投影 22 + 数值列 8 + all_dx_codes/all_oper_codes 诊断手术编码聚合 2 + 真实日期列 discharge_date/month_key）+ 索引（month/dept/discharge/dx 前缀）+ 存储过程 sp_refresh_mr_flat（事务内全量重建，视图口径逐字对齐）+ 首次物化；V1-V7 未动，文件头 USE drg 契约、无 DATABASE()
+  - services/bern-drg/src/consume/runners.py：drg_case_batch 批末自动 CALL 刷新（失败上抛标 failed——数据未刷新比旧数据危险）
+  - 读路径切换：bern sql/medical_analytics.py + sql/excel_reports.py、quota sql/medical_analytics.py 中 v_drg_mr_wide/medical_record_fact 全部改读 t_drg_mr_flat；月份过滤/日期守卫改真实列等值（month_key = $n）；医疗安全 46 指标由 40 列逐列 LIKE 展开（1840 次/行）改 all_dx_codes 元素级 REGEXP_LIKE（实测 MySQL 8 REGEXP 大小写敏感性随表达式排序规则漂移，显式 'i' 对齐 + 14 例边界矩阵验证）；单病种 JSON_TABLE 保持原匹配语义仅换表；v_drg_mr_wide/medical_record_fact 视图保留（其他消费方兼容）
+  - 跨库读登记：quota → drg.t_drg_mr_flat 进 schema_check ALLOWED_CROSS_READS + 约定文档 3.1
+  - services/bern-drg /quality 契约修复（真实功能缺陷：质量看板趋势图/科室排名恒空）：trends 返回包装形状（指标元信息 + points 月度聚合）、dept-summary 改各科室最近一期 + 全量契约字段 + 阈值判定，对齐 quota 同源契约；quality_service SQL 收敛新建 sql/quality.py；前端仅注释更新
+  - tools/seed_dept_dict_from_mr.py（新增）：从 t_drg_mr 提取 35 个出院科别入 t_drg_dept_dict（占位名=编码，真实名称待字典源接入 UPDATE），幂等，已执行（0→35，病案科室解析覆盖 62454/62454）
+  - services/administration：V7__complaint_org_id.sql（t_admin_complaint 补 org_id + idx + created_by 回填，USE admin 契约）；complaint_service/api 五端点套用 ownership 归属校验闭环；四处状态流转补乐观锁守卫（督导计划启停/督导记录整改提交/会诊完成/质控预警处理，affected==0 区分 404/403/409）
+  - start-prod.sh：JWT 密钥分发路径改 services/$svc/backend/secrets/（对齐 compose 挂载）+ chmod 644（非 root uid 10001 可读）
+  - 死代码：bern medical_analytics_service.get_single_diseases（零引用）、uaca 前端 api/institution.ts 删除
+- 验证：
+  - **数值一致性**：切换前后 42 组报表比对全部逐位一致（医师能力/医疗质量/医疗安全 51 字段/手术分析/单病种/quota records 100 行 16 字段/overview/guokao/P90/HQMS），REGEXP 语义 14 例边界矩阵逐例相等；V8 整文件重放幂等，flat=fact=62,454 逐列 0 差异
+  - **性能**：medical-safety 全周期 27.86s→0.73s（38×）/单月 1.89s→0.06s；records/export 40.3s→7.0s（5.8×，脱离超时区）；医疗质量 9.6×；quota records 首页 0.59s→0.01s；批末刷新实测 6.77s
+  - 门禁重跑：schema_check ERROR=0；pytest qa-tests/api 25/25；六前端 build 全绿；动态 API 实测 14/15 + RBAC 提权链独立复验 PASS（403 级别约束拦截）；e2e 76/76；线上报表数值复核（total_cases=62454、A07=5520、avg_los=6.36 与物化前一致，科室名已解析）
+  - administration V7 应用四重证据（历史表/列/索引/回填 5 行 org_id=1），纠纷列表 200
+- 未动：t_drg_mr 家族结构与写侧链路（ods→consume 不变）、v_drg_mr_wide/medical_record_fact 视图本体、db/migration 既有版本、前端业务逻辑（quality 仅注释）、start-dev.sh、env.conf、keyset 全量分页协议改造与按钮级前端权限（防御纵深低收益，维持文档化遗留）
+
+## 2026-10-29 15:40 | 重构 | S7 SQL 全量收敛 src/sql/ + S8 前端 as any 清零（审核遗留大重构批次）
+- 原因：深度审核报告系统性问题 S7（SQL 散落业务层，违反规范 §2.1）与 S8（前端 as any 类型擦除致 TS 失效），用户决策单独批次执行
+- 改动：
+  - S7（六服务，约 275 条语句/builder 收敛）：bern-drg（medical_analytics_service -319 行、excel_reports_service -221 行 → 新建 sql/medical_analytics.py 500 行 + sql/excel_reports.py 354 行）；administration（22 个 service 内联 SQL 697 行 → 18 行，新建/扩充 22 个 sql/ 模块）；quota（service 层 -1155 行 → sql/medical_analytics.py 1085 行 + record_qc/homepage_qc/accreditation/quality 四模块）；data-front（37 行 → 新增 imports/auth/sync/source_query 等模块，源库方言 keyset 分页 builder 化）；uaca-pre（63 行 → user/dict/config/audit/roles/auth 六模块）；cooperation-main（27 行 → dashboard/config/auth 模块）。动态条件统一 builder 函数化（月份过滤/排序白名单/org 守卫/P90 子查询/日期归一解析），SQL 文本逐字节等价
+  - S8（六前端 + 共享子模块）：as any 全清零——administration 36→0（新增 PageResult 与 30+ payload/响应 interface，SatisfactionSurvey 等 11 处视图类型收窄）、quota 14→0、bern-drg 12→0、data-front 15→0、uaca-pre 29→0、cooperation-main 5→0（共 111 处），shared auth/institution 子模块 api 类型化；共享 typedRequest 泛型本已可用，前端全部改显式泛型 `request.get<T>()`；cooperation 死模块 stores/api institution.ts 复核零引用后删除
+  - 门禁配套：qa-tests/schema_check.py 的 audit_log 例外登记路径随 S7 落位更新（services/auth_service.py → src/sql/auth.py）；qa-tests/api/test_get_endpoints.py 对两个重聚合端点（drg medical-safety、quota records/export）按 UI 实际调用补月份参数并注释原因
+- 验证：
+  - SQL 等价性机械验证：bern-drg 43/43（db 记录器快照 diff）、quota 75/75（fake-db 双版比对）、data-front 40/40、uaca-pre 8/8、cooperation-main 25/25（原拼接公式 vs 新模板逐字节对比）、administration AST 多重集比对零漂移——验证过程实际抓出并修正 16 处搬移笔误（含 2 个真实缺陷级：administration 13 处 LIMIT 丢 $ 号、uaca keyset TAIL 丢 $ 号）
+  - 全量门禁重跑：schema_check ERROR=0；pytest qa-tests/api 25/25；六前端 npm run build 全绿（vue-tsc 含内）；动态 API 实测 SSO 六服务/登出黑名单/跨库病案明细/报表出数/脱敏全过；RBAC 提权链 S7 收敛后复验 PASS（403 级别约束拦截）；e2e 76/76
+  - 性能实证（遗留记录）：62k 病案数据量下 drg medical-safety 全周期 45.6s / 单月 26.9s、quota records/export 全周期超 30s——宽视图派生表全量重算（审核 P1-2 物化遗留项）的量化证据，前端 axios 30s 超时在大数据量下会触顶
+- 未动：db/migration（零改动）、各服务对外行为（函数签名/异常/日志/权限校验零变化）、start-dev.sh/start-prod.sh、env.conf、P1-2 宽视图物化（保持遗留，本批次只做等价搬移不优化 SQL）
+
+## 2026-10-29 12:30 | 修复 | 测试数据导入 + 实际数据动态验证（新增修复 4 组 + 数据链路端到端打通）
+- 原因：用户决策"修复完成后导入测试数据，继续实际数据测试"；动态测试暴露静态审核未覆盖的运行期缺陷
+- 改动：
+  - tools/import_test_data.py（新增）：测试数据用/ 11 个月度 xlsx → datafront.ods_ba 导入工具；标准字段经「字段映射说明」桥接 ods 源列（82 列/月）；uniq/relation 键按 ods 契约生成（月前缀+病案号-住院次数）；UPSERT 语义对齐 data-front 同步器（同就诊多版本后写覆盖，/撤回重传场景）
+  - services/bern-drg/src/sql/consume.py：① replace_mr_row 的 INSERT 占位符改 $1 起编（原 $3 起编沿用 DELETE 编号——两语句各自独立，动态实测暴露 BindingError $77 越界）；② MR_COLUMN_MAP 二批映射补齐 35 列（医师编码组/护理天数/质控/31日再住院计划等，落实"完整映射后续补齐"承诺；出院诊断/手术/费用属子表专用接口，本批 ods 视图不含）
+  - services/bern-drg + services/quota medical_analytics/excel_reports：日期格式假设归一 15 处——STR_TO_DATE '%Y/%m/%d' 硬编码改为 REPLACE+SUBSTRING_INDEX 双格式兼容（'YYYY/MM/DD' 与 'YYYY-MM-DD[ HH:MM:SS]'），守卫 regexp 放宽为 '^[0-9]{4}[/-]...'（实测 ISO 数据下全部报表 0 行的根因之一）
+  - services/bern-drg/db/migration/V7__normalize_medical_record_fact_date.sql（新增）：medical_record_fact 视图重建——V1 基线视图内部 WHERE/解析仍为斜杠格式导致视图恒 0 行（quota/bern-drg 全部病案报表空转的另一半根因）；守卫+解析归一，其余列定义与基线一致，文件头 USE `drg`（迁移会话无默认库契约）、剥离环境相关 DEFINER
+  - services/quota/db/migration/V5__acc_score_unique.sql：守卫 DATABASE() 改硬编码 'quota' + 多表 DELETE 别名写法改单表 DELETE+派生表（迁移会话无默认库，别名解析依赖默认库报 1046）；V6__patient_name_widen_retry.sql（新增）：患者姓名扩列重做（V4 因同款 DATABASE() 陷阱已登记未生效，校验和锁定不可改，V6 重做并备案根因）
+- 验证：
+  - 数据链路：ods_ba 62,454 行（64,772 原始行，~2.3k 同就诊多版本 UPSERT 收敛）；drg_case_batch 三轮跑批 t_drg_mr 62,454 行、distinct(病案号,住院次数)=62,454、重复=0（P0-A 幂等修复实证）；drg_dict_batch 不再报 record_id 错误（P0-B 实证）；medical_record_fact 62,454 行 14 个月
+  - 回归门禁：pytest qa-tests/api 25/25；packages/shared-python pytest 57/57；动态 API 实测 15 项 14 过（SSO 六服务全通、登出黑名单吊销生效、quota 跨库病案明细 total=6176、医师能力报表 35 科室出数、患者脱敏出口正常、自助改密免管理权限）
+  - RBAC 提权链端到端复现：admin 创建 level 50 角色+授予 system:user:manage+探针用户 → 探针把他人 role_id 改为 admin(2) → 403「无权授予角色【系统管理员】：只能授予级别低于自身角色的角色」（审核 P0-C 攻击路径实证关闭）
+  - e2e：qa-tests/e2e/run_e2e.py 76/76 页通过（console=0、5xx=0、无空白页，含 SSO 链路与门户卡片跳转）
+- 未动：start-dev.sh/start-prod.sh、env.conf 本体、既有迁移基线（V1-V6 已登记版本零改动，仅新增 bern-drg V7）、报表科室字典（t_drg_dept_dict 无数据源，报表按"未知科室(编码)"兜底展示，属数据治理项）、费用/诊断/手术子表（ods 本批接口视图不含，等 CMS_V_ZD/SS/FY 接入）
+
+## 2026-10-29 02:15 | 修复 | 六服务深度代码审核修复落地（130+ 项：全局 P0×7 + 服务级 P0/P1/P2 + 系统性 S1-S6 + 容器合规）
+- 原因：2026-10-28 全服务深度代码审核（qa-tests/reports/06-code-review-2026-10-28.md）确认 7 个全局 P0（数据正确性/越权面）与系统性问题 S1-S6，用户决策"接受所有建议，逐条修复"
+- 改动：
+  - services/bern-drg：跑批删除键错位（组织机构代码误当病案号）改按 病案号+住院次数 幂等替换 + V4 去重迁移；V5 放宽 t_drg_main.record_id；水位游标改 (synced_at,_id) 元组；medical_analytics_service 死代码清理 ~1600 行；month_key 过滤/归组源改 t_drg_main/患者脱敏/AVG COALESCE/分页上限/POST quality data 等 22 项
+  - services/data-front：增量同步 OFFSET 分页改 keyset（防源库并发写入静默漏数）；V3 种子标识符统一小写；试跑支持 * 列；文件导入前后端契约对齐；Redis 锁 Lua 原子释放+心跳续期；PUT views 局部更新等 22 项
+  - services/uaca-pre：RBAC 提权链关闭（角色级别约束+全局账号 admin 门槛）；V5 软删唯一索引修复（deleted_at 方案）+ 409 映射；refresh 原子消费；自助改密去权限门槛+前端改密弹窗；登录防枚举恒时+IP 限流等 20 项
+  - services/administration/backend：机构隔离闭环（写落 org_id/列表过滤/按 ID 归属校验，V6 补 mdt org_id 与纠纷编号序列）；通知已阅计数反转修复；纠纷 status 双列 500 修复；并发审批乐观锁；500 兜底日志；Excel 导入防护/导出公式清洗；纠纷敏感字段接通 AES 加密等 32 项
+  - services/administration/frontend：24 处 router.push 改命名路由（修 15 页面二级导航 404）；onMounted 补 catch；TrainingScores 图表 resize+分桶对齐；删 12 个死文件；console 清零；响应式断点补强
+  - services/quota：患者姓名 AES-256-GCM 加密落库+出口脱敏（V4 扩列+存量加密脚本 backend/tools/encrypt_existing_patient_names.py）；V5 评分表唯一键+去重；手术级别/异常告警过滤下推 SQL；绩效考核模拟数据门控+标记；死代码清理；时区 today_cn()；Redis 锁原子化等 30 项
+  - services/cooperation-main/frontend：Portal 登出广播 SSO_LOGOUT+旧 token 重发兜底移除+interval 统一清理；扫码假登录 tab 移除；7 个死组件删除
+  - packages/shared-python/ywjg_common：新增 auth/blacklist.py（登出黑名单消费点，6 服务接入）；middleware/request_id.py（X-Request-ID 链路追踪+日志注入，6 服务接入）；config.validate_security_prerequisites()（生产 fail-fast：密钥 32 字节/Redis 强制/私钥可读）；共享包 pytest 44→57
+  - packages/shared/src/request：请求统一生成/透传 X-Request-ID
+  - 容器：12 个 Dockerfile 两阶段+非 root+TZ+HEALTHCHECK+LABEL；7 个 docker-compose secrets 路径修正（./backend/secrets）+healthcheck+资源限制+去 version；6 个 requirements 头注释修正+框架类 == 锁定（版本取自 services/.venv 实测）
+  - qa-tests/schema_check.py：新增 CONTRACT_WRITES 跨域写契约白名单机制；docs/数据库Schema所有权与变更约定.md 新增 3.2a 登记 bern-drg→quota.t_quota_qc_data 质量看板录入契约
+- 验证：qa-tests/schema_check.py ERROR=0（KNOWN=6 含 1 条新登记契约）；6 服务 compileall 零错误+import 冒烟通过；packages/shared-python pytest 57/57；npm run build 6 前端全绿（vue-tsc --noEmit 含内）
+- 未动：start-dev.sh/start-prod.sh、env.conf 本体（仓内 documented decision，口令出库待部署流程决策）、各服务 db/migration 既有基线（校验和锁定，仅新增 V 文件）、市场调研/资料库/部署规范目录、外部对接文档、web/index.html
+
 ## 条目模板
 
 ```markdown

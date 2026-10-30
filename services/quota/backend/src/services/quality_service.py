@@ -1,6 +1,7 @@
 """质量分析服务：指标定义、指标数据、趋势分析、科室汇总。
 
 设计稿第5轮 §三 质量分析 API。
+SQL 集中在 sql/quality（S7 起），本模块只做编排与状态评估。
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ from ..schemas.quality_dashboard import (
     QualityIndicatorQuery,
     QualityTrendQuery,
 )
+from ..sql import quality as sql
+from ..utils.tz import today_cn
 
 logger = logging.getLogger(__name__)
 
@@ -31,56 +34,25 @@ CATEGORY_MAP = {
 
 async def list_indicators(req: QualityIndicatorQuery) -> list[dict]:
     """质量指标列表。"""
-    where = "WHERE is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-    if req.category:
-        where += f" AND category = ${idx}"; args.append(req.category); idx += 1
-    if req.is_active is not None:
-        where += f" AND is_active = ${idx}"; args.append(req.is_active); idx += 1
+    where, args = sql.indicator_where(req.category, req.is_active)
 
     rows = await db.fetch(
-        f"""
-        SELECT id, indicator_code, indicator_name, category, formula, data_source,
-               target_value, threshold_low, threshold_high, unit, refresh_cycle,
-               is_active, created_at, updated_at
-        FROM t_quota_qc_ind
-        {where}
-        -- t_quota_qc_ind 无 sort_order 列，按编码稳定排序
-        ORDER BY category, indicator_code, id
-        """,
+        sql.indicator_list_sql(where),
         *args,
     )
     return [_format_indicator(r) for r in rows]
 
 
 async def list_quality_data(req: QualityDataQuery) -> list[dict]:
-    """指标数据查询。"""
-    where = "WHERE qd.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-    if req.indicator_code:
-        where += f" AND qd.indicator_code = ${idx}"; args.append(req.indicator_code); idx += 1
-    if req.dept_id:
-        where += f" AND qd.dept_id = ${idx}"; args.append(req.dept_id); idx += 1
-    if req.start_date:
-        where += f" AND qd.period_start >= ${idx}"; args.append(req.start_date); idx += 1
-    if req.end_date:
-        where += f" AND qd.period_end <= ${idx}"; args.append(req.end_date); idx += 1
+    """指标数据查询（P2-7：分页 LIMIT，默认 20 条/页、上限 100；响应保持数组形状）。"""
+    where, args, idx = sql.data_where(req.indicator_code, req.dept_id, req.start_date, req.end_date)
 
+    offset = (req.page - 1) * req.page_size
     rows = await db.fetch(
-        f"""
-        SELECT qd.id, qd.indicator_code, qd.dept_id, qd.period_start, qd.period_end,
-               qd.value, qd.unit, qd.source_note, qd.created_at,
-               qi.indicator_name, qi.category, qi.target_value, qi.threshold_low, qi.threshold_high,
-               d.dept_name
-        FROM t_quota_qc_data qd
-        LEFT JOIN t_quota_qc_ind qi ON qd.indicator_code = qi.indicator_code
-        LEFT JOIN `public`.`department` d ON qd.dept_id = d.id
-        {where}
-        ORDER BY qd.period_start DESC, qd.indicator_code
-        """,
+        sql.data_list_sql(where, idx),
         *args,
+        req.page_size,
+        offset,
     )
     return [
         {
@@ -110,21 +82,13 @@ async def create_quality_data(req: QualityDataCreate, user_id: int) -> dict:
     if req.period_end < req.period_start:
         raise ValidationError("结束日期不能早于开始日期")
     # 验证指标存在
-    indicator = await db.fetchrow(
-        "SELECT indicator_code, unit FROM t_quota_qc_ind WHERE indicator_code = $1 AND is_deleted = 0",
-        req.indicator_code,
-    )
+    indicator = await db.fetchrow(sql.QUALITY_INDICATOR_CODE_UNIT, req.indicator_code)
     if not indicator:
         raise NotFoundError(f"指标 {req.indicator_code} 不存在")
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_quota_qc_data")
         new_id = await conn.insert(
-            """
-            INSERT INTO t_quota_qc_data (indicator_code, dept_id, period_start, period_end, value, unit, source_note, created_by)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON DUPLICATE KEY UPDATE value = VALUES(value), unit = VALUES(unit), source_note = VALUES(source_note),
-                          updated_at = NOW(), id = LAST_INSERT_ID(id)
-            """,
+            sql.QUALITY_DATA_UPSERT,
             req.indicator_code, req.dept_id if req.dept_id is not None else 0,
             req.period_start, req.period_end,
             req.value, req.unit or indicator["unit"], req.source_note, user_id,
@@ -132,7 +96,7 @@ async def create_quality_data(req: QualityDataCreate, user_id: int) -> dict:
     logger.info("质量数据录入: id=%s code=%s value=%s", new_id, req.indicator_code, req.value)
     # 同步刷新物化视图
     try:
-        await db.execute("CALL public.sp_refresh_mv_quality_trend_monthly()")
+        await db.execute(sql.QUALITY_REFRESH_MV_TREND)
     except Exception as e:
         logger.warning("物化视图刷新失败（不影响主流程）: %s", e)
     return {"data_id": new_id, "indicator_code": req.indicator_code}
@@ -144,23 +108,12 @@ async def get_trends(req: QualityTrendQuery) -> dict:
         # 无指标过滤时返回空趋势
         return {"indicator_code": None, "indicator_name": "全部指标", "unit": "", "target_value": None, "threshold_low": None, "threshold_high": None, "points": []}
     # 先校验指标存在
-    indicator = await db.fetchrow(
-        "SELECT indicator_code, indicator_name, unit, target_value, threshold_low, threshold_high "
-        "FROM t_quota_qc_ind WHERE indicator_code = $1 AND is_deleted = 0",
-        req.indicator_code,
-    )
+    indicator = await db.fetchrow(sql.QUALITY_INDICATOR_META, req.indicator_code)
     if not indicator:
         raise NotFoundError(f"指标 {req.indicator_code} 不存在")
 
     rows = await db.fetch(
-        """
-        SELECT indicator_code, dept_id, month, avg_value, max_value, min_value
-        FROM `public`.`mv_quality_trend_monthly`
-        WHERE indicator_code = $1
-            AND dept_id = COALESCE($2, 0)
-            AND month >= $3
-        ORDER BY month ASC
-        """,
+        sql.QUALITY_TREND_MONTHLY,
         req.indicator_code, req.dept_id, _month_cutoff(req.months),
     )
     return {
@@ -184,31 +137,10 @@ async def get_trends(req: QualityTrendQuery) -> dict:
 
 async def get_dept_summary(req: QualityDeptSummaryQuery) -> dict:
     """科室质量汇总：各科室最近一期指标值对比。"""
-    where = "WHERE qd.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-    if req.indicator_code:
-        where += f" AND qd.indicator_code = ${idx}"; args.append(req.indicator_code); idx += 1
-    if req.dept_id:
-        where += f" AND qd.dept_id = ${idx}"; args.append(req.dept_id); idx += 1
+    where, args = sql.dept_summary_where(req.indicator_code, req.dept_id)
 
     rows = await db.fetch(
-        f"""
-        WITH ranked AS (
-            SELECT qd.indicator_code, qd.dept_id, qd.period_start, qd.period_end,
-                   qd.value, qd.unit,
-                   qi.indicator_name, qi.category, qi.target_value,
-                   qi.threshold_low, qi.threshold_high,
-                   d.dept_name,
-                   ROW_NUMBER() OVER (PARTITION BY qd.indicator_code, qd.dept_id ORDER BY qd.period_start DESC) rn
-            FROM t_quota_qc_data qd
-            LEFT JOIN t_quota_qc_ind qi ON qd.indicator_code = qi.indicator_code
-            LEFT JOIN `public`.`department` d ON qd.dept_id = d.id
-            {where}
-        )
-        SELECT * FROM ranked WHERE rn = 1
-        ORDER BY category, indicator_code, (dept_name IS NOT NULL), dept_name
-        """,
+        sql.dept_summary_sql(where),
         *args,
     )
     items = [
@@ -234,8 +166,12 @@ async def get_dept_summary(req: QualityDeptSummaryQuery) -> dict:
 
 
 def _month_cutoff(months: int) -> date:
-    """N个月前的月初日期（替代 PG 的 DATE_TRUNC + INTERVAL）。"""
-    today = date.today()
+    """N个月前的月初日期（替代 PG 的 DATE_TRUNC + INTERVAL）。
+
+    P2-3：改用中国时区（UTC+8）取当前日期，容器 UTC 时北京时间 0-8 点
+    不再错切到上一月。
+    """
+    today = today_cn()
     y, m = today.year, today.month - months
     while m <= 0:
         m += 12

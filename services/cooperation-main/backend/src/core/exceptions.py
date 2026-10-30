@@ -113,8 +113,8 @@ def register_exception_handlers(app: FastAPI) -> None:
         # CM-022: 生产环境禁止 APP_DEBUG 透传内部异常/SQL 细节
         debug_effective = settings.app_debug and settings.app_env != "production"
         msg = str(exc) if debug_effective else "服务器内部错误"
-        # 单行记录避免日志出现大段 Traceback 文本（详细栈由 uvicorn/error 日志决定）
-        logger.error("未处理异常 %s: %s", type(exc).__name__, exc)
+        # S2：兜底 500 必须留全栈日志（含 request_id），否则线上不可追溯
+        logger.exception("未处理异常 %s: %s", type(exc).__name__, exc)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"code": 500, "message": msg, "data": None},

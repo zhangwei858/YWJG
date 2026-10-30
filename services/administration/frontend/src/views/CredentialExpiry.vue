@@ -3,14 +3,14 @@
     <div class="flex-between mb-md">
       <h2>资质到期预警</h2>
       <div class="flex gap-sm">
-        <el-button :icon="Back" @click="$router.push('/credentials')">返回列表</el-button>
+        <el-button :icon="Back" @click="$router.push({ name: 'CredentialList' })">返回列表</el-button>
         <el-button :icon="Refresh" @click="loadData">刷新</el-button>
       </div>
     </div>
 
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="mb-lg">
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover">
           <div class="stat-card">
             <div class="stat-label">已过期</div>
@@ -18,7 +18,7 @@
           </div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover">
           <div class="stat-card">
             <div class="stat-label">紧急预警（7天内）</div>
@@ -26,7 +26,7 @@
           </div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover">
           <div class="stat-card">
             <div class="stat-label">警告预警（30天内）</div>
@@ -34,7 +34,7 @@
           </div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover">
           <div class="stat-card">
             <div class="stat-label">提醒预警（90天内）</div>
@@ -148,8 +148,12 @@ function alertTagType(level: number): '' | 'success' | 'warning' | 'info' | 'dan
 }
 
 onMounted(async () => {
-  credentialTypes.value = await listCredentialTypes()
-  loadData()
+  try {
+    credentialTypes.value = await listCredentialTypes()
+    await loadData()
+  } catch {
+    // 请求类异常已由 request 拦截器统一弹出提示，此处静默避免双弹
+  }
 })
 </script>
 

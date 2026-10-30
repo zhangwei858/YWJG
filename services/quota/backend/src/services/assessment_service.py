@@ -25,14 +25,7 @@ async def get_overview() -> dict[str, Any]:
     dimensions = [dict(r) for r in dim_rows] if dim_rows else []
 
     # 排名
-    rank_row = await db.fetchrow("""
-        SELECT
-            ROUND(AVG(rank_national), 0) AS avg_national_rank,
-            ROUND(AVG(rank_province), 0) AS avg_province_rank,
-            COUNT(CASE WHEN rank_national > 0 AND rank_national <= 500 THEN 1 END) AS top500,
-            COUNT(CASE WHEN rank_province > 0 AND rank_province <= 20 THEN 1 END) AS top20_province
-        FROM t_quota_ph_score
-    """)
+    rank_row = await db.fetchrow(sql.ASSESSMENT_RANK_SUMMARY)
     rank_info = dict(rank_row) if rank_row else {}
 
     return {
@@ -106,8 +99,10 @@ async def get_indicator(indicator_id: int) -> dict[str, Any] | None:
             "data_source": None, "remark": None,
         })
 
-    # 模拟历史趋势
+    # 模拟历史趋势（P1-4：无真实历史数据源，当前为按当前分推演的示例值，
+    # is_simulated=True 显式标记，前端据此展示「示例数据」标签）
     base_score = indicator.get("score") or 80
+    indicator["is_simulated"] = True
     indicator["history"] = [
         {"period": "2024年下半年", "value": round((base_score - 5) * 10) / 10, "rank": (indicator.get("rank_national") or 1000) + 200},
         {"period": "2025年上半年", "value": round((base_score - 3) * 10) / 10, "rank": (indicator.get("rank_national") or 1000) + 120},

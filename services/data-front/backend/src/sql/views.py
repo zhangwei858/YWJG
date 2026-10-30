@@ -47,6 +47,29 @@ async def update_view(db, *, view_id, source_conn_id, source_object, sync_mode,
     )
 
 
+# PUT 局部更新允许的列（P2-1：白名单决定可 SET 集合，列名不进用户输入）
+_VIEW_SET_COLUMNS = ("source_conn_id", "source_object", "sync_mode", "uniq_field",
+                     "relation_field", "watermark_field", "status", "remark")
+
+
+async def update_view_fields(db, *, view_id: int, fields: dict) -> str:
+    """按传入字段局部更新 df_view_def（P2-1：修复 PUT 全量覆盖——漏传即清库）。
+
+    fields 仅包含请求显式传入的字段（pydantic model_fields_set 过滤）：
+    - 未传 → 不更新（保留库中原值）
+    - 显式传 null → 清空（仅 uniq/relation/watermark/remark/source_conn_id 等可空列）
+    列名走固定白名单拼接，值全部 $n 绑定。
+    """
+    keys = [k for k in _VIEW_SET_COLUMNS if k in fields]
+    if not keys:
+        return "UPDATE 0"
+    sets = ", ".join(f"{k}=${i + 2}" for i, k in enumerate(keys))
+    return await db.execute(
+        f"UPDATE datafront.df_view_def SET {sets}, updated_at=now() WHERE id=$1",
+        view_id, *(fields[k] for k in keys),
+    )
+
+
 # ---------- df_field_map ----------
 
 async def list_field_maps(db, view_def_id: int):
@@ -108,4 +131,16 @@ async def set_watermark(db, *, view_def_id, value, batch_id):
         watermark_value=VALUES(watermark_value), watermark_at=now(), last_batch_id=VALUES(last_batch_id)
         """,
         view_def_id, value, batch_id,
+    )
+
+
+# ---------- S7 收敛自 api/v1/views.py ----------
+
+async def insert_ddl_history(db, *, view_id, target_table, ddl):
+    return await db.execute(
+        """
+        INSERT INTO datafront.df_ddl_history (view_def_id, target_table, ddl_content, status)
+        VALUES ($1, $2, $3, 'generated')
+        """,
+        view_id, target_table, ddl,
     )

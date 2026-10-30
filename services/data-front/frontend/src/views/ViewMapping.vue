@@ -228,7 +228,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   getView, updateView, discoverFields, replaceViewFields, previewRun, generateDdl,
-  type ViewDetail, type FieldMap,
+  type ViewDetail, type FieldMap, type PreviewRunResult,
 } from '@/api/views'
 import { listConnections, type SourceConnection } from '@/api/connections'
 import { useAuthStore } from '@/stores/auth'
@@ -261,7 +261,7 @@ const previewing = ref(false)
 const generating = ref(false)
 
 const previewVisible = ref(false)
-const previewData = ref<any>(null)
+const previewData = ref<PreviewRunResult | null>(null)
 const previewCols = computed<string[]>(() => {
   const rows = previewData.value?.rows || []
   return rows.length ? Object.keys(rows[0]) : []
@@ -273,8 +273,8 @@ const ddlText = ref('')
 async function load() {
   loading.value = true
   try {
-    connections.value = (await listConnections()) as any
-    detail.value = (await getView(viewId)) as any
+    connections.value = await listConnections()
+    detail.value = await getView(viewId)
     const v = detail.value!.view
     Object.assign(baseForm, {
       source_conn_id: v.source_conn_id ?? null,
@@ -315,7 +315,7 @@ async function saveBase() {
 async function onDiscover() {
   discovering.value = true
   try {
-    const res: any = await discoverFields(viewId)
+    const res = await discoverFields(viewId)
     ElMessage.success(res.message || `已生成 ${res.mapped} 列映射`)
     await load()
   } finally {
@@ -350,7 +350,7 @@ async function saveFields() {
 async function onPreviewRun() {
   previewing.value = true
   try {
-    previewData.value = (await previewRun(viewId, 100)) as any
+    previewData.value = await previewRun(viewId, 100)
     previewVisible.value = true
   } finally {
     previewing.value = false
@@ -360,7 +360,7 @@ async function onPreviewRun() {
 async function onGenerateDdl() {
   generating.value = true
   try {
-    const res: any = await generateDdl(viewId)
+    const res = await generateDdl(viewId)
     ddlText.value = res.ddl
     ddlVisible.value = true
   } finally {

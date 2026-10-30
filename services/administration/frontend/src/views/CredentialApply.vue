@@ -3,8 +3,8 @@
     <div class="flex-between mb-md">
       <h2>资质申请台</h2>
       <div class="flex gap-sm">
-        <el-button :icon="Back" @click="$router.push('/credentials')">返回列表</el-button>
-        <el-button :icon="Document" @click="$router.push('/credentials')">我的申请</el-button>
+        <el-button :icon="Back" @click="$router.push({ name: 'CredentialList' })">返回列表</el-button>
+        <el-button :icon="Document" @click="$router.push({ name: 'CredentialList' })">我的申请</el-button>
       </div>
     </div>
 
@@ -165,7 +165,7 @@
       </el-result>
       <template #footer>
         <el-button @click="successVisible = false">继续申请</el-button>
-        <el-button type="primary" @click="$router.push('/credentials')">返回列表</el-button>
+        <el-button type="primary" @click="$router.push({ name: 'CredentialList' })">返回列表</el-button>
       </template>
     </el-dialog>
   </div>
@@ -277,8 +277,12 @@ async function handleSubmit() {
 }
 
 onMounted(async () => {
-  credentialTypes.value = await listCredentialTypes()
-  searchPhysicians()
+  try {
+    credentialTypes.value = await listCredentialTypes()
+    await searchPhysicians()
+  } catch {
+    // 请求类异常已由 request 拦截器统一弹出提示，此处静默避免双弹
+  }
 })
 </script>
 

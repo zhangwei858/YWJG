@@ -156,3 +156,64 @@ def get_settings() -> Settings:
     if _settings is None:
         _settings = Settings()
     return _settings
+
+
+def validate_security_prerequisites(settings: Optional[Settings] = None) -> None:
+    """启动期安全前置条件校验（fail-fast，审核 S4；各服务 main.py lifespan 迁移执行前调用）。
+
+    production 环境任一前置不满足即 RuntimeError 拒绝启动（宁可不起，不带病运行）：
+    - ENCRYPTION_KEY 非 32 字节（UTF-8）——PII 字段 AES-256-GCM 加密形同虚设或不可解密；
+    - REDIS_ENABLED=false——多实例/多 worker 下 refresh 白名单与登出黑名单跨进程不一致，
+      令牌吊销语义失效（规范 §0.2 注）；
+    - JWT 私钥/公钥不可读——避免首个登录请求才炸。
+
+    development 环境仅 warning 不阻断（本地调试允许降级运行）。
+
+    Args:
+        settings: 待校验的配置单例，缺省取 get_settings()。
+
+    Raises:
+        RuntimeError: production 环境安全前置条件不满足。
+    """
+    s = settings or get_settings()
+    is_production = s.app_env == "production"
+
+    def _fail_or_warn(message: str) -> None:
+        if is_production:
+            raise RuntimeError(message)
+        logger.warning("[S4 fail-fast 跳过] %s（当前为 development，仅告警不阻断）", message)
+
+    # 1. ENCRYPTION_KEY 必须恰好 32 字节（UTF-8 字节计，与 aes_key_bytes 口径一致）
+    key_len = len((s.encryption_key or "").encode("utf-8"))
+    if key_len != 32:
+        _fail_or_warn(
+            f"ENCRYPTION_KEY 必须恰好 32 字节（当前 {key_len} 字节）。"
+            "修复方式：openssl rand -base64 32 生成随机密钥填入 env.conf 的 ENCRYPTION_KEY"
+            "（生产多实例必须一致，否则相互不可解密）；存量密文需制定 key_version 轮换方案"
+        )
+
+    # 2. production 必须启用 Redis（refresh 白名单/登出黑名单的跨进程语义）
+    if not s.redis_enabled:
+        _fail_or_warn(
+            "production 环境必须 REDIS_ENABLED=true：关闭后 refresh token 白名单与登出黑名单"
+            "降级为同机文件存储，多实例/多 worker 下令牌吊销语义失效（规范 §0.2 注）。"
+            "修复方式：env.conf 置 REDIS_ENABLED=true 并确认 REDIS_HOST/REDIS_PASSWORD"
+        )
+
+    # 3. JWT 私钥/公钥可读性预检（避免首个登录请求才报错）
+    try:
+        _ = s.jwt_signing_key
+        _ = s.jwt_verify_key
+    except OSError as exc:
+        if is_production:
+            raise RuntimeError(
+                f"JWT 密钥不可读，服务拒绝启动：{exc}。"
+                "修复方式：确认 JWT_PRIVATE_KEY_PATH / JWT_PUBLIC_KEY_PATH 指向挂载到"
+                " /app/secrets/ 的密钥文件（docker-compose volumes）且文件权限可读"
+            ) from exc
+        logger.warning(
+            "[S4 fail-fast 跳过] JWT 密钥不可读：%s（当前为 development，仅告警不阻断）", exc
+        )
+    if not is_production:
+        return
+    logger.info("[S4] 安全前置条件校验通过（production）")

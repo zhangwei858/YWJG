@@ -26,7 +26,7 @@ class ConnectionIn(BaseModel):
     service_name: str = Field(min_length=1, max_length=255)
     username: str = Field(min_length=1, max_length=128)
     password: str | None = None  # 更新时留空=不改密码
-    status: int = 1
+    status: int = Field(default=1, ge=0, le=1)  # P3-3：启停状态限定 0/1
 
 
 def _validate(c: ConnectionIn) -> None:

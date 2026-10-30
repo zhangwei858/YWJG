@@ -11,6 +11,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ..core.exceptions import AuthError, PermissionError_
 from ..core.security import decode_token
 from ..database import db
+from ..redis_client import redis_client
+from ywjg_common.auth.blacklist import assert_jti_not_blacklisted
 
 logger = logging.getLogger(__name__)
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -44,7 +46,17 @@ async def get_current_user(
         raise AuthError("令牌无效")
     if payload.get("type") != "access":
         raise AuthError("令牌类型错误")
-    user_id = int(payload["sub"])
+
+    # sub 声明防护：非整数 sub 一律按无效令牌处理（避免 500）
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise AuthError("令牌无效")
+
+    # S1：登出黑名单消费（logout 写入 blacklist:{jti}，命中即 401；
+    # Redis 不可用时静默跳过，令牌仍有 exp 自然过期兜底）
+    await assert_jti_not_blacklisted(redis_client, AuthError, payload["jti"])
+
     row = await db.fetchrow(
         """
         SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,

@@ -1,10 +1,11 @@
 # data-front 后端依赖（数据接入服务：源库拉取 + 跑批调度中心）
 # 源库驱动：Oracle(oracledb thin) + SQL Server(pymssql)
+# S6：版本锁定以 services/.venv 实际安装版本为准（pip freeze 回填）
 
 # Web 框架
-fastapi>=0.115.6
-uvicorn[standard]>=0.34.0
-python-multipart>=0.0.20
+fastapi==0.115.6
+uvicorn[standard]==0.52.0
+python-multipart==0.0.32
 
 # 数据库
 aiomysql==0.3.2
@@ -16,21 +17,21 @@ PyJWT==2.10.1
 cryptography==44.0.0
 
 # 数据校验
-pydantic>=2.11.0
-pydantic-settings>=2.7.1
+pydantic==2.13.4
+pydantic-settings==2.14.2
 
 # Redis（多实例部署必开：调度分布式锁）
 redis==5.2.1
 
 # 调度器
-APScheduler>=3.10,<4
+APScheduler==3.11.3
 
 # 源库驱动（HIS/第三方中间库）
-oracledb>=2.4
-pymssql>=2.3
+oracledb==4.0.2
+pymssql==2.3.13
 
 # 绩效回传文件解析
-openpyxl>=3.1
+openpyxl==3.1.5
 
 # 后端共享包（monorepo 本地包：本地/CI/Docker 先执行 pip install packages/shared-python，此处仅锁版本）
 ywjg-common==0.1.0

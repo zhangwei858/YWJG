@@ -23,6 +23,13 @@ _scheduler: AsyncIOScheduler | None = None
 _mem_locks: dict[str, tuple[str, float]] = {}
 _running: set[str] = set()
 
+# P2-8：原子释放——值等于本 token 才删（原 GET→比较→DEL 两步存在误删他人锁的竞态，
+# 对齐 data-front 修复模式：Lua compare-and-delete）
+_RELEASE_LUA = (
+    "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+    "return redis.call('DEL', KEYS[1]) else return 0 end"
+)
+
 
 def _parse_cron(expr: str) -> dict:
     parts = expr.split()
@@ -48,9 +55,8 @@ async def _try_lock(key: str, ttl: int = 3600) -> str | None:
 
 async def _release(key: str, token: str) -> None:
     try:
-        cur = await redis_client.client.get(key)
-        if cur == token:
-            await redis_client.client.delete(key)
+        # Lua compare-and-delete：仅当锁值仍为本 token 时删除，不误删他人锁
+        await redis_client.client.eval(_RELEASE_LUA, 1, key, token)
     except RuntimeError:
         cur = _mem_locks.get(key)
         if cur and cur[0] == token:

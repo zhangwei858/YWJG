@@ -110,7 +110,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, h } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, Plus, Upload, Download, ArrowDown } from '@element-plus/icons-vue'
@@ -165,11 +165,11 @@ function resetQuery() {
 }
 
 function handleCreate() {
-  router.push('/physicians/0/edit')
+  router.push({ name: 'PhysicianEdit', params: { id: '0' } })
 }
 
 function handleEdit(row: Physician) {
-  router.push(`/physicians/${row.id}/edit`)
+  router.push({ name: 'PhysicianEdit', params: { id: row.id } })
 }
 
 async function handleStatusChange(row: Physician, newStatus: string) {
@@ -196,7 +196,19 @@ async function handleImport(file: File): Promise<boolean> {
     })
     ElMessage.success(`导入完成：成功 ${res.success} 条，失败 ${res.failed} 条`)
     if (res.failed > 0) {
-      console.table(res.errors)
+      // 导入失败明细弹窗展示（前 10 条），避免仅输出到控制台用户不可见
+      const rawErrors: any[] = Array.isArray(res.errors) ? res.errors : []
+      const lines = rawErrors.slice(0, 10).map((e: any) =>
+        typeof e === 'string'
+          ? e
+          : Object.entries(e || {}).map(([k, v]) => `${k}: ${v}`).join('；'),
+      )
+      const suffix = rawErrors.length > 10 ? `\n... 等共 ${rawErrors.length} 条失败记录` : ''
+      ElMessageBox.alert(
+        h('div', { style: 'max-height: 320px; overflow: auto; white-space: pre-line; line-height: 1.8;' }, lines.join('\n') + suffix),
+        '导入失败明细',
+        { confirmButtonText: '知道了', type: 'warning' },
+      ).catch(() => { /* 用户关闭 */ })
     }
     loadData()
   } catch (e) {
@@ -225,8 +237,12 @@ function handleExport() {
 }
 
 onMounted(async () => {
-  deptOptions.value = await listDepartmentsFlat()
-  await loadData()
+  try {
+    deptOptions.value = await listDepartmentsFlat()
+    await loadData()
+  } catch {
+    // 请求类异常已由 request 拦截器统一弹出提示，此处静默避免双弹
+  }
 })
 </script>
 

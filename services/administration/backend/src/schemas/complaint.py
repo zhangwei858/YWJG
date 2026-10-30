@@ -14,6 +14,9 @@ class ComplaintCreate(BaseModel):
 
     title: str = Field(..., max_length=255)
     complainant_name: Optional[str] = Field(None, max_length=128)
+    # P2-5：敏感字段入参，服务层 AES 加密落 *_encrypted 列
+    complainant_phone: Optional[str] = Field(None, max_length=20, description="投诉人手机号（加密存储）")
+    patient_id_card: Optional[str] = Field(None, max_length=20, description="患者身份证号（加密存储）")
     complaint_type: str = Field("其他", max_length=64)
     dept_id: Optional[int] = None
     involved_physician_id: Optional[int] = None
@@ -26,6 +29,8 @@ class ComplaintUpdate(BaseModel):
 
     title: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None
+    complainant_phone: Optional[str] = Field(None, max_length=20, description="投诉人手机号（加密存储）")
+    patient_id_card: Optional[str] = Field(None, max_length=20, description="患者身份证号（加密存储）")
     status: Optional[int] = Field(None, ge=0, le=3)
     severity_level: Optional[int] = Field(None, ge=1, le=3)
     handler_id: Optional[int] = None

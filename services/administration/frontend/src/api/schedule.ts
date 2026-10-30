@@ -3,6 +3,7 @@
  * 对应设计稿第4轮 §三 排班 + 住院总 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 // =====================================================
 // 排班
@@ -49,29 +50,36 @@ export interface ScheduleQuery {
   shift_type?: string
 }
 
+/** 排班创建结果 */
+export interface ScheduleCreateResult {
+  id: number
+  schedule_date: string
+  shift_type: string
+}
+
 /** 排班列表 */
-export function getSchedules(params: ScheduleQuery) {
-  return request.get('/schedules', { params })
+export function getSchedules(params: ScheduleQuery): Promise<PageResult<Schedule>> {
+  return request.get<PageResult<Schedule>>('/schedules', { params })
 }
 
 /** 我的排班 */
-export function getMySchedule() {
-  return request.get('/schedules/my-schedule')
+export function getMySchedule(): Promise<Schedule[]> {
+  return request.get<Schedule[]>('/schedules/my-schedule')
 }
 
 /** 创建排班 */
-export function createSchedule(data: ScheduleFormData) {
-  return request.post('/schedules', data)
+export function createSchedule(data: ScheduleFormData): Promise<ScheduleCreateResult> {
+  return request.post<ScheduleCreateResult>('/schedules', data)
 }
 
 /** 更新排班 */
-export function updateSchedule(id: number, data: ScheduleFormData) {
-  return request.put(`/schedules/${id}`, data)
+export function updateSchedule(id: number, data: ScheduleFormData): Promise<ScheduleCreateResult> {
+  return request.put<ScheduleCreateResult>(`/schedules/${id}`, data)
 }
 
 /** 删除排班 */
-export function deleteSchedule(id: number) {
-  return request.delete(`/schedules/${id}`)
+export function deleteSchedule(id: number): Promise<void> {
+  return request.delete<void>(`/schedules/${id}`)
 }
 
 // =====================================================
@@ -113,20 +121,34 @@ export interface ResidencyQuery {
   physician_id?: number
 }
 
+/** 住院总申请创建结果 */
+export interface ResidencyApplyResult {
+  id: number
+  status: number
+  status_name: string
+}
+
+/** 住院总审批结果 */
+export interface ResidencyApproveResult {
+  id: number
+  status: number
+  status_name: string
+}
+
 /** 住院总列表 */
-export function getResidencies(params: ResidencyQuery) {
-  return request.get('/residency-totals', { params })
+export function getResidencies(params: ResidencyQuery): Promise<PageResult<Residency>> {
+  return request.get<PageResult<Residency>>('/residency-totals', { params })
 }
 
 /** 提交住院总申请 */
-export function applyResidency(data: ResidencyApplyData) {
-  return request.post('/residency-totals', data)
+export function applyResidency(data: ResidencyApplyData): Promise<ResidencyApplyResult> {
+  return request.post<ResidencyApplyResult>('/residency-totals', data)
 }
 
 /** 审批住院总申请 */
 export function approveResidency(id: number, data: {
   approved: boolean
   approve_comment?: string
-}) {
-  return request.post(`/residency-totals/${id}/approve`, data)
+}): Promise<ResidencyApproveResult> {
+  return request.post<ResidencyApproveResult>(`/residency-totals/${id}/approve`, data)
 }

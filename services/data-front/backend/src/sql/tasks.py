@@ -68,6 +68,17 @@ async def touch_sync_task_status(db, *, task_id, status, message):
     )
 
 
+async def set_next_run_at(db, *, task_id: int, next_run_at):
+    """回填下次触发时间（调度器按 CronTrigger 计算；P2-2 修复 next_run_at 从不更新）。
+
+    next_run_at: naive datetime（北京时间）或 None（cron 不可解析时清空）。
+    """
+    return await db.execute(
+        "UPDATE datafront.df_sync_task SET next_run_at=$2, updated_at=now() WHERE id=$1",
+        task_id, next_run_at,
+    )
+
+
 async def enabled_sync_tasks(db):
     return await db.fetch(
         """

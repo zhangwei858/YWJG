@@ -2,6 +2,7 @@
  * 跑批调度中心 API：同步任务（HIS→datafront）+ 消费任务（datafront→各服务）
  */
 import request from '@/utils/request'
+import type { MessageResult } from './types'
 
 export interface SyncTask {
   id: number
@@ -52,32 +53,32 @@ export interface ConsumeTaskPayload {
   depends_on_task_code?: string
 }
 
-export function listSyncTasks() {
-  return request.get('/tasks/sync')
+export function listSyncTasks(): Promise<SyncTask[]> {
+  return request.get<SyncTask[]>('/tasks/sync')
 }
 
-export function updateSyncTask(id: number, data: SyncTaskPayload) {
-  return request.put(`/tasks/sync/${id}`, data)
+export function updateSyncTask(id: number, data: SyncTaskPayload): Promise<MessageResult> {
+  return request.put<MessageResult>(`/tasks/sync/${id}`, data)
 }
 
-export function runSyncNow(id: number) {
-  return request.post(`/tasks/sync/${id}/run`)
+export function runSyncNow(id: number): Promise<MessageResult> {
+  return request.post<MessageResult>(`/tasks/sync/${id}/run`)
 }
 
-export function reloadScheduler() {
-  return request.post('/tasks/scheduler/reload')
+export function reloadScheduler(): Promise<MessageResult> {
+  return request.post<MessageResult>('/tasks/scheduler/reload')
 }
 
-export function listConsumeTasks(consumerService?: string) {
-  return request.get('/tasks/consume', {
+export function listConsumeTasks(consumerService?: string): Promise<ConsumeTask[]> {
+  return request.get<ConsumeTask[]>('/tasks/consume', {
     params: consumerService ? { consumer_service: consumerService } : {},
   })
 }
 
-export function updateConsumeTask(id: number, data: ConsumeTaskPayload) {
-  return request.put(`/tasks/consume/${id}`, data)
+export function updateConsumeTask(id: number, data: ConsumeTaskPayload): Promise<MessageResult> {
+  return request.put<MessageResult>(`/tasks/consume/${id}`, data)
 }
 
-export function triggerConsumeTask(id: number) {
-  return request.post(`/tasks/consume/${id}/trigger`)
+export function triggerConsumeTask(id: number): Promise<MessageResult> {
+  return request.post<MessageResult>(`/tasks/consume/${id}/trigger`)
 }

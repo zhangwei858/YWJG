@@ -7,12 +7,14 @@ from datetime import date
 from typing import Any, Optional
 
 from openpyxl import Workbook, load_workbook
+from pymysql.err import IntegrityError
 
 from ..core.exceptions import (
     ConflictError,
     NotFoundError,
     ValidationError,
 )
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..core.security import get_aes
 from ..database import db
 from src.schemas.physician import (
@@ -34,6 +36,30 @@ logger = logging.getLogger(__name__)
 
 GENDER_MAP = {1: "男", 2: "女"}
 STATUS_MAP = {1: "在职", 2: "离职", 3: "休假", 4: "停职"}
+
+# P2-2：Excel 导入防护上限（10MB）
+MAX_IMPORT_BYTES = 10 * 1024 * 1024
+ALLOWED_IMPORT_SUFFIXES = {".xlsx"}
+
+
+def _sanitize_excel_cell(value: Any) -> Any:
+    """P2-3：Excel 导出防公式注入。
+
+    以 =/+/-/@/制表符/回车开头的字符串前置单引号，防止被 Excel 当作公式执行。
+    """
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+async def _ensure_physician_accessible(physician_id: int, org_id: int | None,
+                                       entity: str = "医师") -> None:
+    """按 ID 访问医师前置校验：不存在 → 404，跨机构 → 403（P1-1D）。"""
+    row = await db.fetchrow(
+        "SELECT id, org_id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
+        physician_id,
+    )
+    ensure_accessible(row, entity, org_id)
 
 
 # =====================================================
@@ -123,17 +149,23 @@ def _row_to_physician_out(row: Any) -> PhysicianOut:
 # =====================================================
 # 详情
 # =====================================================
-async def get_physician_detail(physician_id: int) -> PhysicianDetail:
+async def get_physician_detail(physician_id: int, org_id: int | None = None) -> PhysicianDetail:
     row = await db.fetchrow(sql.PHYSICIAN_DETAIL, physician_id)
     if row is None:
         raise NotFoundError("医师不存在")
+    # P1-1D：详情归属校验（BOLA）
+    ensure_accessible(row, "医师", org_id)
 
     aes = get_aes()
     phone = None
     if row["phone_encrypted"]:
         try:
             phone = aes.mask_phone(aes.decrypt(row["phone_encrypted"]))
-        except Exception:
+        except Exception as exc:
+            # P3-⑧：解密失败必须留上下文日志，静默 "****" 掩盖密钥/数据问题
+            logger.warning(
+                "医师手机号解密失败: physician_id=%s err=%s", physician_id, exc
+            )
             phone = "****"
 
     edu_rows = await db.fetch(sql.EDUCATION_LIST_BY_PHYSICIAN, physician_id)
@@ -224,28 +256,32 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
     # 事务：创建医师 + 教育经历 + 注入审计上下文
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
-        physician_id = await conn.insert(
-            sql.PHYSICIAN_INSERT,
-            code,
-            req.practitioner_no,
-            req.name,
-            req.gender,
-            req.birth_date,
-            id_card_enc,
-            phone_enc,
-            req.dept_id,
-            req.title_code,
-            req.title_name,
-            req.practice_category,
-            req.practice_scope,
-            req.practice_location,
-            req.photo_url,
-            1,  # status 在职
-            req.hire_date,
-            operator_id,  # created_by
-            operator_id,  # updated_by（创建时与 created_by 一致）
-            org_id,  # 归属创建人所在机构（ADMIN-002：此前误传 operator_id，把 user_id 写进了 org_id）
-        )
+        try:
+            physician_id = await conn.insert(
+                sql.PHYSICIAN_INSERT,
+                code,
+                req.practitioner_no,
+                req.name,
+                req.gender,
+                req.birth_date,
+                id_card_enc,
+                phone_enc,
+                req.dept_id,
+                req.title_code,
+                req.title_name,
+                req.practice_category,
+                req.practice_scope,
+                req.practice_location,
+                req.photo_url,
+                1,  # status 在职
+                req.hire_date,
+                operator_id,  # created_by
+                operator_id,  # updated_by（创建时与 created_by 一致）
+                org_id,  # 归属创建人所在机构（ADMIN-002：此前误传 operator_id，把 user_id 写进了 org_id）
+            )
+        except IntegrityError:
+            # P1-6：并发"查后插"竞态兜底（执业证号/工号唯一键，未加新索引，遗留说明见审核回复）
+            raise ConflictError("执业证号或工号已存在（并发写入冲突），请勿重复提交")
         # 写入教育经历
         if req.education:
             for edu in req.education:
@@ -271,13 +307,11 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
 # 更新
 # =====================================================
 async def update_physician(
-    physician_id: int, req: PhysicianUpdate, operator_id: int
+    physician_id: int, req: PhysicianUpdate, operator_id: int,
+    org_id: int | None = None,
 ) -> PhysicianDetail:
-    exists = await db.fetchval(
-        "SELECT id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0", physician_id
-    )
-    if not exists:
-        raise NotFoundError("医师不存在")
+    # P1-1D：归属校验（不存在 404 / 跨机构 403）
+    await _ensure_physician_accessible(physician_id, org_id)
 
     fields: list[str] = []
     args: list[Any] = []
@@ -313,33 +347,41 @@ async def update_physician(
 
     if fields:
         args.extend([operator_id, physician_id])
+        # P1-1D：UPDATE 追加 org 归属守卫（authoritative，防 SELECT/UPDATE 间隙越权）
         sql_text = (
             f"UPDATE t_admin_physician SET {', '.join(fields)}, updated_at = NOW(), "
-            f"updated_by = ${idx} WHERE id = ${idx + 1} AND is_deleted = 0"
+            f"updated_by = ${idx} WHERE id = ${idx + 1} AND is_deleted = 0 "
+            f"AND (org_id = ${idx + 2} OR org_id IS NULL)"
         )
+        args.append(org_id)
         async with db.transaction() as conn:
             await db.set_user_context(conn, operator_id, None, "t_admin_physician")
             result = await conn.execute(sql_text, *args)
         if result == "UPDATE 0":
-            raise NotFoundError("医师不存在")
+            row = await db.fetchrow(
+                "SELECT org_id FROM t_admin_physician WHERE id = $1", physician_id,
+            )
+            raise_on_zero_update(row, "医师", org_id)
 
-    return await get_physician_detail(physician_id)
+    return await get_physician_detail(physician_id, org_id)
 
 
 # =====================================================
 # 状态变更
 # =====================================================
 async def change_physician_status(
-    physician_id: int, req: PhysicianStatusChange, operator_id: int
+    physician_id: int, req: PhysicianStatusChange, operator_id: int,
+    org_id: int | None = None,
 ) -> None:
     # 状态机校验（ADMIN-012）：此前唯一禁转（离职→在职）在存储过程内 SIGNAL 穿透成 500；
     # 先在服务层给出 422 业务提示，再调用函数执行落库。
     row = await db.fetchrow(
-        "SELECT id, status FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, org_id, status FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
         physician_id,
     )
-    if not row:
-        raise NotFoundError("医师不存在")
+    # P1-1D：归属校验（BOLA）。注：状态落库走 fn_change_physician_status 函数（V2 基线锁定），
+    # 无法在函数内追加 org 守卫，以服务层前置校验为准。
+    ensure_accessible(row, "医师", org_id)
     if row["status"] == 2 and req.new_status == 1:
         raise ValidationError("离职医师不可直接变更为在职，请先通过复职流程办理")
 
@@ -372,28 +414,34 @@ async def change_physician_status(
 # =====================================================
 # 删除（软删除）
 # =====================================================
-async def delete_physician(physician_id: int, operator_id: int) -> None:
+async def delete_physician(physician_id: int, operator_id: int,
+                           org_id: int | None = None) -> None:
+    # P1-1D：归属校验（BOLA）
+    await _ensure_physician_accessible(physician_id, org_id)
     result = await db.execute(
-        sql.PHYSICIAN_SOFT_DELETE, physician_id, operator_id
+        sql.PHYSICIAN_SOFT_DELETE, physician_id, operator_id, org_id
     )
     if result == "UPDATE 0":
-        raise NotFoundError("医师不存在")
+        row = await db.fetchrow(
+            "SELECT org_id FROM t_admin_physician WHERE id = $1", physician_id,
+        )
+        raise_on_zero_update(row, "医师", org_id)
 
 
 # =====================================================
 # 职称变更申请
 # =====================================================
 async def create_title_change(
-    physician_id: int, req: TitleChangeCreate, operator_id: int
+    physician_id: int, req: TitleChangeCreate, operator_id: int,
+    org_id: int | None = None,
 ) -> int:
     """提交职称变更申请（status=0 待审核）。"""
-    # 查询医师是否存在及当前职称
+    # 查询医师是否存在及当前职称（P1-1D：归属校验）
     row = await db.fetchrow(
-        "SELECT id, title_code, title_name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
+        "SELECT id, org_id, title_code, title_name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
         physician_id,
     )
-    if not row:
-        raise NotFoundError("医师不存在")
+    ensure_accessible(row, "医师", org_id)
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_phys_title_log")
@@ -413,13 +461,11 @@ async def create_title_change(
 # 教育经历
 # =====================================================
 async def add_education(
-    physician_id: int, req: EducationCreate, operator_id: int
+    physician_id: int, req: EducationCreate, operator_id: int,
+    org_id: int | None = None,
 ) -> int:
-    exists = await db.fetchval(
-        "SELECT id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0", physician_id
-    )
-    if not exists:
-        raise NotFoundError("医师不存在")
+    # P1-1D：归属校验（BOLA）
+    await _ensure_physician_accessible(physician_id, org_id)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         edu_id = await conn.insert(
@@ -437,8 +483,11 @@ async def add_education(
 
 
 async def update_education(
-    physician_id: int, edu_id: int, req: EducationUpdate, operator_id: int
+    physician_id: int, edu_id: int, req: EducationUpdate, operator_id: int,
+    org_id: int | None = None,
 ) -> None:
+    # P1-1D：归属校验（BOLA，教育经历挂在医师下）
+    await _ensure_physician_accessible(physician_id, org_id)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         result = await conn.execute(
@@ -457,7 +506,10 @@ async def update_education(
         raise NotFoundError("教育经历不存在")
 
 
-async def delete_education(physician_id: int, edu_id: int, operator_id: int) -> None:
+async def delete_education(physician_id: int, edu_id: int, operator_id: int,
+                           org_id: int | None = None) -> None:
+    # P1-1D：归属校验（BOLA，教育经历挂在医师下）
+    await _ensure_physician_accessible(physician_id, org_id)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "t_admin_physician")
         result = await conn.execute(
@@ -512,15 +564,19 @@ async def export_physicians(q: PhysicianListQuery, org_id: int | None = None) ->
               "状态", "入职日期", "离职日期"])
     for r in rows:
         ws.append([
-            r["physician_code"], r["practitioner_no"], r["name"],
-            GENDER_MAP.get(r["gender"], ""),
-            r["dept_name"] or "",
-            r["title_code"] or "", r["title_name"] or "",
-            r["practice_category"] or "", r["practice_scope"] or "",
-            r["practice_location"] or "",
-            STATUS_MAP.get(r["physician_status"], ""),
-            r["hire_date"].isoformat() if r["hire_date"] else "",
-            r["leave_date"].isoformat() if r["leave_date"] else "",
+            _sanitize_excel_cell(r["physician_code"]),
+            _sanitize_excel_cell(r["practitioner_no"]),
+            _sanitize_excel_cell(r["name"]),
+            _sanitize_excel_cell(GENDER_MAP.get(r["gender"], "")),
+            _sanitize_excel_cell(r["dept_name"] or ""),
+            _sanitize_excel_cell(r["title_code"] or ""),
+            _sanitize_excel_cell(r["title_name"] or ""),
+            _sanitize_excel_cell(r["practice_category"] or ""),
+            _sanitize_excel_cell(r["practice_scope"] or ""),
+            _sanitize_excel_cell(r["practice_location"] or ""),
+            _sanitize_excel_cell(STATUS_MAP.get(r["physician_status"], "")),
+            _sanitize_excel_cell(r["hire_date"].isoformat() if r["hire_date"] else ""),
+            _sanitize_excel_cell(r["leave_date"].isoformat() if r["leave_date"] else ""),
         ])
 
     buf = io.BytesIO()
@@ -529,17 +585,21 @@ async def export_physicians(q: PhysicianListQuery, org_id: int | None = None) ->
 
 
 async def import_physicians(
-    file_bytes: bytes, operator_id: int
+    file_bytes: bytes, operator_id: int, org_id: int | None = None
 ) -> dict:
-    """Excel 批量导入。返回 {total, success, failed, errors}。"""
+    """Excel 批量导入。返回 {total, success, failed, errors}。
+
+    P2-2：单事务整体导入——全部有效行要么全部成功，任一失败整体回滚；
+    可静态判定的错误行（缺列/解析失败/重复）先行收集，不阻断整批。
+    """
     wb = load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
     ws = wb.active
     rows = list(ws.iter_rows(min_row=2, values_only=True))
     total = len(rows)
-    success = 0
     errors: list[dict] = []
+    valid_rows: list[dict] = []
 
-    aes = get_aes()
+    # 第一阶段：静态校验与解析（错误行收集，不写库）
     for i, row in enumerate(rows, start=2):
         try:
             if not row or not row[0]:
@@ -551,7 +611,7 @@ async def import_physicians(
                 errors.append({"row": i, "error": "执业证号或姓名为空"})
                 continue
 
-            # 唯一性校验
+            # 唯一性校验（库内唯一键兜底见第二阶段 IntegrityError）
             if await db.fetchval(sql.PHYSICIAN_EXISTS_BY_PRACTITIONER, practitioner_no):
                 errors.append({"row": i, "error": f"执业证号已存在: {practitioner_no}"})
                 continue
@@ -564,30 +624,75 @@ async def import_physicians(
             birth_date = _parse_date(row[4])
             hire_date = _parse_date(row[9]) or date.today()
 
-            async with db.transaction() as conn:
-                await db.set_user_context(conn, operator_id, None, "t_admin_physician")
-                await conn.execute(
-                    """
-                    INSERT INTO t_admin_physician (
-                        physician_code, practitioner_no, name, gender, birth_date,
-                        dept_id, title_code, title_name, practice_scope,
-                        status, hire_date, created_by, updated_by
-                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-                    """,
-                    code, practitioner_no, name, gender, birth_date,
-                    dept_id, str(row[6]) if row[6] else None,
-                    str(row[7]) if row[7] else None,
-                    str(row[8]) if row[8] else None,
-                    1,  # status 在职
-                    hire_date,
-                    operator_id,  # created_by
-                    operator_id,  # updated_by
-                )
-            success += 1
+            valid_rows.append({
+                "row": i,
+                "code": code,
+                "practitioner_no": practitioner_no,
+                "name": name,
+                "gender": gender,
+                "birth_date": birth_date,
+                "dept_id": dept_id,
+                "title_code": str(row[6]) if row[6] else None,
+                "title_name": str(row[7]) if row[7] else None,
+                "practice_scope": str(row[8]) if row[8] else None,
+                "hire_date": hire_date,
+            })
         except Exception as e:
             errors.append({"row": i, "error": str(e)})
 
+    # 第二阶段：单事务整体写入（全部成功或整体回滚）
+    if valid_rows:
+        async with db.transaction() as conn:
+            await db.set_user_context(conn, operator_id, None, "t_admin_physician")
+            for v in valid_rows:
+                try:
+                    await conn.execute(
+                        """
+                        INSERT INTO t_admin_physician (
+                            physician_code, practitioner_no, name, gender, birth_date,
+                            dept_id, title_code, title_name, practice_scope,
+                            status, hire_date, created_by, updated_by, org_id
+                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+                        """,
+                        v["code"], v["practitioner_no"], v["name"], v["gender"],
+                        v["birth_date"], v["dept_id"], v["title_code"], v["title_name"],
+                        v["practice_scope"], 1, v["hire_date"],
+                        operator_id, operator_id, org_id,
+                    )
+                except IntegrityError:
+                    # P1-6：并发撞唯一键（执业证号）→ 整体回滚并显式 409
+                    raise ConflictError(
+                        f"第 {v['row']} 行执业证号并发冲突（{v['practitioner_no']}），"
+                        "本次导入已整体回滚，请重试"
+                    )
+
+    success = len(valid_rows)
+    logger.info(
+        "医师批量导入: total=%s success=%s failed=%s operator=%s org=%s",
+        total, success, total - success, operator_id, org_id,
+    )
     return {"total": total, "success": success, "failed": total - success, "errors": errors}
+
+
+async def list_education(physician_id: int, org_id: int | None = None) -> list[dict]:
+    """查询医师教育经历（P3-①：SQL 从 API 层收敛至 service）。"""
+    # P1-1D：归属校验（BOLA）
+    await _ensure_physician_accessible(physician_id, org_id)
+    rows = await db.fetch(sql.EDUCATION_LIST_BY_PHYSICIAN, physician_id)
+    return [
+        {
+            "id": r["id"],
+            "physician_id": r["physician_id"],
+            "education_level": r["education_level"],
+            "school": r["school"],
+            "major": r.get("major"),
+            "degree": r.get("degree"),
+            "start_date": r["start_date"].isoformat() if r["start_date"] else None,
+            "graduate_date": r["graduate_date"].isoformat() if r["graduate_date"] else None,
+            "is_primary": r["is_primary"],
+        }
+        for r in rows
+    ]
 
 
 def _parse_date(val: Any) -> Optional[date]:

@@ -6,6 +6,8 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from ywjg_common import migration
+from ywjg_common.config import validate_security_prerequisites
+from ywjg_common.middleware import RequestIdMiddleware, setup_logging
 from .config import get_settings
 from .core.exceptions import register_exception_handlers
 from .database import db
@@ -28,11 +30,8 @@ except Exception:
 
 def get_app_version() -> str:
     return _app_version.value
-_log_level = getattr(logging, str(_settings.log_level).upper(), logging.INFO)
-logging.basicConfig(
-    level=_log_level,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
+# S2：统一根日志格式并自动携带 request_id（规范 §6.2 链路追踪）
+setup_logging(str(_settings.log_level))
 logger = logging.getLogger(__name__)
 
 _MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
@@ -47,6 +46,8 @@ async def _seed_if_needed():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("=== 启动 %s ===", get_settings().app_name)
+    # S4：安全前置条件 fail-fast 校验（迁移执行前，production 不满足即拒绝启动）
+    validate_security_prerequisites(get_settings())
     # 结构迁移（自研 runner，见 docs/数据库Schema所有权与变更约定.md）
     # 已部署环境首次接入：设 MIGRATION_BASELINE=1，V1 只登记不重复执行
     await migration.run(
@@ -67,13 +68,15 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # P3：生产环境关闭接口文档与 OpenAPI schema，减少暴露面
+    is_prod = settings.app_env == "production"
     app = FastAPI(
         title=settings.app_name,
         version=get_app_version(),
         description="quota 服务 - 运营决策中心",
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
         lifespan=lifespan,
     )
 
@@ -84,6 +87,9 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # S2：X-Request-ID 链路追踪（入站取/生成，contextvars 绑定 + 响应头回写）
+    app.add_middleware(RequestIdMiddleware)
 
     register_exception_handlers(app)
     app.include_router(v1_router)

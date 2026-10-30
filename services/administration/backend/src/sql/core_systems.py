@@ -4,6 +4,9 @@
 """
 from __future__ import annotations
 
+import json
+from typing import Any
+
 # =====================================================
 # 配置列表（含执行统计）
 # =====================================================
@@ -121,3 +124,73 @@ WHERE system_config_id = $1
   AND exec_date = $3
   AND is_deleted = 0
 """
+
+# =====================================================
+# 执行记录创建回读
+# =====================================================
+CORE_SYSTEM_EXEC_CREATED_GET = "SELECT id, system_config_id, exec_date, check_result, created_at FROM t_admin_core_exec WHERE id = $1"
+
+# =====================================================
+# 配置更新（动态 SET，含 check_items JSON 合并）
+# =====================================================
+# 可直接按列更新的字段（service 层逐字段判断是否入参）
+CONFIG_UPDATABLE_FIELDS = ("system_name", "category", "sort_order", "is_active")
+
+# 检查频次/要求无独立列，合并进 check_items JSON；
+# 会话开启 PIPES_AS_CONCAT，|| 是字符串拼接而非 PG 的 jsonb 合并，改用 JSON_MERGE_PATCH
+CONFIG_UPDATE_JSON_MERGE_SET = (
+    "check_items = JSON_MERGE_PATCH("
+    "CASE WHEN JSON_TYPE(check_items) = 'OBJECT' THEN check_items "
+    "ELSE CAST('{}' AS JSON) END, ${idx})"
+)
+
+CONFIG_UPDATE_GET = """
+SELECT id, system_code, system_name, category, sort_order, is_active,
+       created_at, updated_at FROM t_admin_core_cfg WHERE id = $1 AND is_deleted = 0
+"""
+
+
+def build_config_update(config_id: int, updates: dict,
+                        user_id: int) -> tuple[str, list[Any]] | None:
+    """构造核心制度配置动态 UPDATE 语句与有序参数。
+
+    仅拼接参数化 SET 片段（占位符编号自增），不拼接用户输入；
+    updated_at 用 SQL 表达式 NOW() 生成，不作为参数传入。
+
+    Args:
+        config_id: 配置 ID（对应 WHERE id = $1）。
+        updates: 请求字段字典；可更新列取 CONFIG_UPDATABLE_FIELDS，
+            check_frequency/requirement 合并写入 check_items JSON。
+        user_id: 操作人 ID（恒更新，占位符编排在各字段之后）。
+
+    Returns:
+        (UPDATE 语句, 有序参数列表)；无任何有效更新字段时返回 None，
+        由调用方决定业务提示。
+    """
+    set_clauses: list[str] = []
+    args: list[Any] = [config_id]
+    idx = 2
+
+    for key in CONFIG_UPDATABLE_FIELDS:
+        if key in updates and updates[key] is not None:
+            set_clauses.append(f"{key} = ${idx}")
+            args.append(updates[key])
+            idx += 1
+
+    json_merge = {k: updates[k] for k in ("check_frequency", "requirement")
+                  if updates.get(k) is not None}
+    if json_merge:
+        set_clauses.append(CONFIG_UPDATE_JSON_MERGE_SET.replace("${idx}", "$" + str(idx)))
+        args.append(json.dumps(json_merge, ensure_ascii=False))
+        idx += 1
+
+    if not set_clauses:
+        return None
+
+    set_clauses.append(f"updated_by = ${idx}")
+    set_clauses.append("updated_at = NOW()")
+    args.append(user_id)
+
+    set_clause_str = ", ".join(set_clauses)
+    sql_text = f"UPDATE t_admin_core_cfg SET {set_clause_str} WHERE id = $1 AND is_deleted = 0"
+    return sql_text, args

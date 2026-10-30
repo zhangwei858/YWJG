@@ -185,7 +185,7 @@ function onReset() {
 }
 
 function goApply() {
-  router.push('/surgery-reports/apply')
+  router.push({ name: 'SurgeryReportApply' })
 }
 
 async function viewDetail(id: number) {

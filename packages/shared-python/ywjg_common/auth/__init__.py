@@ -11,6 +11,7 @@ schemas/login.py 逐字节相同（cooperation-main 仅差 `public`.` 限定，
 - auth_service  login / refresh / logout / get_current_user_info
 - user_service  build_user_info / list_users / get_user（只读）
 - login_router  build_login_router()：/auth 路由工厂
+- blacklist     assert_jti_not_blacklisted()：登出黑名单消费（各服务 get_current_user 接入）
 - audit_service list_audit_logs（public.audit_log，owner=uaca-pre，只读）
 - audit_router  build_audit_logs_router()：/audit-logs 路由工厂
 

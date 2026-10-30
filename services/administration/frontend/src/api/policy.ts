@@ -3,6 +3,7 @@
  * 对应设计稿第4轮 §三 制度文档 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 /** 制度列表项 */
 export interface Policy {
@@ -47,27 +48,44 @@ export interface PolicyQuery {
   is_active?: number
 }
 
+/** 制度创建结果 */
+export interface PolicyCreateResult {
+  policy_id: number
+  doc_code: string
+}
+
+/** 制度更新结果 */
+export interface PolicyUpdateResult {
+  policy_id: number
+}
+
+/** 制度撤回结果 */
+export interface PolicyRevokeResult {
+  policy_id: number
+  is_active: number
+}
+
 /** 制度列表 */
-export function getPolicies(params: PolicyQuery) {
-  return request.get('/policies', { params })
+export function getPolicies(params: PolicyQuery): Promise<PageResult<Policy>> {
+  return request.get<PageResult<Policy>>('/policies', { params })
 }
 
 /** 发布制度 */
-export function createPolicy(data: PolicyFormData) {
-  return request.post('/policies', data)
+export function createPolicy(data: PolicyFormData): Promise<PolicyCreateResult> {
+  return request.post<PolicyCreateResult>('/policies', data)
 }
 
 /** 制度详情 */
-export function getPolicy(id: number) {
-  return request.get(`/policies/${id}`)
+export function getPolicy(id: number): Promise<PolicyDetail> {
+  return request.get<PolicyDetail>(`/policies/${id}`)
 }
 
 /** 更新制度 */
-export function updatePolicy(id: number, data: PolicyFormData) {
-  return request.put(`/policies/${id}`, data)
+export function updatePolicy(id: number, data: PolicyFormData): Promise<PolicyUpdateResult> {
+  return request.put<PolicyUpdateResult>(`/policies/${id}`, data)
 }
 
 /** 撤回制度 */
-export function revokePolicy(id: number) {
-  return request.delete(`/policies/${id}`)
+export function revokePolicy(id: number): Promise<PolicyRevokeResult> {
+  return request.delete<PolicyRevokeResult>(`/policies/${id}`)
 }

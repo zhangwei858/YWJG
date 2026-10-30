@@ -88,24 +88,44 @@ export interface SubmitAnswerData {
   comment?: string
 }
 
+/** 问卷创建结果 */
+export interface SurveyCreateResult {
+  survey_id: number
+  survey_code: string
+  status: number
+  status_name: string
+}
+
+/** 答卷提交结果 */
+export interface SurveySubmitResult {
+  response_id: number
+  submitted: boolean
+}
+
+/** 问卷详情（列表项字段 + 描述与题目 JSON） */
+export interface SurveyDetail extends SurveyItem {
+  description: string
+  question_json: SurveyQuestion[]
+}
+
 /** 问卷列表（分页） */
-export function getSurveys(params: SurveyQuery) {
+export function getSurveys(params: SurveyQuery): Promise<SurveyListResult> {
   return request.get<SurveyListResult>('/surveys', { params })
 }
 
 /** 创建问卷 */
-export function createSurvey(data: SurveyCreateData) {
-  return request.post('/surveys', data)
+export function createSurvey(data: SurveyCreateData): Promise<SurveyCreateResult> {
+  return request.post<SurveyCreateResult>('/surveys', data)
 }
 
 /** 问卷详情 */
-export function getSurvey(id: number) {
-  return request.get<{ id: number; survey_code: string; survey_name: string; survey_type: string; description: string; question_json: SurveyQuestion[]; status: number; response_count: number; start_date: string | null; end_date: string | null; anonymity: number }>(`/surveys/${id}`)
+export function getSurvey(id: number): Promise<SurveyDetail> {
+  return request.get<SurveyDetail>(`/surveys/${id}`)
 }
 
 /** 删除问卷 */
-export function deleteSurvey(id: number) {
-  return request.delete(`/surveys/${id}`)
+export function deleteSurvey(id: number): Promise<{ survey_id: number; deleted: boolean }> {
+  return request.delete<{ survey_id: number; deleted: boolean }>(`/surveys/${id}`)
 }
 
 /** 发布问卷（草稿 → 进行中） */
@@ -114,8 +134,8 @@ export function publishSurvey(id: number) {
 }
 
 /** 提交答卷 */
-export function submitResponse(surveyId: number, data: SubmitAnswerData) {
-  return request.post(`/surveys/${surveyId}/submit`, data)
+export function submitResponse(surveyId: number, data: SubmitAnswerData): Promise<SurveySubmitResult> {
+  return request.post<SurveySubmitResult>(`/surveys/${surveyId}/submit`, data)
 }
 
 /** 获取统计 */

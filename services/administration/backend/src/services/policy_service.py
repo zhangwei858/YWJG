@@ -8,42 +8,24 @@ import logging
 from typing import Any
 
 from ..core.exceptions import NotFoundError, ValidationError
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..database import db
 from ..schemas.medadmin import PolicyCreate, PolicyQuery
+from ..sql import policies as sql
 
 logger = logging.getLogger(__name__)
 
 
-async def list_policies(req: PolicyQuery) -> dict:
+async def list_policies(req: PolicyQuery, org_id: int | None = None) -> dict:
     """分页查询制度文档。"""
-    where = "WHERE p.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-    if req.category:
-        where += f" AND p.category = ${idx}"; args.append(req.category); idx += 1
-    if req.is_active is not None:
-        where += f" AND p.is_active = ${idx}"; args.append(req.is_active); idx += 1
-    if req.keyword:
-        where += f" AND (p.title LIKE ${idx} OR p.doc_code LIKE ${idx})"
-        args.append(f"%{req.keyword}%"); idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, category=req.category,
+                                        is_active=req.is_active, keyword=req.keyword)
 
-    total = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_policy p {where}", *args
-    )
-    # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
+    total = await db.fetchval(sql.count_sql(where), *args)
+    # 分页参数：args 已占用 $1..$n，LIMIT 绑定 $n+1=page_size，OFFSET 绑定 $n+2=offset
     offset = (req.page - 1) * req.page_size
-    # MySQL 的 DESC 排序本身把 NULL 排在末尾，等价于 PG 的 NULLS LAST
     rows = await db.fetch(
-        f"""
-        SELECT p.id, p.doc_code, p.category, p.title, p.version, p.publish_date,
-               p.expire_date, p.is_active, p.created_at, p.updated_at,
-               u.real_name AS publisher_name
-        FROM t_admin_policy p
-        LEFT JOIN `public`.`sys_user` u ON p.publisher_id = u.id
-        {where}
-        ORDER BY p.publish_date DESC, p.created_at DESC
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, len(args) + 1, len(args) + 2),
         *args, req.page_size, offset,
     )
     items = [
@@ -65,15 +47,7 @@ async def list_policies(req: PolicyQuery) -> dict:
 
 async def get_policy(policy_id: int) -> dict:
     """制度详情。"""
-    row = await db.fetchrow(
-        """
-        SELECT p.*, u.real_name AS publisher_name
-        FROM t_admin_policy p
-        LEFT JOIN `public`.`sys_user` u ON p.publisher_id = u.id
-        WHERE p.id = $1 AND p.is_deleted = 0
-        """,
-        policy_id,
-    )
+    row = await db.fetchrow(sql.POLICY_DETAIL, policy_id)
     if not row:
         raise NotFoundError("制度文档不存在")
     return {
@@ -89,55 +63,53 @@ async def get_policy(policy_id: int) -> dict:
     }
 
 
-async def create_policy(req: PolicyCreate, user_id: int) -> dict:
+async def create_policy(req: PolicyCreate, user_id: int, org_id: int | None = None) -> dict:
     """发布制度。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "policy")
-        new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_policy (doc_code, category, title, version, content, file_path,
-                publish_date, expire_date, is_active, publisher_id, created_by)
-            VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, CURRENT_DATE), $8, 1, $9, $10)
-            """,
+        # P1-1A：写路径落 org_id
+        new_id = await conn.insert(sql.POLICY_INSERT,
             req.doc_code, req.category, req.title, req.version, req.content,
-            req.file_path, req.publish_date, req.expire_date, user_id, user_id,
+            req.file_path, req.publish_date, req.expire_date, user_id, user_id, org_id,
         )
-    logger.info("制度发布: id=%s code=%s title=%s", new_id, req.doc_code, req.title)
+    logger.info("制度发布: id=%s code=%s org=%s title=%s", new_id, req.doc_code, org_id, req.title)
     return {"policy_id": new_id, "doc_code": req.doc_code}
 
 
-async def update_policy(policy_id: int, req: PolicyCreate, user_id: int) -> dict:
+async def update_policy(policy_id: int, req: PolicyCreate, user_id: int,
+                        org_id: int | None = None) -> dict:
     """更新制度。"""
+    existing = await db.fetchrow(sql.POLICY_EXIST_GET, policy_id)
+    # P1-1D：归属校验（不存在 404 / 跨机构 403）
+    ensure_accessible(existing, "制度文档", org_id)
+
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "policy")
         result = await conn.execute(
-            """
-            UPDATE t_admin_policy SET category = $2, title = $3, version = $4, content = $5,
-                file_path = $6, publish_date = COALESCE($7, publish_date), expire_date = $8,
-                updated_by = $9, updated_at = NOW()
-            WHERE id = $1 AND is_deleted = 0
-            """,
+            sql.POLICY_UPDATE,
             policy_id, req.category, req.title, req.version, req.content,
-            req.file_path, req.publish_date, req.expire_date, user_id,
+            req.file_path, req.publish_date, req.expire_date, user_id, org_id,
         )
     if result == "UPDATE 0":
-        raise NotFoundError("制度文档不存在")
+        row = await db.fetchrow(sql.POLICY_ORG_GET, policy_id)
+        raise_on_zero_update(row, "制度文档", org_id)
     return {"policy_id": policy_id}
 
 
-async def revoke_policy(policy_id: int, user_id: int) -> dict:
+async def revoke_policy(policy_id: int, user_id: int, org_id: int | None = None) -> dict:
     """撤回制度（软删除+置为无效）。"""
+    existing = await db.fetchrow(sql.POLICY_EXIST_GET, policy_id)
+    # P1-1D：归属校验（BOLA）
+    ensure_accessible(existing, "制度文档", org_id)
+
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "policy")
         result = await conn.execute(
-            """
-            UPDATE t_admin_policy SET is_active = 0, is_deleted = 1,
-                updated_by = $2, updated_at = NOW()
-            WHERE id = $1 AND is_deleted = 0
-            """,
-            policy_id, user_id,
+            sql.POLICY_REVOKE_UPDATE,
+            policy_id, user_id, org_id,
         )
     if result == "UPDATE 0":
-        raise NotFoundError("制度文档不存在")
+        row = await db.fetchrow(sql.POLICY_ORG_GET, policy_id)
+        raise_on_zero_update(row, "制度文档", org_id)
     logger.info("制度撤回: id=%s operator=%s", policy_id, user_id)
     return {"policy_id": policy_id, "is_active": 0}

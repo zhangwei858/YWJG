@@ -39,7 +39,7 @@ async def claim_triggered(db, service: str):
 
 
 async def depends_ok(db, sync_task_code: str) -> bool:
-    from datetime import date
+    from ..utils.tz import today_cn
 
     row = await db.fetchrow(
         "SELECT last_status, last_run_at FROM datafront.df_sync_task WHERE task_code=$1",
@@ -49,7 +49,8 @@ async def depends_ok(db, sync_task_code: str) -> bool:
         row
         and row["last_status"] == "success"
         and row["last_run_at"] is not None
-        and row["last_run_at"].date().isoformat() == date.today().isoformat()
+        # P2-3：中国时区（UTC+8）取"今天"，容器 UTC 时北京时间 0-8 点不误判依赖未跑
+        and row["last_run_at"].date().isoformat() == today_cn().isoformat()
     )
 
 

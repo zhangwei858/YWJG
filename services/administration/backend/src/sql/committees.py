@@ -55,3 +55,26 @@ JOIN t_admin_committee c ON m.committee_id = c.id AND c.is_deleted = 0
 LEFT JOIN `public`.`sys_user` u ON m.created_by = u.id AND u.is_deleted = 0
 WHERE m.id = $1 AND m.is_deleted = 0
 """
+
+# =====================================================
+# 写入
+# =====================================================
+COMMITTEE_INSERT = """
+INSERT INTO t_admin_committee (
+    committee_code, committee_name, committee_type, description,
+    chair_id, meeting_cycle, quorum_count, status, created_by, updated_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
+"""
+
+COMMITTEE_EXIST_GET = "SELECT id FROM t_admin_committee WHERE id = $1 AND is_deleted = 0"
+
+# meeting_no：CM-委员会ID-序号（fn_nextval 原子递增，防并发重号 ADMIN-015）
+MEETING_SEQ_NEXT = "SELECT `public`.`fn_nextval`($1)"
+
+MEETING_INSERT = """
+INSERT INTO t_admin_committee_meet (
+    committee_id, meeting_no, title, meeting_date, meeting_type,
+    location, attendees, agenda, minutes, decisions,
+    status, created_by, updated_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12)
+"""

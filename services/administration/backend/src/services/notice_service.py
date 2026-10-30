@@ -8,9 +8,10 @@ import json
 import logging
 from typing import Any
 
-from ..core.exceptions import NotFoundError, ValidationError
+from ..core.exceptions import ConflictError, NotFoundError, ValidationError
 from ..database import db
 from ..schemas.medadmin import NoticeCreate, NoticeQuery
+from ..sql import notices as sql
 
 logger = logging.getLogger(__name__)
 
@@ -21,35 +22,14 @@ STATUS_MAP = {1: "草稿", 2: "已发布", 3: "已撤回"}
 
 async def list_notices(req: NoticeQuery, org_id: int | None = None) -> dict:
     """分页查询通知列表。"""
-    where = "WHERE n.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-    if org_id is not None:
-        where += f" AND (n.org_id = ${idx} OR n.org_id IS NULL)"; args.append(org_id); idx += 1
-    if req.notice_type:
-        where += f" AND n.notice_type = ${idx}"; args.append(req.notice_type); idx += 1
-    if req.status is not None:
-        where += f" AND n.status = ${idx}"; args.append(req.status); idx += 1
-    if req.keyword:
-        where += f" AND (n.title LIKE ${idx} OR n.content LIKE ${idx})"
-        args.append(f"%{req.keyword}%"); idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, notice_type=req.notice_type,
+                                        status=req.status, keyword=req.keyword)
 
-    total = await db.fetchval(
-        f"SELECT COUNT(*) FROM t_admin_notice n {where}", *args
-    )
-    # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
+    total = await db.fetchval(sql.count_sql(where), *args)
+    # 分页参数：args 已占用 $1..$n，LIMIT 绑定 $n+1=page_size，OFFSET 绑定 $n+2=offset
     offset = (req.page - 1) * req.page_size
     rows = await db.fetch(
-        f"""
-        SELECT n.id, n.title, n.notice_type, n.target_scope, n.status, n.published_at,
-               n.expire_date, n.read_count, n.created_at, n.publisher_id,
-               u.real_name AS publisher_name
-        FROM t_admin_notice n
-        LEFT JOIN `public`.`sys_user` u ON n.publisher_id = u.id
-        {where}
-        ORDER BY n.created_at DESC
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, len(args) + 1, len(args) + 2),
         *args, req.page_size, offset,
     )
     items = [
@@ -72,41 +52,28 @@ async def list_notices(req: NoticeQuery, org_id: int | None = None) -> dict:
             "total_pages": (total + req.page_size - 1) // req.page_size if req.page_size else 0}
 
 
-async def create_notice(req: NoticeCreate, user_id: int) -> dict:
+async def create_notice(req: NoticeCreate, user_id: int, org_id: int | None = None) -> dict:
     """创建通知（支持立即发布或保存草稿）。"""
     status = 2 if req.publish == 1 else 1
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_notice")
-        # 注：published_at 用 SQL 表达式 NOW() 生成，不能作为参数传入
+        # 注：published_at 用 SQL 表达式 NOW() 生成，不能作为参数传入；
+        # P1-1A：写路径落 org_id，避免 NULL 行对所有机构可见
         new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_notice (title, content, notice_type, target_scope, target_dept_ids,
-                target_role_codes, publisher_id, published_at, status, expire_date, created_by)
-            VALUES ($1, $2, $3, $4, $5, $6, $7,
-                    CASE WHEN $8 = 2 THEN NOW() ELSE NULL END,
-                    $8, $9, $10)
-            """,
+            sql.NOTICE_INSERT,
             req.title, req.content, req.notice_type, req.target_scope,
             json.dumps(req.target_dept_ids) if req.target_dept_ids else None,
             json.dumps(req.target_role_codes) if req.target_role_codes else None,
             user_id,
-            status, req.expire_date, user_id,
+            status, req.expire_date, user_id, org_id,
         )
-    logger.info("通知创建: id=%s status=%s title=%s", new_id, status, req.title)
+    logger.info("通知创建: id=%s status=%s org=%s title=%s", new_id, status, org_id, req.title)
     return {"notice_id": new_id, "status": status, "status_name": STATUS_MAP.get(status, "")}
 
 
 async def get_notice(notice_id: int) -> dict:
     """通知详情。"""
-    row = await db.fetchrow(
-        """
-        SELECT n.*, u.real_name AS publisher_name
-        FROM t_admin_notice n
-        LEFT JOIN `public`.`sys_user` u ON n.publisher_id = u.id
-        WHERE n.id = $1 AND n.is_deleted = 0
-        """,
-        notice_id,
-    )
+    row = await db.fetchrow(sql.NOTICE_DETAIL, notice_id)
     if not row:
         raise NotFoundError("通知不存在")
     return {
@@ -130,50 +97,23 @@ async def mark_read(notice_id: int, user_id: int) -> dict:
     """标记已阅（幂等）。"""
     async with db.transaction() as conn:
         # 通知不存在时返回 404（否则外键违反会裸 500）
-        exists = await conn.fetchval(
-            "SELECT 1 FROM t_admin_notice WHERE id = $1 AND is_deleted = 0",
-            notice_id,
-        )
+        exists = await conn.fetchval(sql.NOTICE_EXIST_GET, notice_id)
         if not exists:
             raise NotFoundError("通知不存在")
-        # 已阅记录（UNIQUE 约束保证幂等）
-        await conn.execute(
-            """
-            INSERT IGNORE INTO t_admin_notice_read (notice_id, user_id) VALUES ($1, $2)
-            """,
-            notice_id, user_id,
-        )
-        # 更新通知阅读计数（仅首次阅读时+1）
-        await conn.execute(
-            """
-            UPDATE t_admin_notice SET read_count = read_count + 1
-            WHERE id = $1 AND NOT EXISTS (
-                SELECT 1 FROM t_admin_notice_read
-                WHERE notice_id = $1 AND user_id = $2 AND read_at < NOW() - INTERVAL 1 SECOND
-            )
-            """,
-            notice_id, user_id,
-        )
+        # 已阅记录（UNIQUE 约束保证幂等）；P1-2：INSERT IGNORE 命中行数才 +1，
+        # 原实现借 NOT EXISTS 二次 UPDATE 的条件永不满足 → 首次不计数、重复点击刷计数
+        result = await conn.execute(sql.NOTICE_READ_INSERT_IGNORE, notice_id, user_id)
+        if result == "INSERT 0 1":  # 仅首次插入成功时计数
+            await conn.execute(sql.NOTICE_READ_COUNT_INC, notice_id)
     return {"notice_id": notice_id, "read": True}
 
 
 async def get_read_stats(notice_id: int) -> dict:
     """已阅统计：返回已阅人数和已阅用户列表。"""
-    t_admin_notice = await db.fetchrow(
-        "SELECT id FROM t_admin_notice WHERE id = $1 AND is_deleted = 0", notice_id,
-    )
+    t_admin_notice = await db.fetchrow(sql.NOTICE_ID_GET, notice_id)
     if not t_admin_notice:
         raise NotFoundError("通知不存在")
-    rows = await db.fetch(
-        """
-        SELECT nr.user_id, nr.read_at, u.real_name, u.username
-        FROM t_admin_notice_read nr
-        JOIN `public`.`sys_user` u ON nr.user_id = u.id
-        WHERE nr.notice_id = $1 AND nr.is_deleted = 0
-        ORDER BY nr.read_at DESC
-        """,
-        notice_id,
-    )
+    rows = await db.fetch(sql.NOTICE_READ_LIST, notice_id)
     return {
         "notice_id": notice_id,
         "read_count": len(rows),
@@ -190,21 +130,16 @@ async def get_read_stats(notice_id: int) -> dict:
 
 async def revoke_notice(notice_id: int, user_id: int) -> dict:
     """撤回通知。"""
-    t_admin_notice = await db.fetchrow(
-        "SELECT id, status FROM t_admin_notice WHERE id = $1 AND is_deleted = 0", notice_id,
-    )
+    t_admin_notice = await db.fetchrow(sql.NOTICE_STATUS_GET, notice_id)
     if not t_admin_notice:
         raise NotFoundError("通知不存在")
     if t_admin_notice["status"] != 2:
         raise ValidationError("仅已发布通知可撤回")
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_notice")
-        await conn.execute(
-            """
-            UPDATE t_admin_notice SET status = 3, updated_by = $2, updated_at = NOW()
-            WHERE id = $1
-            """,
-            notice_id, user_id,
-        )
+        # P1-5：并发撤回乐观锁——仅"已发布(2)"可撤回，0 行即状态已被并发变更
+        result = await conn.execute(sql.NOTICE_REVOKE_UPDATE, notice_id, user_id)
+    if result == "UPDATE 0":
+        raise ConflictError("通知状态已变更，请刷新后重试")
     logger.info("通知撤回: id=%s operator=%s", notice_id, user_id)
     return {"notice_id": notice_id, "status": 3, "status_name": "已撤回"}

@@ -245,7 +245,7 @@ async function viewDetail(id: number) {
 
 function viewMeetings(id: number, name: string) {
   document.title = name
-  router.push(`/committees/${id}/meetings`)
+  router.push({ name: 'CommitteeMeetings', params: { id } })
 }
 
 async function loadPhysicians() {

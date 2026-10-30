@@ -107,7 +107,7 @@ class VirtueCreate(BaseModel):
     """登记医德医风事件。"""
     physician_id: int = Field(..., description="医师ID")
     dept_id: Optional[int] = None
-    event_type: str = Field(..., max_length=32, description="banner/thank_letter/refuse_red_envelope/t_admin_complaint")
+    event_type: str = Field(..., max_length=32, description="banner/thank_letter/refuse_red_envelope/complaint")
     event_date: date = Field(..., description="事件日期")
     description: Optional[str] = None
     file_path: Optional[str] = Field(None, max_length=128)

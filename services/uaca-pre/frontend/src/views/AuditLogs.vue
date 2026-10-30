@@ -75,7 +75,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { getAuditLogs, type AuditLog } from '@/api/audit'
+import { getAuditLogs, type AuditLog, type AuditLogParams } from '@/api/audit'
 
 const logs = ref<AuditLog[]>([])
 const total = ref(0)
@@ -86,25 +86,35 @@ const filter = ref({
   page_size: 20,
   user_name: '',
   module: '',
-  date_range: null as any,
+  date_range: null as [string, string] | null,
 })
 
 function actionTagType(action: string) {
-  const map: Record<string, string> = { create: 'success', update: 'warning', delete: 'danger', login: 'info' }
-  return map[action] || ''
+  // 后端 action 为大写枚举（CREATE/UPDATE/DELETE/LOGIN/LOGIN_FAIL/GRANT/REVOKE），
+  // 键对齐大写并做 toUpperCase 兜底，避免恒走默认色
+  const map: Record<string, string> = {
+    CREATE: 'success',
+    UPDATE: 'warning',
+    DELETE: 'danger',
+    GRANT: 'success',
+    REVOKE: 'warning',
+    LOGIN: 'info',
+    LOGIN_FAIL: 'danger',
+  }
+  return map[(action || '').toUpperCase()] || ''
 }
 
 async function loadLogs() {
   loading.value = true
   try {
-    const params: any = { page: filter.value.page, page_size: filter.value.page_size }
+    const params: AuditLogParams = { page: filter.value.page, page_size: filter.value.page_size }
     if (filter.value.user_name) params.user_name = filter.value.user_name
     if (filter.value.module) params.module = filter.value.module
     if (filter.value.date_range) {
       params.start_date = filter.value.date_range[0]
       params.end_date = filter.value.date_range[1]
     }
-    const res: any = await getAuditLogs(params)
+    const res = await getAuditLogs(params)
     logs.value = res?.items || []
     total.value = res?.total || 0
   } finally {

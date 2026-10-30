@@ -17,7 +17,7 @@ router = APIRouter(prefix="/policies")
 
 @router.get("")
 async def list_policies(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     category: str | None = None,
     keyword: str | None = None,
@@ -29,7 +29,7 @@ async def list_policies(
         page=page, page_size=page_size, category=category,
         keyword=keyword, is_active=is_active,
     )
-    result = await policy_service.list_policies(req)
+    result = await policy_service.list_policies(req, user.org_id)
     return success(result)
 
 
@@ -39,7 +39,7 @@ async def create_policy(
     user: CurrentUser = Depends(require_permission("policy:write")),
 ):
     """发布制度。"""
-    result = await policy_service.create_policy(req, user.user_id)
+    result = await policy_service.create_policy(req, user.user_id, user.org_id)
     return success(result, "制度已发布")
 
 
@@ -60,7 +60,7 @@ async def update_policy(
     user: CurrentUser = Depends(require_permission("policy:write")),
 ):
     """更新制度。"""
-    result = await policy_service.update_policy(policy_id, req, user.user_id)
+    result = await policy_service.update_policy(policy_id, req, user.user_id, user.org_id)
     return success(result, "制度已更新")
 
 
@@ -70,5 +70,5 @@ async def revoke_policy(
     user: CurrentUser = Depends(require_permission("policy:write")),
 ):
     """撤回制度。"""
-    result = await policy_service.revoke_policy(policy_id, user.user_id)
+    result = await policy_service.revoke_policy(policy_id, user.user_id, user.org_id)
     return success(result, "制度已撤回")

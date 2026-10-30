@@ -3,9 +3,11 @@
 - 列头按 df_field_map 映射校验（未映射列忽略，缺失必填列拒绝）
 - file_hash 幂等：同文件重复上传直接拒绝
 - 错误行收集回执（行号 + 原因），全部失败则整批拒绝
+- xlsx 解析走 asyncio.to_thread（P2-4：openpyxl 同步解析不阻塞事件循环）
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
@@ -14,6 +16,7 @@ import re
 
 from ..database import db
 from ..sql import batches as batch_sql
+from ..sql import imports as import_sql
 from ..sql import tasks as task_sql
 from ..sql import views as view_sql
 from .sync_runner import PG_IDENT_RE, SyncError
@@ -28,7 +31,7 @@ def _safe(col: str) -> str:
 
 
 def _read_file(filename: str, content: bytes) -> list[dict]:
-    """解析 xlsx/csv → list[dict]（列头小写）。"""
+    """解析 xlsx/csv → list[dict]（列头小写）。仅支持 .xlsx/.csv（P3-1：openpyxl 不支持 .xls）。"""
     if filename.lower().endswith(".csv"):
         text = content.decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(text))
@@ -46,28 +49,23 @@ def _read_file(filename: str, content: bytes) -> list[dict]:
 
 
 async def import_file(view: dict, filename: str, content: bytes, uploader_id: int) -> dict:
-    """导入绩效文件。返回 {status, imported, errors}。"""
+    """导入绩效文件。返回 {status, imported, total, errors, batch_id}（P1-4 契约）。"""
     file_hash = hashlib.sha256(content).hexdigest()
-    existing = await db.fetchrow(
-        "SELECT id, status FROM datafront.df_import_file WHERE view_def_id=$1 AND file_hash=$2",
-        view["id"], file_hash,
-    )
+    existing = await import_sql.get_import_file_by_hash(db, view["id"], file_hash)
     if existing:
         return {"status": "rejected", "imported": 0,
                 "errors": [f"文件已导入过（记录 #{existing['id']}，状态 {existing['status']}）"]}
 
-    import_id = await db.insert(
-        """
-        INSERT INTO datafront.df_import_file (view_def_id, file_name, file_hash, uploader_id, status)
-        VALUES ($1,$2,$3,$4,'parsing')
-        """,
-        view["id"], filename, file_hash, uploader_id,
+    import_id = await import_sql.insert_import_file(
+        db, view_def_id=view["id"], file_name=filename,
+        file_hash=file_hash, uploader_id=uploader_id,
     )
     batch = await batch_sql.create_batch(
         db, task_type="sync", task_id=0, view_def_id=view["id"], trigger_type="manual",
     )
     try:
-        rows = _read_file(filename, content)
+        # P2-4：xlsx 同步解析移入线程池，避免大文件解析阻塞事件循环
+        rows = await asyncio.to_thread(_read_file, filename, content)
         if not rows:
             raise SyncError("文件无数据行")
         maps = await view_sql.list_field_maps(db, view["id"])
@@ -80,15 +78,9 @@ async def import_file(view: dict, filename: str, content: bytes, uploader_id: in
         st = await task_sql.get_sync_task_by_code(db, f"sync_{view['view_code'].lower()}")
 
         cols = ["org_id", "source_system", "sync_batch_id"] + [_safe(m["target_column"]) for m in maps]
-        ph = ", ".join(f"${i}" for i in range(1, len(cols) + 1))
         uniq = _safe(view["uniq_field"])
         # ods 表只有 (org_id, uniq_field) 一个唯一键，故不写冲突目标列的 ON DUPLICATE KEY 等价原行为
-        sql = (
-            f"INSERT INTO datafront.{_safe(view['target_table'])} "
-            f"({', '.join(f'`{c}`' for c in cols)}) VALUES ({ph}) "
-            f"ON DUPLICATE KEY UPDATE "
-            + ", ".join(f"`{c}`=VALUES(`{c}`)" for c in cols if c not in ("org_id", uniq))
-        )
+        sql = import_sql.build_upsert_sql(_safe(view["target_table"]), cols, uniq)
         errors: list[str] = []
         imported = 0
         for n, row in enumerate(rows, start=2):
@@ -104,9 +96,9 @@ async def import_file(view: dict, filename: str, content: bytes, uploader_id: in
                     errors.append("错误过多，中止（已处理前 50 个错误）")
                     break
         status = "imported" if imported else "rejected"
-        await db.execute(
-            "UPDATE datafront.df_import_file SET status=$2, batch_id=$3, error_msg=$4 WHERE id=$1",
-            import_id, status, batch["id"], "; ".join(errors)[:2000],
+        await import_sql.finish_import_file(
+            db, import_id=import_id, status=status, batch_id=batch["id"],
+            error_msg="; ".join(errors)[:2000],
         )
         await batch_sql.finish_batch(
             db, batch_id=batch["id"],
@@ -119,15 +111,17 @@ async def import_file(view: dict, filename: str, content: bytes, uploader_id: in
                 db, task_id=st["id"], status="success" if imported else "failed",
                 message=f"文件导入 {imported}/{len(rows)} 行（{filename}）",
             )
-        return {"status": status, "imported": imported, "total": len(rows), "errors": errors}
+        # P1-4：契约以后端为准（status=imported/rejected + imported/total/errors），
+        # 补 batch_id 供前端跳转运行监控
+        return {"status": status, "imported": imported, "total": len(rows),
+                "errors": errors, "batch_id": batch["id"]}
     except Exception as e:  # noqa: BLE001
         msg = f"{type(e).__name__}: {e}"
-        await db.execute(
-            "UPDATE datafront.df_import_file SET status='rejected', error_msg=$2 WHERE id=$1",
-            import_id, msg[:2000],
-        )
+        logger.exception("文件导入失败 %s（批次 %s）", filename, batch["id"])
+        await import_sql.reject_import_file(db, import_id=import_id, error_msg=msg[:2000])
         await batch_sql.finish_batch(
             db, batch_id=batch["id"], status="failed", rows_scanned=0, rows_upserted=0,
             rows_revoked=0, duration_ms=0, error_summary=msg,
         )
-        return {"status": "rejected", "imported": 0, "errors": [msg]}
+        return {"status": "rejected", "imported": 0, "total": 0,
+                "errors": [msg], "batch_id": batch["id"]}

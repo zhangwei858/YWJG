@@ -107,10 +107,7 @@ async def delete_course(course_id: int, user_id: int) -> dict:
         raise NotFoundError("课程不存在")
 
     # 检查是否有报名
-    enrollment_count = await db.fetchval(
-        "SELECT COUNT(*) FROM t_admin_train_enroll WHERE course_id=$1 AND is_deleted=0",
-        course_id,
-    )
+    enrollment_count = await db.fetchval(sql.ENROLL_COUNT_BY_COURSE, course_id)
     if enrollment_count > 0:
         raise ValidationError("该课程有学员报名，无法删除")
 
@@ -210,10 +207,7 @@ async def delete_question(question_id: int, user_id: int | None = None) -> dict:
 
 async def get_user_physician(user_id: int) -> int:
     """按登录用户解析医师档案 id（sys_user.physician_id）。"""
-    physician_id = await db.fetchval(
-        "SELECT physician_id FROM `public`.`sys_user` WHERE id = $1 AND is_deleted = 0",
-        user_id,
-    )
+    physician_id = await db.fetchval(sql.USER_PHYSICIAN_ID_GET, user_id)
     return _resolve_physician_id(user_id, physician_id)
 
 
@@ -228,10 +222,7 @@ async def enroll_course(course_id: int, physician_id: int, user_id: int | None =
         raise NotFoundError("课程不存在")
 
     # 检查医师是否存在（吞错报名会造成幽灵报名，后续 start/submit 必 404）
-    physician = await db.fetchrow(
-        "SELECT id, name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
-        physician_id,
-    )
+    physician = await db.fetchrow(sql.PHYSICIAN_EXIST_GET, physician_id)
     if not physician:
         raise ValidationError("医师不存在，无法报名")
 
@@ -268,7 +259,7 @@ async def start_exam(enrollment_id: int, physician_id: int) -> dict:
     """开始考试，返回题目。"""
     # 检查报名记录
     enrollment = await db.fetchrow(
-        "SELECT id, course_id FROM t_admin_train_enroll WHERE id=$1 AND physician_id=$2 AND is_deleted=0",
+        sql.ENROLL_GET_BY_ID,
         enrollment_id, physician_id,
     )
     if not enrollment:
@@ -310,17 +301,14 @@ async def submit_exam(enrollment_id: int, physician_id: int, req: ExamSubmit,
     """提交答卷，自动判分。"""
     # 获取报名记录和课程
     enrollment = await db.fetchrow(
-        "SELECT id, course_id FROM t_admin_train_enroll WHERE id=$1 AND physician_id=$2 AND is_deleted=0",
+        sql.ENROLL_GET_BY_ID,
         enrollment_id, physician_id,
     )
     if not enrollment:
         raise NotFoundError("报名记录不存在")
 
     # 防重复刷分（ADMIN-010）：已通过即锁定；未及格允许重考
-    passed_row = await db.fetchrow(
-        "SELECT id FROM t_admin_train_exam WHERE enrollment_id = $1 AND passed = 1 AND is_deleted = 0 LIMIT 1",
-        enrollment_id,
-    )
+    passed_row = await db.fetchrow(sql.PASSED_EXAM_GET, enrollment_id)
     if passed_row:
         raise ValidationError("该课程考试已通过，不能重复交卷")
 

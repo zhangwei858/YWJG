@@ -17,7 +17,7 @@ router = APIRouter(prefix="/residency-totals")
 
 @router.get("")
 async def list_residency(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     status: int | None = Query(None, ge=0, le=2),
     physician_id: int | None = None,
@@ -27,7 +27,7 @@ async def list_residency(
     req = ResidencyQuery(
         page=page, page_size=page_size, status=status, physician_id=physician_id,
     )
-    result = await residency_service.list_residency(req)
+    result = await residency_service.list_residency(req, user.org_id)
     return success(result)
 
 
@@ -37,7 +37,7 @@ async def apply_residency(
     user: CurrentUser = Depends(require_permission("residency:apply")),
 ):
     """提交住院总申请。"""
-    result = await residency_service.apply_residency(req, user.user_id)
+    result = await residency_service.apply_residency(req, user.user_id, user.org_id)
     return success(result, "申请已提交")
 
 
@@ -48,5 +48,5 @@ async def approve_residency(
     user: CurrentUser = Depends(require_permission("residency:approve")),
 ):
     """审批住院总申请。"""
-    result = await residency_service.approve_residency(residency_id, req, user.user_id)
+    result = await residency_service.approve_residency(residency_id, req, user.user_id, user.org_id)
     return success(result, "审批完成")

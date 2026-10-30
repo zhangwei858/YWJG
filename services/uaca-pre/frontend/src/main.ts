@@ -1,5 +1,5 @@
 import { initSSOLogin } from '@/utils/sso-init'
-import { createApp } from 'vue'
+import { createApp, type Component } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
@@ -14,7 +14,7 @@ const app = createApp(App)
 
 // 注册 Element Plus 图标
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(key, component as any)
+  app.component(key, component as Component)
 }
 
 app.use(createPinia())
@@ -27,7 +27,7 @@ import CrownIcon from '@/components/icons/CrownIcon.vue'
 import TestTubeIcon from '@/components/icons/TestTubeIcon.vue'
 import RadarIcon from '@/components/icons/RadarIcon.vue'
 for (const [name, comp] of Object.entries({ BugIcon, CrownIcon, TestTubeIcon, RadarIcon })) {
-  app.component(name, comp as any)
+  app.component(name, comp as Component)
 }
 
 initSSOLogin()

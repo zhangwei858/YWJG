@@ -1,10 +1,14 @@
-"""科室相关原生 SQL。"""
+"""科室相关原生 SQL。
+
+P3（2026-10-28 审核）：department 归 administration 所有（约定 2.2），
+非自有表一律 `public`.`表名` 全限定引用，显式表达跨域只读依赖。
+"""
 from __future__ import annotations
 
 DEPARTMENT_ALL = """
 SELECT id, dept_code, dept_name, parent_id, category, sort_order,
        contact_phone, contact_person, status, created_at, updated_at
-FROM department
+FROM `public`.`department`
 WHERE is_deleted = 0
 ORDER BY sort_order, id
 """
@@ -12,7 +16,7 @@ ORDER BY sort_order, id
 DEPARTMENT_GET = """
 SELECT id, dept_code, dept_name, parent_id, category, sort_order,
        contact_phone, contact_person, status, created_at, updated_at
-FROM department
+FROM `public`.`department`
 WHERE id = $1 AND is_deleted = 0
 """
 
@@ -26,7 +30,7 @@ SELECT d.id, d.dept_code, d.dept_name, d.parent_id, d.category, d.sort_order,
        d.contact_phone, d.contact_person, d.status, d.created_at, d.updated_at,
        (SELECT COUNT(*) FROM `admin`.t_admin_physician p
          WHERE p.dept_id = d.id AND p.is_deleted = 0) AS physician_count
-FROM department d
+FROM `public`.`department` d
 WHERE d.is_deleted = 0 AND ($1 IS NULL OR d.org_id IS NULL OR d.org_id = $1)
 ORDER BY d.sort_order, d.id
 """

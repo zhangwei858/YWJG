@@ -24,13 +24,9 @@ async def create_committee(req: CommitteeCreate, creator_id: int) -> dict:
     """创建委员会。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, creator_id, None, "t_admin_committee")
+        from ..sql import committees as sql
         new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_committee (
-                committee_code, committee_name, committee_type, description,
-                chair_id, meeting_cycle, quorum_count, status, created_by, updated_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
-            """,
+            sql.COMMITTEE_INSERT,
             req.committee_code, req.committee_name, req.committee_type,
             req.description, req.chair_id, req.meeting_cycle,
             req.quorum_count, creator_id, creator_id,
@@ -123,27 +119,18 @@ async def list_meetings(committee_id: int, req: CommitteeMeetingQuery) -> dict:
 async def create_meeting(committee_id: int, req: CommitteeMeetingCreate, creator_id: int) -> dict:
     """创建会议记录。"""
     # 校验委员会存在
-    t_admin_committee = await db.fetchrow(
-        "SELECT id FROM t_admin_committee WHERE id = $1 AND is_deleted = 0", committee_id,
-    )
+    from ..sql import committees as sql
+    t_admin_committee = await db.fetchrow(sql.COMMITTEE_EXIST_GET, committee_id)
     if not t_admin_committee:
         raise NotFoundError("委员会不存在")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, creator_id, None, "t_admin_committee")
         # meeting_no：CM-委员会ID-序号（fn_nextval 原子递增，防并发重号 ADMIN-015）
-        seq = await conn.fetchval(
-            "SELECT `public`.`fn_nextval`($1)", f"admin.cm_meet_{committee_id}"
-        )
+        seq = await conn.fetchval(sql.MEETING_SEQ_NEXT, f"admin.cm_meet_{committee_id}")
         meeting_no = f"CM-{committee_id:04d}-{seq:03d}"
         new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_committee_meet (
-                committee_id, meeting_no, title, meeting_date, meeting_type,
-                location, attendees, agenda, minutes, decisions,
-                status, created_by, updated_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12)
-            """,
+            sql.MEETING_INSERT,
             committee_id, meeting_no, req.title, req.meeting_date, req.meeting_type,
             req.location, req.attendees, req.agenda, req.minutes, req.decisions,
             creator_id, creator_id,

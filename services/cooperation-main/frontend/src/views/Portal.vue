@@ -162,14 +162,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
-import { getLeaderDashboard, getAlerts } from '@/api/dashboard'
+import { broadcastLogoutToChildren } from '@ywjg/shared/sso'
+import { getLeaderDashboard, getAlerts, type LeaderDashboard } from '@/api/dashboard'
 import {
   DocumentChecked, Check, TrendCharts, Warning, DataAnalysis, Reading,
-  Management, Tickets, Odometer, Connection,
+  Management, Odometer, Connection,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -262,8 +263,19 @@ const services: Svc[] = [
   { key:'data-front',    title:'数据集成和公共计算', description:'数据接入、视图映射与跑批调度',   icon:Connection,    grad:'linear-gradient(135deg,#14b8a6,#2dd4bf)', url:APP_URLS['data-front'], actions:['源库连接','视图映射','跑批调度','运行监控'] },
 ]
 
-// 已打开的服务窗口引用（用于复用）
+// 已打开的服务窗口映射与 500ms 凭据重发句柄统一管理：
+// 登出（handleLogout）与组件卸载（onUnmounted）都会全量清理，杜绝句柄泄漏与旧凭据续发
 const serviceWindows = ref<Record<string, Window | null>>({})
+const authTimers: Record<string, ReturnType<typeof setInterval>> = {}
+
+/** 停止指定 key（缺省为全部）窗口的凭据周期重发句柄 */
+function stopAuthBroadcast(key?: string): void {
+  const keys = key !== undefined ? [key] : Object.keys(authTimers)
+  for (const k of keys) {
+    const timer = authTimers[k]
+    if (timer !== undefined) { clearInterval(timer); delete authTimers[k] }
+  }
+}
 
 function openService(s: Svc) {
   const token = localStorage.getItem('access_token')
@@ -274,39 +286,51 @@ function openService(s: Svc) {
   // 通过 postMessage 安全传递 token（不经过 URL）：
   // 立即首发一条，此后每 500ms 重发直到子窗口关闭。
   // 每次发送都重读 localStorage 最新值——门户静默刷新（token 轮换）后，
-  // 子窗口才能收到新 token，避免轮换分歧导致子窗口会话被吊销
+  // 子窗口才能收到新 token，避免轮换分歧导致子窗口会话被吊销；
+  // 读不到新值（登出已清空 localStorage）即不发送，绝不回退重发旧 token
   const sendAuth = (win: Window) => {
+    const current = localStorage.getItem('access_token')
+    if (!current) return
     try {
       win.postMessage(
-        { type: 'SSO_AUTH', token: localStorage.getItem('access_token') || token, refresh_token: localStorage.getItem('refresh_token') || '', username: auth.user?.username || '', real_name: auth.user?.real_name || '' },
+        { type: 'SSO_AUTH', token: current, refresh_token: localStorage.getItem('refresh_token') || '', username: auth.user?.username || '', real_name: auth.user?.real_name || '' },
         u.origin,
       )
     } catch {}
   }
 
   // 复用已有窗口：相同 key 不重复打开（同时补发登录态，子窗口可能停在登录页）
-  if (serviceWindows.value[s.key]) {
-    const reused = serviceWindows.value[s.key]
-    if (reused && !reused.closed) {
-      reused.focus()
-      sendAuth(reused)
-      return
-    }
+  const existing = serviceWindows.value[s.key]
+  if (existing && !existing.closed) {
+    existing.focus()
+    sendAuth(existing)
+    return
   }
 
   const win = window.open(u.toString(), s.key)
   if (!win) { ElMessage.error('请允许弹窗'); return }
 
+  // 同 key 重开前先清旧句柄，避免双 interval 并发重发
+  stopAuthBroadcast(s.key)
   sendAuth(win)
-  const timer = setInterval(() => {
-    if (win.closed) { clearInterval(timer); delete serviceWindows.value[s.key]; return }
+  authTimers[s.key] = setInterval(() => {
+    if (win.closed) { stopAuthBroadcast(s.key); delete serviceWindows.value[s.key]; return }
     sendAuth(win)
   }, 500)
 
   serviceWindows.value[s.key] = win
 }
 
-function handleLogout() { auth.logout(); router.push('/login') }
+/** 退出登录：向全部子窗口广播 SSO_LOGOUT 并停止凭据重发，再清理本地会话 */
+function handleLogout() {
+  // SHR-011：子窗口收到广播后清理本地凭据并标记 token 已否决（拒绝重放注入）
+  broadcastLogoutToChildren(Object.values(serviceWindows.value))
+  // 登出后不得再向子窗口重发任何凭据——先停全部重发句柄再清本地 token
+  stopAuthBroadcast()
+  serviceWindows.value = {}
+  auth.logout()
+  router.push('/login')
+}
 
 // 初始化 ECharts
 function initIncidentChart() {
@@ -327,21 +351,21 @@ async function loadDashboard() {
       getAlerts({ limit: 20 }),
     ])
     // 拦截器已解包 response.data.data，这里拿到的直接是业务数据
-    const d = dashRes || {}
+    const d: Partial<LeaderDashboard> = dashRes || {}
     kpiValue.value = d.kpi || { credential_compliance_rate: 0, supervision_pass_rate: 0 }
     credentialAlerts.value = d.credential_alerts || { urgent: 0, warning: 0, notice: 0 }
     
     // 不良事件趋势图
     const trend = d.incident_trend || []
-    incidentMonths.value = trend.map((t: any) => t.month)
-    incidentCounts.value = trend.map((t: any) => t.count)
-    incidentSevere.value = trend.map((t: any) => t.severe_count)
+    incidentMonths.value = trend.map((t) => t.month)
+    incidentCounts.value = trend.map((t) => t.count)
+    incidentSevere.value = trend.map((t) => t.severe_count)
     incidentLoaded.value = true
     nextTick(() => { initIncidentChart() })
     
     // 预警列表
     // alertRes 同样已被拦截器解包为数组本身
-    alerts.value = (Array.isArray(alertRes) ? alertRes : []).slice(0, 8).map((a: any) => ({
+    alerts.value = (Array.isArray(alertRes) ? alertRes : []).slice(0, 8).map((a) => ({
       id: a.alert_id,
       title: a.title,
       dept: a.dept_name || '未知科室',
@@ -363,12 +387,11 @@ onMounted(() => {
 })
 onUnmounted(() => {
   if (timer !== null) { clearInterval(timer); timer = null }
+  // 组件卸载时清理全部子窗口凭据重发句柄
+  stopAuthBroadcast()
   window.removeEventListener('resize', handleResize)
   incidentChart?.dispose()
 })
-
-// watch feedLayout to re-render if needed
-watch(feedLayout, () => {})
 </script>
 
 <style scoped>

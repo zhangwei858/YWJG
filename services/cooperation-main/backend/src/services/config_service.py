@@ -10,6 +10,7 @@ from typing import Any
 
 from ..core.exceptions import NotFoundError
 from ..database import db
+from ..sql import config as config_sql
 
 logger = logging.getLogger(__name__)
 
@@ -23,14 +24,7 @@ async def list_configs(category: str | None = None) -> list[dict]:
         where += f" AND c.category = ${idx}"; args.append(category); idx += 1
 
     rows = await db.fetch(
-        f"""
-        SELECT c.id, c.config_key, c.config_value, c.category, c.description,
-               c.updated_by, u.real_name AS updater_name, c.updated_at
-        FROM sys_config c
-        LEFT JOIN sys_user u ON c.updated_by = u.id AND u.is_deleted = 0
-        WHERE {where}
-        ORDER BY category, config_key
-        """,
+        config_sql.CONFIG_LIST.format(where=where),
         *args,
     )
     return [
@@ -50,21 +44,14 @@ async def list_configs(category: str | None = None) -> list[dict]:
 
 async def update_config(key: str, req_value: str, operator_id: int) -> dict:
     """更新配置值。"""
-    existing = await db.fetchrow(
-        "SELECT id, config_key FROM sys_config WHERE config_key = $1 AND is_deleted = 0",
-        key,
-    )
+    existing = await db.fetchrow(config_sql.CONFIG_BY_KEY, key)
     if not existing:
         raise NotFoundError(f"配置项不存在: {key}")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "sys_config")
         await conn.execute(
-            """
-            UPDATE sys_config
-            SET config_value = $1, updated_at = NOW(), updated_by = $2
-            WHERE config_key = $3 AND is_deleted = 0
-            """,
+            config_sql.CONFIG_VALUE_UPDATE,
             req_value, operator_id, key,
         )
     logger.info("系统配置更新: key=%s", key)

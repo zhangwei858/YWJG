@@ -223,7 +223,7 @@ function onReset() {
 }
 
 function goApply() {
-  router.push('/mdt/apply')
+  router.push({ name: 'MdtApply' })
 }
 
 async function viewDetail(id: number) {

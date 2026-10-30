@@ -6,25 +6,26 @@ import logging
 
 from ..database import db
 from ..sql import batches as batch_sql
+from ..engine.sync_runner import _pg_safe
 
 logger = logging.getLogger(__name__)
 
 
 async def check_batch(batch_id: int) -> list[dict]:
     """对单个 sync 批次执行可用检查，结果写 df_check_result。"""
-    batch = await db.fetchrow("SELECT * FROM datafront.df_batch WHERE id=$1", batch_id)
+    batch = await batch_sql.get_batch(db, batch_id)
     if batch is None:
         return []
     results: list[dict] = []
-    view = await db.fetchrow(
-        "SELECT * FROM datafront.df_view_def WHERE id=$1", batch["view_def_id"]
-    ) if batch["view_def_id"] else None
+    view = await batch_sql.get_view_def(db, batch["view_def_id"]) if batch["view_def_id"] else None
 
     # 1) 行数一致（批次登记 vs 目标表当日计数）
     if view:
+        # 防御纵深（P0 边缘）：对账 SQL 内插的表名/列名过目标侧白名单——
+        # 写入口已有校验，这里补最后一道运行时防线，不合法直接抛 SyncError
+        table = _pg_safe(view["target_table"])
         actual = await db.fetchval(
-            f"SELECT count(*) FROM datafront.{view['target_table']} "
-            f"WHERE sync_batch_id=$1", batch_id,
+            batch_sql.COUNT_TARGET_BY_BATCH.format(table=table), batch_id,
         )
         expect = batch["rows_upserted"] or 0
         ok = (actual or 0) >= expect if batch["status"] == "success" else True
@@ -34,26 +35,19 @@ async def check_batch(batch_id: int) -> list[dict]:
 
         # 2) 幂等键重复
         if view["uniq_field"]:
+            uniq = _pg_safe(view["uniq_field"])
             dup = await db.fetchval(
-                f"SELECT count(*) FROM (SELECT 1 FROM datafront.{view['target_table']} "
-                f"WHERE org_id=1 GROUP BY {view['uniq_field']} HAVING count(*)>1) d"
+                batch_sql.COUNT_UNIQ_DUP.format(table=table, uniq=uniq)
             )
             ok = (dup or 0) == 0
             await _save(batch_id, "uniq_dup", ok, "0", str(dup), None)
             results.append({"check": "uniq_dup", "passed": ok})
 
     # 3) 费用三方（每日首个成功批次后跑，容忍 1 元差）
-    # 总费用 zfy 在首页索引表 ods_ba_index（ods_ba 是 211 字段基本信息表，没有费用列）
-    fee = await db.fetchrow(
-        """
-        SELECT
-          (SELECT zfy FROM datafront.ods_ba_index WHERE org_id=1 AND zfy IS NOT NULL
-           ORDER BY synced_at DESC LIMIT 1) AS ba_zfy,
-          (SELECT SUM(je) FROM datafront.ods_fee_detail WHERE org_id=1
-           AND relation_field = (SELECT relation_field FROM datafront.ods_ba_index
-                                 WHERE org_id=1 ORDER BY synced_at DESC LIMIT 1)) AS detail_sum
-        """
-    )
+    # 总费用 zfy 在首页索引表 ods_ba_index（ods_ba 是 211 字段基本信息表，没有费用列）。
+    # P2-7：按 relation 关联同一病案比较——取最新一条有费用的索引行，明细合计限定
+    # 同一 relation_field，不再"最新索引行 zfy 对最新明细"两行各说各话（不同病案恒报警）
+    fee = await batch_sql.fee_three_way(db)
     if fee and fee["ba_zfy"] is not None and fee["detail_sum"] is not None:
         diff = abs(float(fee["ba_zfy"]) - float(fee["detail_sum"]))
         ok = diff <= 1.0

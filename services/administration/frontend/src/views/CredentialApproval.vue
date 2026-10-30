@@ -2,7 +2,7 @@
   <div class="page-card">
     <div class="flex-between mb-md">
       <h2>审批工作台</h2>
-      <el-button :icon="Back" @click="$router.push('/credentials')">返回列表</el-button>
+      <el-button :icon="Back" @click="$router.push({ name: 'CredentialList' })">返回列表</el-button>
     </div>
 
     <el-tabs v-model="activeTab" @tab-change="loadData">
@@ -210,8 +210,12 @@ function formatDate(s: string | null): string {
 }
 
 onMounted(async () => {
-  credentialTypes.value = await listCredentialTypes()
-  loadPending()
+  try {
+    credentialTypes.value = await listCredentialTypes()
+    await loadPending()
+  } catch {
+    // 请求类异常已由 request 拦截器统一弹出提示，此处静默避免双弹
+  }
 })
 </script>
 

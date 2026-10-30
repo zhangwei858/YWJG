@@ -80,14 +80,14 @@ const cols = computed<string[]>(() => {
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 async function loadTables() {
-  tables.value = (await listPreviewTables()) as any
+  tables.value = await listPreviewTables()
 }
 
 async function loadRows() {
   if (!selectedTable.value) return
   loading.value = true
   try {
-    const res: any = await previewTable(selectedTable.value, page.value, pageSize)
+    const res = await previewTable(selectedTable.value, page.value, pageSize)
     rows.value = res.rows || []
     total.value = res.total || 0
   } finally {

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 
 from ..database import db as _db
+from ..utils.mask import mask_name, mask_patient_no
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +33,15 @@ async def list_anomalies(
     drg_group: str | None,
     page: int,
     page_size: int,
+    keyword: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
 ) -> dict:
-    """分页查询异常记录，JOIN v_drg_mr_wide（宽表拆分兼容视图）获取病例信息。"""
+    """分页查询异常记录，JOIN v_drg_mr_wide（宽表拆分兼容视图）获取病例信息。
+
+    keyword 按病案号/患者姓名模糊过滤（DRGQuery 页搜索框）；
+    start_date/end_date 按病例入院日期过滤（DRGQuery 页日期区间）。
+    """
     conditions = ["a.is_deleted = 0"]
     args: list = []
     idx = 1
@@ -49,6 +57,33 @@ async def list_anomalies(
     if drg_group:
         conditions.append(f"a.drg_code = ${idx}")
         args.append(drg_group)
+        idx += 1
+    if keyword:
+        # 病案号/患者姓名任一命中；计数与列表共用同一 EXISTS 子查询保证口径一致
+        conditions.append(
+            f"EXISTS (SELECT 1 FROM v_drg_mr_wide km WHERE km.id = a.record_id "
+            f"AND km.is_deleted = 0 "
+            f"AND (km.`病案号` LIKE ${idx} OR km.`姓名` LIKE ${idx}))"
+        )
+        args.append(f"%{keyword}%")
+        idx += 1
+    if start_date:
+        conditions.append(
+            f"EXISTS (SELECT 1 FROM v_drg_mr_wide dm WHERE dm.id = a.record_id "
+            f"AND dm.is_deleted = 0 "
+            f"AND dm.`入院时间` REGEXP '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$' "
+            f"AND STR_TO_DATE(dm.`入院时间`, '%Y/%m/%d') >= ${idx})"
+        )
+        args.append(start_date)
+        idx += 1
+    if end_date:
+        conditions.append(
+            f"EXISTS (SELECT 1 FROM v_drg_mr_wide dm WHERE dm.id = a.record_id "
+            f"AND dm.is_deleted = 0 "
+            f"AND dm.`入院时间` REGEXP '^[0-9]{{4}}/[0-9]{{1,2}}/[0-9]{{1,2}}$' "
+            f"AND STR_TO_DATE(dm.`入院时间`, '%Y/%m/%d') <= ${idx})"
+        )
+        args.append(end_date)
         idx += 1
 
     where = " AND ".join(conditions)
@@ -106,8 +141,9 @@ async def list_anomalies(
             "status_name": STATUS_NAMES.get(int(r["status"] or 0), ""),
             "review_comment": r["review_comment"] or "",
             "created_at": str(r["created_at"])[:19] if r["created_at"] else "",
-            "patient_no": r["病案号"] or "",
-            "patient_name": r["patient_name"] or "",
+            # P2-1：患者姓名/病案号出口脱敏
+            "patient_no": mask_patient_no(r["病案号"]),
+            "patient_name": mask_name(r["patient_name"]),
             "gender": r["性别"] or "",
             "dept_name": r["出院科别"] or "",
             "diagnosis_name": r["出院主要诊断名称"] or "",
@@ -144,7 +180,7 @@ async def get_anomaly(anomaly_id: int) -> dict:
     if row is None:
         raise ValueError(f"异常记录不存在: {anomaly_id}")
 
-    # 病例基本信息
+    # 病例基本信息（病案可能已被清理：case_row 为空时 case_info 全字段回退空值，不再 500）
     case_row = await _db.fetchrow(
         """
         SELECT
@@ -170,6 +206,8 @@ async def get_anomaly(anomaly_id: int) -> dict:
         """,
         row["record_id"],
     )
+    # P2-10：统一判空守卫（此前除 record_id 外取值无守卫，病案缺失即 500）
+    case = case_row or {}
 
     # 处理记录（同一 record_id 的多条异常处理日志）
     handle_rows = await _db.fetch(
@@ -215,22 +253,23 @@ async def get_anomaly(anomaly_id: int) -> dict:
         "created_at": str(row["created_at"])[:19] if row["created_at"] else "",
         "updated_at": str(row["updated_at"])[:19] if row["updated_at"] else "",
         "case_info": {
-            "record_id": int(case_row["record_id"]) if case_row else None,
-            "patient_no": case_row["病案号"] or "",
-            "patient_name": case_row["patient_name"] or "",
-            "gender": case_row["性别"] or "",
-            "age": case_row["age"] or "",
-            "dept_code": case_row["出院科别"] or "",
-            "dept_name": case_row["dept_name"] or "",
-            "diagnosis_code": case_row["出院主要诊断编码"] or "",
-            "diagnosis_name": case_row["出院主要诊断名称"] or "",
-            "surgery_name": case_row["主要手术操作名称"] or "",
-            "los_days": int(case_row["los_days"]) if case_row and case_row["los_days"] else None,
-            "total_cost": float(case_row["住院总费用"]) if case_row and case_row["住院总费用"] else None,
-            "self_pay": float(case_row["self_pay"]) if case_row and case_row["self_pay"] else None,
-            "admit_date": str(case_row["入院时间"])[:10] if case_row and case_row["入院时间"] else "",
-            "discharge_date": str(case_row["出院时间"])[:10] if case_row and case_row["出院时间"] else "",
-            "attending_physician": case_row["主治医师"] or "",
+            "record_id": int(case["record_id"]) if case.get("record_id") is not None else None,
+            # P2-1：患者姓名/病案号出口脱敏
+            "patient_no": mask_patient_no(case.get("病案号")),
+            "patient_name": mask_name(case.get("patient_name")),
+            "gender": case.get("性别") or "",
+            "age": case.get("age") or "",
+            "dept_code": case.get("出院科别") or "",
+            "dept_name": case.get("dept_name") or "",
+            "diagnosis_code": case.get("出院主要诊断编码") or "",
+            "diagnosis_name": case.get("出院主要诊断名称") or "",
+            "surgery_name": case.get("主要手术操作名称") or "",
+            "los_days": int(case["los_days"]) if case.get("los_days") else None,
+            "total_cost": float(case["住院总费用"]) if case.get("住院总费用") else None,
+            "self_pay": float(case["self_pay"]) if case.get("self_pay") else None,
+            "admit_date": str(case["入院时间"])[:10] if case.get("入院时间") else "",
+            "discharge_date": str(case["出院时间"])[:10] if case.get("出院时间") else "",
+            "attending_physician": case.get("主治医师") or "",
         },
         "handle_logs": handles,
     }
@@ -246,19 +285,20 @@ async def handle_anomaly(anomaly_id: int, status: int, handle_remark: str | None
     if existing is None:
         raise ValueError(f"异常记录不存在: {anomaly_id}")
 
-    # 更新处理记录
-    await _db.execute(
-        """
-        UPDATE t_drg_anomaly
-        SET status = $1, review_comment = $2, reviewer_id = $3,
-            reviewed_at = NOW(), updated_at = NOW()
-        WHERE id = $4
-        """,
-        status,
-        handle_remark,
-        reviewer_id,
-        anomaly_id,
-    )
+    # 更新处理记录（事务包裹：与后续状态联动 UPDATE 同事务提交，失败一并回滚）
+    async with _db.transaction() as conn:
+        await conn.execute(
+            """
+            UPDATE t_drg_anomaly
+            SET status = $1, review_comment = $2, reviewer_id = $3,
+                reviewed_at = NOW(), updated_at = NOW()
+            WHERE id = $4
+            """,
+            status,
+            handle_remark,
+            reviewer_id,
+            anomaly_id,
+        )
 
     # 若全部子异常均已处理，同步更新 record_id 下其他未处理异常的状态
     if status in (2, 3):

@@ -76,4 +76,6 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _handle_unknown(_: Request, exc: Exception):
+        # S2：兜底 500 必须留全栈日志（含 request_id），否则线上不可追溯
+        logger.exception("未处理异常: %s: %s", type(exc).__name__, exc)
         return JSONResponse(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, content={"code": 500, "message": "服务器内部错误", "data": None})

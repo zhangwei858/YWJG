@@ -11,6 +11,7 @@ import logging
 from typing import Any, Optional
 
 from ..database import db
+from ..sql import rule_defs as sql
 
 logger = logging.getLogger(__name__)
 
@@ -41,17 +42,7 @@ async def evaluate_rule_group(
         RuleResult: passed=True 放行, passed=False 拦截
     """
     # 1. 加载活跃规则（按优先级降序）
-    rules = await db.fetch(
-        """
-        SELECT rule_id, rule_name, rule_config, priority
-        FROM t_admin_rule_def
-        WHERE rule_group = $1 AND status = 1 AND is_deleted = 0
-          AND (effective_date IS NULL OR effective_date <= CURRENT_DATE)
-          AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE)
-        ORDER BY priority DESC
-        """,
-        rule_group,
-    )
+    rules = await db.fetch(sql.RULE_DEF_ACTIVE_LIST, rule_group)
 
     if not rules:
         return RuleResult(passed=True)  # 无规则则放行

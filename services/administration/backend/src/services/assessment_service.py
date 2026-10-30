@@ -47,24 +47,14 @@ async def list_assessments(req: AssessmentQuery) -> dict:
 async def create_assessment(req: AssessmentCreate, user_id: int) -> dict:
     """创建考核记录。"""
     # 校验医师是否存在
-    phys = await db.fetchval(
-        "SELECT id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
-        req.physician_id,
-    )
+    phys = await db.fetchval(sql_assessments.ASSESSMENT_PHYSICIAN_EXIST_GET, req.physician_id)
     if not phys:
         raise NotFoundError(f"医师ID {req.physician_id} 不存在")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_phys_assess")
         new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_phys_assess (
-                physician_id, assessment_type, assessment_period,
-                clinical_skills, medical_quality, teaching_score,
-                research_score, ethics_score, overall_score,
-                assessment_result, comment, assessor_id, created_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-            """,
+            sql_assessments.ASSESSMENT_INSERT,
             req.physician_id, req.assessment_type, req.assessment_period,
             req.clinical_skills, req.medical_quality, req.teaching_score,
             req.research_score, req.ethics_score, req.overall_score,
@@ -77,25 +67,7 @@ async def create_assessment(req: AssessmentCreate, user_id: int) -> dict:
 
 async def get_assessment(assessment_id: int) -> dict:
     """获取单条考核详情。"""
-    row = await db.fetchrow(
-        """
-        SELECT
-            a.id, a.physician_id, a.assessment_period, a.assessment_type,
-            a.clinical_skills, a.medical_quality, a.teaching_score,
-            a.research_score, a.ethics_score, a.overall_score,
-            a.assessment_result, a.comment, a.assessor_id, a.created_by,
-            a.created_at,
-            p.name AS physician_name,
-            u_assess.real_name AS assessor_name,
-            u_create.real_name AS created_by_name
-        FROM t_admin_phys_assess a
-        LEFT JOIN t_admin_physician p ON a.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN `public`.`sys_user` u_assess ON a.assessor_id = u_assess.id AND u_assess.is_deleted = 0
-        LEFT JOIN `public`.`sys_user` u_create ON a.created_by = u_create.id AND u_create.is_deleted = 0
-        WHERE a.id = $1 AND a.is_deleted = 0
-        """,
-        assessment_id,
-    )
+    row = await db.fetchrow(sql_assessments.ASSESSMENT_GET, assessment_id)
     if not row:
         raise NotFoundError("考核记录不存在")
     return _format(row)

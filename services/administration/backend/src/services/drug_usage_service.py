@@ -8,6 +8,7 @@ import logging
 from typing import Any, Optional
 
 from ..database import db
+from ..sql import drug_usage as sql
 
 logger = logging.getLogger(__name__)
 
@@ -15,37 +16,13 @@ logger = logging.getLogger(__name__)
 async def get_stats(
     dept_id: Optional[int] = None,
     drug_category: Optional[str] = None,
+    org_id: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """用药按类别统计。"""
-    where = "WHERE is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
+    where, args = sql.build_stats_filter(org_id=org_id, dept_id=dept_id,
+                                         drug_category=drug_category)
 
-    if dept_id is not None:
-        where += f" AND department_id = ${idx}"
-        args.append(dept_id)
-        idx += 1
-    if drug_category is not None:
-        where += f" AND drug_category = ${idx}"
-        args.append(drug_category)
-        idx += 1
-
-    rows = await db.fetch(
-        f"""
-        SELECT
-            drug_category,
-            ROUND(AVG(usage_rate), 1) as avg_usage,
-            ROUND(AVG(ddd_value), 1) as avg_ddd,
-            SUM(audit_count) as total_audit,
-            SUM(unreasonable_count) as total_unreasonable,
-            ROUND(SUM(unreasonable_count)*100.0/NULLIF(SUM(audit_count), 0), 1) as unreasonable_rate
-        FROM t_admin_drug_usage
-        {where}
-        GROUP BY drug_category
-        ORDER BY total_audit DESC
-        """,
-        *args,
-    )
+    rows = await db.fetch(sql.stats_sql(where), *args)
     return [dict(r) for r in rows]
 
 
@@ -57,58 +34,20 @@ async def list_cases(
     month: Optional[str] = None,
     sort_field: str = "record_month",
     sort_order: str = "DESC",
+    org_id: Optional[int] = None,
 ) -> dict[str, Any]:
     """用药记录分页列表。"""
-    where = "WHERE du.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-
-    if dept_id is not None:
-        where += f" AND du.department_id = ${idx}"
-        args.append(dept_id)
-        idx += 1
-    if drug_category is not None:
-        where += f" AND du.drug_category = ${idx}"
-        args.append(drug_category)
-        idx += 1
-    if month:
-        where += f" AND du.record_month = ${idx}"
-        args.append(month)
-        idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, dept_id=dept_id,
+                                        drug_category=drug_category, month=month)
 
     # 总数
-    count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM t_admin_drug_usage du {where}",
-        *args,
-    )
+    count_row = await db.fetch(sql.count_sql(where), *args)
     total = int(count_row[0]["c"]) if count_row else 0
 
-    # 排序
-    valid_sort_fields = {"record_month", "usage_rate", "ddd_value", "unreasonable_count"}
-    if sort_field not in valid_sort_fields:
-        sort_field = "record_month"
-    sort_dir = "ASC" if sort_order.upper() == "ASC" else "DESC"
-
-    # 列表
+    # 排序（白名单校验在 sql.list_sql 内完成）
     offset = (page - 1) * page_size
     rows = await db.fetch(
-        f"""
-        SELECT
-            du.id,
-            du.drug_category,
-            du.usage_rate,
-            du.ddd_value,
-            du.audit_count,
-            du.unreasonable_count,
-            du.record_month,
-            du.status,
-            d.dept_name
-        FROM t_admin_drug_usage du
-        JOIN `public`.`department` d ON d.id = du.department_id AND d.is_deleted = 0
-        {where}
-        ORDER BY du.`{sort_field}` {sort_dir}
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, sort_field, sort_order, len(args) + 1, len(args) + 2),
         *args,
         page_size,
         offset,

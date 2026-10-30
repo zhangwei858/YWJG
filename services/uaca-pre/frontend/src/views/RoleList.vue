@@ -47,7 +47,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { listRoles, getRole, updateRolePermissions, listPermissions, type Role } from '@/api/role'
+import { listRoles, getRole, updateRolePermissions, listPermissions, type Role, type PermissionItem } from '@/api/role'
 
 const loading = ref(false)
 const tableData = ref<Role[]>([])
@@ -55,7 +55,7 @@ const permDialog = ref(false)
 const saving = ref(false)
 const currentRole = ref<Role | null>(null)
 const selectedPerms = ref<string[]>([])
-const allPerms = ref<any[]>([])
+const allPerms = ref<PermissionItem[]>([])
 
 const permTransferData = computed(() =>
   allPerms.value.map((p) => ({
@@ -83,7 +83,7 @@ async function handleEditPerms(role: Role) {
   } catch {
     allPerms.value = detail.permissions || []
   }
-  selectedPerms.value = (detail.permissions || []).map((p: any) => p.perm_code)
+  selectedPerms.value = (detail.permissions || []).map((p) => p.perm_code)
   permDialog.value = true
 }
 

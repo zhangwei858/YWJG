@@ -19,21 +19,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { useAuthStore } from '@/stores/auth'
 import AppSidebar from './MedicalQualitySidebar.vue'
 import AppHeader from './AppHeader.vue'
 
 const route = useRoute()
 const userStore = useUserStore()
-const auth = useAuthStore()
 const collapsed = computed(() => userStore.sidebarCollapsed)
-
-onMounted(async () => {
-  await auth.fetchCurrentUser()
-})
+// 用户信息由路由守卫（setupChildGuards）统一保证已加载，此处无需重复 fetchCurrentUser
 </script>
 
 <style scoped>

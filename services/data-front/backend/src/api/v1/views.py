@@ -10,11 +10,11 @@ from __future__ import annotations
 import asyncio
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from ...core.dependencies import CurrentUser, require_permission
-from ...core.exceptions import NotFoundError, ValidationError, success
+from ...core.exceptions import ConflictError, NotFoundError, ValidationError, success
 from ...database import db
 from ...engine import source_adapter as adapter
 from ...engine.sync_runner import PG_IDENT_RE, test_view_preview
@@ -91,21 +91,36 @@ async def update_view(
 ):
     if await view_sql.get_view(db, view_id) is None:
         raise NotFoundError("视图不存在")
-    if body.sync_mode and body.sync_mode not in _SYNC_MODES:
-        raise ValidationError(f"sync_mode 仅支持 {_SYNC_MODES}")
-    if body.status and body.status not in _STATUSES:
-        raise ValidationError(f"status 仅支持 {_STATUSES}")
-    await view_sql.update_view(
-        db, view_id=view_id,
-        source_conn_id=body.source_conn_id,
-        source_object=_safe_ident(body.source_object, "source_object") or "",
-        sync_mode=body.sync_mode or "incremental",
-        uniq_field=_safe_ident(body.uniq_field, "uniq_field"),
-        relation_field=_safe_ident(body.relation_field, "relation_field"),
-        watermark_field=_safe_ident(body.watermark_field, "watermark_field"),
-        status=body.status or "draft",
-        remark=body.remark,
-    )
+    # P2-1：局部更新语义——只更新请求显式传入的字段（model_fields_set 区分
+    # "未传"与"传 null"），修复原全量覆盖导致漏传字段被清空/重置为默认值
+    fs = body.model_fields_set
+    fields: dict = {}
+    if "source_conn_id" in fs:
+        fields["source_conn_id"] = body.source_conn_id
+    if "source_object" in fs:
+        fields["source_object"] = _safe_ident(body.source_object, "source_object", required=True)
+    if "sync_mode" in fs:
+        if body.sync_mode is None:
+            raise ValidationError("sync_mode 不能为空")
+        if body.sync_mode not in _SYNC_MODES:
+            raise ValidationError(f"sync_mode 仅支持 {_SYNC_MODES}")
+        fields["sync_mode"] = body.sync_mode
+    if "status" in fs:
+        if body.status is None:
+            raise ValidationError("status 不能为空")
+        if body.status not in _STATUSES:
+            raise ValidationError(f"status 仅支持 {_STATUSES}")
+        fields["status"] = body.status
+    if "uniq_field" in fs:
+        fields["uniq_field"] = _safe_ident(body.uniq_field, "uniq_field")
+    if "relation_field" in fs:
+        fields["relation_field"] = _safe_ident(body.relation_field, "relation_field")
+    if "watermark_field" in fs:
+        fields["watermark_field"] = _safe_ident(body.watermark_field, "watermark_field")
+    if "remark" in fs:
+        fields["remark"] = body.remark
+    if fields:
+        await view_sql.update_view_fields(db, view_id=view_id, fields=fields)
     return success(message="视图配置已更新")
 
 
@@ -131,6 +146,9 @@ async def discover_fields(
         raise NotFoundError("视图不存在")
     if v["source_conn_id"] is None:
         raise ValidationError("请先为视图指定源连接")
+    if v["status"] == "live":
+        # P2-5：状态机保护——live 视图覆盖映射会破坏在跑任务的列契约
+        raise ConflictError("视图已上线（live），请先暂停（paused）后再执行元数据发现")
     cfg = await _decrypted_cfg(v["source_conn_id"])
     fields = await asyncio.to_thread(adapter.discover, cfg, v["source_object"])
     # 同名直通：源字段名 → 同名小写目标列；源类型原样登记
@@ -165,8 +183,12 @@ async def replace_fields(
     maps: list[FieldMapIn],
     _: CurrentUser = Depends(require_permission("df:view:write")),
 ):
-    if await view_sql.get_view(db, view_id) is None:
+    v = await view_sql.get_view(db, view_id)
+    if v is None:
         raise NotFoundError("视图不存在")
+    if v["status"] == "live":
+        # P2-5：状态机保护——live 视图覆盖映射会破坏在跑任务的列契约
+        raise ConflictError("视图已上线（live），请先暂停（paused）后再修改字段映射")
     for m in maps:
         _safe_ident(m.target_column, "target_column", required=True)
     rows = [
@@ -182,7 +204,7 @@ async def replace_fields(
 @router.post("/{view_id}/preview-run")
 async def preview_run(
     view_id: int,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=500),  # P3-2：limit 下限 ge=1
     _: CurrentUser = Depends(require_permission("df:view:write")),
 ):
     """试跑：拉取源前 N 行 + 空值率（只读不写）。"""
@@ -192,7 +214,7 @@ async def preview_run(
     if v["source_conn_id"] is None:
         raise ValidationError("请先为视图指定源连接")
     cfg = await _decrypted_cfg(v["source_conn_id"])
-    data = await test_view_preview(cfg, v["source_object"], limit=min(limit, 500))
+    data = await test_view_preview(cfg, v["source_object"], limit=limit)
     return success(data=data)
 
 
@@ -237,13 +259,7 @@ async def generate_ddl(
                  "ROW_FORMAT=DYNAMIC;")
 
     ddl = "\n".join(lines)
-    await db.execute(
-        """
-        INSERT INTO datafront.df_ddl_history (view_def_id, target_table, ddl_content, status)
-        VALUES ($1, $2, $3, 'generated')
-        """,
-        view_id, v["target_table"], ddl,
-    )
+    await view_sql.insert_ddl_history(db, view_id=view_id, target_table=v["target_table"], ddl=ddl)
     return success(data={"ddl": ddl}, message="DDL 草稿已生成并登记审计（TEMP）")
 
 

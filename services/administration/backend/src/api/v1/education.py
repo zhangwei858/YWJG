@@ -16,23 +16,9 @@ async def list_education(
     physician_id: int,
     user: CurrentUser = Depends(require_permission("t_admin_physician:read")),
 ):
-    from ...database import db
-    from ...sql.physicians import EDUCATION_LIST_BY_PHYSICIAN
-    rows = await db.fetch(EDUCATION_LIST_BY_PHYSICIAN, physician_id)
-    return success([
-        {
-            "id": r["id"],
-            "physician_id": r["physician_id"],
-            "education_level": r["education_level"],
-            "school": r["school"],
-            "major": r.get("major"),
-            "degree": r.get("degree"),
-            "start_date": r["start_date"].isoformat() if r["start_date"] else None,
-            "graduate_date": r["graduate_date"].isoformat() if r["graduate_date"] else None,
-            "is_primary": r["is_primary"],
-        }
-        for r in rows
-    ])
+    # P3-①：SQL 收敛至 service（原 API 层内联查询）；org 归属校验随之下沉
+    rows = await physician_service.list_education(physician_id, user.org_id)
+    return success(rows)
 
 
 @router.post("/{physician_id}/education")
@@ -41,7 +27,7 @@ async def add_education(
     req: EducationCreate,
     user: CurrentUser = Depends(require_permission("t_admin_physician:update")),
 ):
-    edu_id = await physician_service.add_education(physician_id, req, user.user_id)
+    edu_id = await physician_service.add_education(physician_id, req, user.user_id, user.org_id)
     return success({"id": edu_id}, "添加成功")
 
 
@@ -52,7 +38,7 @@ async def update_education(
     req: EducationUpdate,
     user: CurrentUser = Depends(require_permission("t_admin_physician:update")),
 ):
-    await physician_service.update_education(physician_id, edu_id, req, user.user_id)
+    await physician_service.update_education(physician_id, edu_id, req, user.user_id, user.org_id)
     return success(None, "更新成功")
 
 
@@ -62,5 +48,5 @@ async def delete_education(
     edu_id: int,
     user: CurrentUser = Depends(require_permission("t_admin_physician:update")),
 ):
-    await physician_service.delete_education(physician_id, edu_id, user.user_id)
+    await physician_service.delete_education(physician_id, edu_id, user.user_id, user.org_id)
     return success(None, "已删除")

@@ -169,7 +169,7 @@ async function submitCreate() {
   await createFormRef.value?.validate()
   creating.value = true
   try {
-    await createVirtue(createDialog.form as any)
+    await createVirtue(createDialog.form)
     ElMessage.success('登记成功')
     createDialog.visible = false
     loadList()

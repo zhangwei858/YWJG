@@ -2,6 +2,7 @@
  * 核心制度执行管理 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 /** 核心制度配置 */
 export interface CoreSystem {
@@ -66,6 +67,16 @@ export interface CoreSystemExecCreate {
   remark?: string
 }
 
+/** 执行记录创建结果 */
+export interface CoreSystemExecCreated {
+  exec_id: number
+  config_id: number
+  exec_date: string | null
+  check_result: number
+  completion_rate: number
+  created_at: string | null
+}
+
 /** 核心制度列表 */
 export function getCoreSystems(): Promise<CoreSystem[]> {
   return request.get<CoreSystem[]>('/core-systems')
@@ -77,11 +88,11 @@ export function getCoreSystemsStats(): Promise<CoreSystemStats[]> {
 }
 
 /** 执行记录列表 */
-export function getCoreSystemExecutions(params: CoreSystemExecQuery) {
-  return request.get('/core-systems/executions', { params })
+export function getCoreSystemExecutions(params: CoreSystemExecQuery): Promise<PageResult<CoreSystemExec>> {
+  return request.get<PageResult<CoreSystemExec>>('/core-systems/executions', { params })
 }
 
 /** 创建执行记录 */
-export function createCoreSystemExecution(data: CoreSystemExecCreate) {
-  return request.post('/core-systems/executions', data)
+export function createCoreSystemExecution(data: CoreSystemExecCreate): Promise<CoreSystemExecCreated> {
+  return request.post<CoreSystemExecCreated>('/core-systems/executions', data)
 }

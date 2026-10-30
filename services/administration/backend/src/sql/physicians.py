@@ -54,7 +54,7 @@ SELECT p.id, p.physician_code, p.practitioner_no, p.name, p.gender,
        p.dept_id, d.dept_code, d.dept_name,
        p.title_code, p.title_name, p.practice_category, p.practice_scope,
        p.practice_location, p.photo_url, p.status, p.hire_date, p.leave_date,
-       p.created_at, p.updated_at
+       p.created_at, p.updated_at, p.org_id
 FROM t_admin_physician p
 LEFT JOIN `public`.`department` d ON p.dept_id = d.id AND d.is_deleted = 0
 WHERE p.id = $1 AND p.is_deleted = 0
@@ -101,10 +101,10 @@ INSERT INTO t_admin_physician (
 # 状态变更（调用数据库函数）
 PHYSICIAN_CHANGE_STATUS = "SELECT `public`.`fn_change_physician_status`($1, $2, $3, $4)"
 
-# 软删除
+# 软删除（P1-1D：org 归属守卫，0 行由 service 区分 404/403/409）
 PHYSICIAN_SOFT_DELETE = """
 UPDATE t_admin_physician SET is_deleted = 1, updated_at = NOW(), updated_by = $2
-WHERE id = $1 AND is_deleted = 0
+WHERE id = $1 AND is_deleted = 0 AND (org_id = $3 OR org_id IS NULL)
 """
 
 # 教育经历

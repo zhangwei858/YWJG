@@ -230,7 +230,7 @@ async function onCreate() {
 }
 
 function goBack() {
-  router.push('/committees')
+  router.push({ name: 'CommitteeList' })
 }
 
 onMounted(() => {

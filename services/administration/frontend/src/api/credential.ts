@@ -3,6 +3,7 @@
  * 对应设计稿第2轮 §4 API 端点
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 // =====================================================
 // 类型定义
@@ -90,9 +91,31 @@ export interface CredentialStatistics {
 // API 函数
 // =====================================================
 
+/** 资质申请提交结果 */
+export interface CredentialApplyResult {
+  credential_id: number
+  apply_no: string
+  status: number
+}
+
+/** 资质审批处理结果 */
+export interface CredentialApproveResult {
+  credential_id: number
+  status: number
+  approved_by: number
+  approved_at: string
+  expiry_date: string | null
+}
+
+/** 到期预警列表响应 */
+export interface ExpiryAlertList {
+  items: ExpiryAlert[]
+  total: number
+}
+
 /** 资质类型列表 */
-export function listCredentialTypes() {
-  return request.get('/credentials/types')
+export function listCredentialTypes(): Promise<CredentialType[]> {
+  return request.get<CredentialType[]>('/credentials/types')
 }
 
 /** 资质列表（分页） */
@@ -103,8 +126,8 @@ export function listCredentials(params: {
   credential_type?: string
   status?: number
   keyword?: string
-}) {
-  return request.get(
+}): Promise<PageResult<Credential>> {
+  return request.get<PageResult<Credential>>(
     '/credentials',
     { params },
   )
@@ -117,21 +140,21 @@ export function applyCredential(data: {
   credential_subtype?: string
   scope?: string
   apply_reason?: string
-}) {
-  return request.post(
+}): Promise<CredentialApplyResult> {
+  return request.post<CredentialApplyResult>(
     '/credentials/apply',
     data,
   )
 }
 
 /** 我的申请记录 */
-export function myApplications() {
-  return request.get('/credentials/my-applications')
+export function myApplications(): Promise<Credential[]> {
+  return request.get<Credential[]>('/credentials/my-applications')
 }
 
 /** 我的待审批 */
-export function myPendingTasks() {
-  return request.get('/credentials/my-tasks')
+export function myPendingTasks(): Promise<PendingTask[]> {
+  return request.get<PendingTask[]>('/credentials/my-tasks')
 }
 
 /** 审批处理 */
@@ -139,30 +162,30 @@ export function approveCredential(data: {
   credential_id: number
   action: 'approve' | 'reject'
   comment?: string
-}) {
-  return request.post('/credentials/approve', data)
+}): Promise<CredentialApproveResult> {
+  return request.post<CredentialApproveResult>('/credentials/approve', data)
 }
 
 /** 到期预警查询 */
-export function getExpiryAlerts(alertLevel?: number) {
-  return request.get('/credentials/expiry-alerts', {
+export function getExpiryAlerts(alertLevel?: number): Promise<ExpiryAlertList> {
+  return request.get<ExpiryAlertList>('/credentials/expiry-alerts', {
     params: alertLevel !== undefined ? { alert_level: alertLevel } : {},
   })
 }
 
 /** 撤销资质 */
-export function revokeCredential(id: number, reason: string) {
-  return request.patch(`/credentials/${id}/revoke`, { reason })
+export function revokeCredential(id: number, reason: string): Promise<void> {
+  return request.patch<void>(`/credentials/${id}/revoke`, { reason })
 }
 
 /** 批量撤销（离职联动） */
-export function batchRevoke(physicianId: number) {
-  return request.post('/credentials/batch-revoke', {
+export function batchRevoke(physicianId: number): Promise<{ revoked_count?: number }> {
+  return request.post<{ revoked_count?: number }>('/credentials/batch-revoke', {
     physician_id: physicianId,
   })
 }
 
 /** 资质统计看板 */
-export function getStatistics() {
-  return request.get('/credentials/statistics')
+export function getStatistics(): Promise<CredentialStatistics> {
+  return request.get<CredentialStatistics>('/credentials/statistics')
 }

@@ -88,6 +88,8 @@ export interface PHIndicatorDetail extends PHIndicator {
   eval_period?: string
   data_source?: string
   remark?: string
+  /** P1-4：history 为按当前分推演的示例趋势，前端据此展示「示例数据」标签 */
+  is_simulated?: boolean
   history?: Array<{ period: string; value: number; rank: number }>
 }
 

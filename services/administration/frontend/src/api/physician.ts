@@ -2,6 +2,9 @@
  * 医师 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
+
+export type { PageResult } from './types'
 
 export interface Physician {
   id: number
@@ -55,52 +58,92 @@ export interface PhysicianQuery {
   page_size: number
 }
 
-export interface PageResult<T> {
-  items: T[]
-  total: number
-  page: number
-  page_size: number
-  total_pages: number
+/** 教育经历创建/更新参数（对应后端 EducationCreate/EducationUpdate） */
+export interface EducationFormData {
+  education_level: string
+  school: string
+  major?: string
+  degree?: string
+  start_date?: string
+  graduate_date?: string
+  is_primary?: number
+}
+
+/** 医师创建参数（对应后端 PhysicianCreate，前端提交字段子集） */
+export interface PhysicianCreateData {
+  practitioner_no: string
+  name: string
+  gender: number
+  birth_date?: string
+  dept_id: number
+  title_code?: string
+  title_name?: string
+  practice_category?: string
+  practice_scope?: string
+  practice_location?: string
+  photo_url?: string
+  hire_date: string
+  phone?: string
+  id_card?: string
+  physician_code?: string
+  education?: EducationFormData[]
+}
+
+/** 医师更新参数（对应后端 PhysicianUpdate，字段全部可选） */
+export interface PhysicianUpdateData {
+  name?: string
+  gender?: number
+  birth_date?: string
+  dept_id?: number
+  title_code?: string
+  title_name?: string
+  practice_category?: string
+  practice_scope?: string
+  practice_location?: string
+  photo_url?: string
+  hire_date?: string
+  phone?: string
+  id_card?: string
 }
 
 export function listPhysicians(params: PhysicianQuery): Promise<PageResult<Physician>> {
-  return request.get('/physicians', { params }) as any
+  return request.get<PageResult<Physician>>('/physicians', { params })
 }
 
 export function getPhysician(id: number): Promise<PhysicianDetail> {
-  return request.get(`/physicians/${id}`) as any
+  return request.get<PhysicianDetail>(`/physicians/${id}`)
 }
 
-export function createPhysician(data: any): Promise<PhysicianDetail> {
-  return request.post('/physicians', data) as any
+export function createPhysician(data: PhysicianCreateData): Promise<PhysicianDetail> {
+  return request.post<PhysicianDetail>('/physicians', data)
 }
 
-export function updatePhysician(id: number, data: any): Promise<PhysicianDetail> {
-  return request.put(`/physicians/${id}`, data) as any
+export function updatePhysician(id: number, data: PhysicianUpdateData): Promise<PhysicianDetail> {
+  return request.put<PhysicianDetail>(`/physicians/${id}`, data)
 }
 
 export function changePhysicianStatus(id: number, new_status: number, reason?: string): Promise<void> {
-  return request.patch(`/physicians/${id}/status`, { new_status, reason }) as any
+  return request.patch<void>(`/physicians/${id}/status`, { new_status, reason })
 }
 
 export function deletePhysician(id: number): Promise<void> {
-  return request.delete(`/physicians/${id}`) as any
+  return request.delete<void>(`/physicians/${id}`)
 }
 
 export function listEducation(physicianId: number): Promise<Education[]> {
-  return request.get(`/physicians/${physicianId}/education`) as any
+  return request.get<Education[]>(`/physicians/${physicianId}/education`)
 }
 
-export function addEducation(physicianId: number, data: any): Promise<{ id: number }> {
-  return request.post(`/physicians/${physicianId}/education`, data) as any
+export function addEducation(physicianId: number, data: EducationFormData): Promise<{ id: number }> {
+  return request.post<{ id: number }>(`/physicians/${physicianId}/education`, data)
 }
 
-export function updateEducation(physicianId: number, eduId: number, data: any): Promise<void> {
-  return request.put(`/physicians/${physicianId}/education/${eduId}`, data) as any
+export function updateEducation(physicianId: number, eduId: number, data: EducationFormData): Promise<void> {
+  return request.put<void>(`/physicians/${physicianId}/education/${eduId}`, data)
 }
 
 export function deleteEducation(physicianId: number, eduId: number): Promise<void> {
-  return request.delete(`/physicians/${physicianId}/education/${eduId}`) as any
+  return request.delete<void>(`/physicians/${physicianId}/education/${eduId}`)
 }
 
 export function exportPhysiciansUrl(params: PhysicianQuery): string {

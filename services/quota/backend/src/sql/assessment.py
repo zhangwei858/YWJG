@@ -80,3 +80,33 @@ SELECT
 FROM t_quota_ph_ind i
 LEFT JOIN t_quota_ph_score s ON s.indicator_id = i.id
 """
+
+# 排名汇总（全国/省均排名 + 头部名次占比）
+ASSESSMENT_RANK_SUMMARY = """
+        SELECT
+            ROUND(AVG(rank_national), 0) AS avg_national_rank,
+            ROUND(AVG(rank_province), 0) AS avg_province_rank,
+            COUNT(CASE WHEN rank_national > 0 AND rank_national <= 500 THEN 1 END) AS top500,
+            COUNT(CASE WHEN rank_province > 0 AND rank_province <= 20 THEN 1 END) AS top20_province
+        FROM t_quota_ph_score
+    """
+
+
+# =====================================================
+# 种子数据（S7 补齐收敛：原 services/seed_assessment.py 内联残段）
+# =====================================================
+
+PH_IND_COUNT = "SELECT COUNT(*) FROM t_quota_ph_ind"
+
+PH_IND_INSERT = """
+        INSERT INTO t_quota_ph_ind
+            (dimension, indicator_code, indicator_name, unit, target_value, direction, is_national_monitor, weight, sort_order)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    """
+
+PH_SCORE_INSERT = """
+        INSERT INTO t_quota_ph_score
+            (indicator_id, current_value, score, max_score, national_avg, province_avg,
+             rank_national, rank_province, trend, status, eval_period, data_source, remark)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    """

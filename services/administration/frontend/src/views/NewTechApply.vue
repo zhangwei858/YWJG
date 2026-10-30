@@ -174,7 +174,7 @@ async function onSubmit() {
   try {
     await createNewTech(form)
     ElMessage.success('申请已提交，等待审批')
-    router.push('/new-tech')
+    router.push({ name: 'NewTechList' })
   } catch (e: any) {
     ElMessage.error(e.message || '提交失败')
   } finally {
@@ -183,7 +183,7 @@ async function onSubmit() {
 }
 
 function goBack() {
-  router.push('/new-tech')
+  router.push({ name: 'NewTechList' })
 }
 
 onMounted(() => {

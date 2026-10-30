@@ -19,7 +19,7 @@ router = APIRouter(prefix="/mdt")
 # =====================================================
 @router.get("")
 async def list_mdts(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     status: int | None = Query(None, ge=0, le=5),
     apply_dept_id: int | None = Query(None),
@@ -30,6 +30,7 @@ async def list_mdts(
     result = await mdt_service.list_mdts(
         page=page, page_size=page_size,
         status=status, apply_dept_id=apply_dept_id, keyword=keyword,
+        org_id=user.org_id,
     )
     return success(result)
 
@@ -62,7 +63,7 @@ async def get_mdt(
     user: CurrentUser = Depends(require_permission("mdt:read")),
 ):
     """MDT 详情（含参与人员）。"""
-    result = await mdt_service.get_mdt(mdt_id)
+    result = await mdt_service.get_mdt(mdt_id, user.org_id)
     return success(result)
 
 
@@ -73,7 +74,7 @@ async def approve_mdt(
     user: CurrentUser = Depends(require_permission("mdt:approve")),
 ):
     """审批 MDT 申请。"""
-    result = await mdt_service.approve_mdt(mdt_id, req, user.user_id)
+    result = await mdt_service.approve_mdt(mdt_id, req, user.user_id, user.org_id)
     return success(result, "审批完成")
 
 
@@ -84,7 +85,7 @@ async def add_member(
     user: CurrentUser = Depends(require_permission("mdt:member")),
 ):
     """添加 MDT 参与人员。"""
-    result = await mdt_service.add_member(mdt_id, req, user.user_id)
+    result = await mdt_service.add_member(mdt_id, req, user.user_id, user.org_id)
     return success(result, "人员已添加")
 
 
@@ -95,5 +96,5 @@ async def complete_mdt(
     user: CurrentUser = Depends(require_permission("mdt:complete")),
 ):
     """完成 MDT 会诊。"""
-    result = await mdt_service.complete_mdt(mdt_id, req, user.user_id)
+    result = await mdt_service.complete_mdt(mdt_id, req, user.user_id, user.org_id)
     return success(result, "MDT 会诊已完成")

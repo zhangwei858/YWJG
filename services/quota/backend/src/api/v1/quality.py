@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query
 
 from ...core.dependencies import CurrentUser, require_permission
@@ -34,18 +36,22 @@ async def list_indicators(
 
 @router.get("/data")
 async def list_quality_data(
-    indicator_code: str | None = None,
-    dept_id: int | None = None,
-    start_date=None,
-    end_date=None,
+    indicator_code: str | None = Query(None, max_length=32),
+    dept_id: int | None = Query(None, ge=1),
+    start_date: date | None = Query(None, description="周期开始下限 YYYY-MM-DD"),
+    end_date: date | None = Query(None, description="周期结束上限 YYYY-MM-DD"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
     user: CurrentUser = Depends(require_permission("quality:read")),
 ):
-    """指标数据查询。"""
+    """指标数据查询（P2-7：入参类型注解 + 分页 LIMIT）。"""
     req = QualityDataQuery(
         indicator_code=indicator_code,
         dept_id=dept_id,
         start_date=start_date,
         end_date=end_date,
+        page=page,
+        page_size=page_size,
     )
     result = await quality_service.list_quality_data(req)
     return success(result)

@@ -28,7 +28,7 @@ SELECT c.id, c.mdt_no, c.title, c.disease_diag,
        c.scheduled_time, c.actual_time, c.location,
        c.status, c.conclusion, c.follow_up_plan,
        c.created_by, c.updated_by,
-       c.created_at, c.updated_at
+       c.created_at, c.updated_at, c.org_id
 FROM t_admin_mdt c
 LEFT JOIN `public`.`department` d ON c.apply_dept_id = d.id AND d.is_deleted = 0
 LEFT JOIN `public`.`sys_user` u ON c.applicant_id = u.id
@@ -62,15 +62,16 @@ MDT_LIMIT = " LIMIT $%d OFFSET $%d "
 MDT_INSERT = """
 INSERT INTO t_admin_mdt (
     mdt_no, title, disease_diag, apply_dept_id, applicant_id,
-    consult_purpose, scheduled_time, location, status, created_by
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9)
+    consult_purpose, scheduled_time, location, status, org_id, created_by
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10)
 """
 
+# 完成会诊（P1-5 乐观锁：仅"已确认(3)"可完成；P1-1D：org 归属守卫）
 MDT_UPDATE = """
 UPDATE t_admin_mdt
 SET status = $2, conclusion = $3, follow_up_plan = $4,
     updated_by = $5, updated_at = NOW()
-WHERE id = $1 AND is_deleted = 0
+WHERE id = $1 AND status = 3 AND (org_id = $6 OR org_id IS NULL)
 """
 
 MDT_MEMBER_INSERT = """

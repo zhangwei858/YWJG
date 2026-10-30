@@ -2,7 +2,7 @@
   <div class="drug-usage-page">
     <!-- 统计卡片区 -->
     <el-row :gutter="16" v-loading="statsLoading">
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-blue">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(59,130,246,0.12)">
@@ -16,7 +16,7 @@
           <div class="stat-sub">涵盖全部药物类别</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-red">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(239,68,68,0.12)">
@@ -30,7 +30,7 @@
           <div class="stat-sub">例数（需关注）</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-orange">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(245,158,11,0.12)">
@@ -44,7 +44,7 @@
           <div class="stat-sub">不合理/审核总数</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-green">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(16,185,129,0.12)">
@@ -62,14 +62,14 @@
 
     <!-- 图表区 -->
     <el-row :gutter="16" class="mt-md">
-      <el-col :span="12">
+      <el-col :xs="24" :md="12">
         <el-card shadow="never">
           <template #header><span class="card-title">各类药物使用率与DDDs对比</span></template>
           <div ref="usageChartRef" class="chart-box"></div>
           <el-empty v-if="!usageChartLoaded && !statsLoading" description="暂无数据" :image-size="50" />
         </el-card>
       </el-col>
-      <el-col :span="12">
+      <el-col :xs="24" :md="12">
         <el-card shadow="never">
           <template #header><span class="card-title">各类药物不合理用药率</span></template>
           <div ref="unreasonChartRef" class="chart-box"></div>

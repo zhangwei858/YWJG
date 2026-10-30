@@ -15,9 +15,9 @@ export interface SysConfig {
 }
 
 export function listConfigs(category?: string): Promise<SysConfig[]> {
-  return request.get('/system/configs', { params: category ? { category } : {} }) as any
+  return request.get<SysConfig[]>('/system/configs', { params: category ? { category } : {} })
 }
 
-export function updateConfig(key: string, value: string): Promise<any> {
-  return request.put(`/system/configs/${key}`, { config_value: value }) as any
+export function updateConfig(key: string, value: string): Promise<SysConfig> {
+  return request.put<SysConfig>(`/system/configs/${key}`, { config_value: value })
 }

@@ -1,20 +1,28 @@
-"""指标监控中心服务：指标配置、数据、目标、看板。"""
+"""指标监控中心服务：指标配置、数据、目标、看板。
+
+P2-1④：内联 SQL 收敛至 src/sql/metrics.py（原文件为另一套从未引用的死 SQL）。
+P2-2：update_metric 的 target_value/warning_low/warning_high 不再硬编码 None，
+按 model_fields_set 精确更新（未传不动、显式传 null 才置空）；create_metric
+的 description（落 definition 列）/data_source 落库；direction/is_national
+因 t_quota_metric / t_quota_metric_tgt 无对应列暂不落库（见 sql/metrics.py 头注）。
+"""
 from __future__ import annotations
 
 import logging
-from datetime import date
 from typing import Any, Optional
 
 from ..core.exceptions import NotFoundError, ValidationError
 from ..database import db
 from ..schemas.metrics import (
+    DashboardQuery,
     MetricCreate,
     MetricDataCreate,
     MetricDataQuery,
     MetricTargetCreate,
     MetricTargetUpdate,
-    DashboardQuery,
+    MetricUpdate,
 )
+from ..sql import metrics as sql
 
 logger = logging.getLogger(__name__)
 
@@ -30,17 +38,7 @@ CATEGORY_LABELS = {
 
 async def list_metrics(category: Optional[str] = None) -> list[dict]:
     """指标配置列表。"""
-    rows = await db.fetch(
-        """
-        SELECT id, metric_code, metric_name, metric_group, unit, target_value,
-               warning_low, warning_high, weight, refresh_cycle, is_active, sort_order
-        FROM t_quota_metric
-        WHERE is_deleted = 0
-          AND ($1 IS NULL OR metric_group = $1)
-        ORDER BY sort_order, id
-        """,
-        category,
-    )
+    rows = await db.fetch(sql.METRICS_LIST, category)
     return [
         {
             "id": r["id"],
@@ -63,16 +61,7 @@ async def list_metrics(category: Optional[str] = None) -> list[dict]:
 
 async def get_metric(metric_code: str) -> dict:
     """获取单个指标详情。"""
-    row = await db.fetchrow(
-        """
-        SELECT id, metric_code, metric_name, metric_group, unit, target_value,
-               warning_low, warning_high, weight, refresh_cycle, is_active, sort_order,
-               definition, calculation_formula, data_source, created_at, updated_at
-        FROM t_quota_metric
-        WHERE metric_code = $1 AND is_deleted = 0
-        """,
-        metric_code,
-    )
+    row = await db.fetchrow(sql.METRIC_BY_CODE, metric_code)
     if not row:
         raise NotFoundError(f"指标 {metric_code} 不存在")
     return {
@@ -98,56 +87,66 @@ async def get_metric(metric_code: str) -> dict:
 
 
 async def create_metric(req: MetricCreate, user_id: int) -> dict:
-    """创建指标配置。"""
+    """创建指标配置。
+
+    P2-2：description 落 definition 列、data_source 落库；direction 因
+    t_quota_metric 无对应列暂不落库（看板按编码推断导向）。
+    """
     # 检查编码唯一性
-    existing = await db.fetchrow(
-        "SELECT id FROM t_quota_metric WHERE metric_code = $1 AND is_deleted = 0",
-        req.metric_code,
-    )
+    existing = await db.fetchrow(sql.METRIC_EXISTS_BY_CODE, req.metric_code)
     if existing:
         raise ValidationError(f"指标编码 {req.metric_code} 已存在")
 
     new_id = await db.insert(
-        """
-        INSERT INTO t_quota_metric
-          (metric_code, metric_name, metric_group, unit, target_value,
-           warning_low, warning_high, refresh_cycle, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'monthly', $8)
-        """,
+        sql.METRIC_INSERT,
         req.metric_code, req.metric_name, req.category, req.unit,
-        None, None, None, user_id,
+        req.description, req.data_source, user_id,
     )
     logger.info("创建指标: code=%s name=%s", req.metric_code, req.metric_name)
     return {"id": new_id, "metric_code": req.metric_code}
 
 
+# update_metric 可更新字段 → (数据库列, 是否允许显式置 NULL)
+_METRIC_UPDATE_COLUMNS = {
+    "metric_name": "metric_name",
+    "category": "metric_group",
+    "unit": "unit",
+    "target_value": "target_value",
+    "warning_low": "warning_low",
+    "warning_high": "warning_high",
+    "is_active": "is_active",
+    "description": "definition",
+}
+
+
 async def update_metric(metric_code: str, req: MetricUpdate, user_id: int) -> dict:
-    """更新指标配置。"""
-    existing = await db.fetchrow(
-        "SELECT id FROM t_quota_metric WHERE metric_code = $1 AND is_deleted = 0",
-        metric_code,
-    )
+    """更新指标配置（P2-2：按 model_fields_set 精确更新，未传不覆盖）。
+
+    请求未携带的字段不进入 SET（原实现 COALESCE($n, col) 传 None 导致
+    target_value/warning_low/warning_high 永远无法更新）；显式提交 null
+    的可空数值字段置 NULL。
+    """
+    existing = await db.fetchrow(sql.METRIC_EXISTS_BY_CODE, metric_code)
     if not existing:
         raise NotFoundError(f"指标 {metric_code} 不存在")
 
-    await db.execute(
-        """
-        UPDATE t_quota_metric
-        SET metric_name = COALESCE($2, metric_name),
-            metric_group = COALESCE($3, metric_group),
-            unit = COALESCE($4, unit),
-            target_value = COALESCE($5, target_value),
-            warning_low = COALESCE($6, warning_low),
-            warning_high = COALESCE($7, warning_high),
-            is_active = COALESCE($8, is_active),
-            updated_by = $9,
-            updated_at = NOW()
-        WHERE metric_code = $1 AND is_deleted = 0
-        """,
-        metric_code, req.metric_name, req.category, req.unit,
-        None, None, None, req.is_active, user_id,
-    )
-    logger.info("更新指标: code=%s", metric_code)
+    updates: list[str] = []
+    args: list[Any] = []
+    for field, column in _METRIC_UPDATE_COLUMNS.items():
+        if field not in req.model_fields_set:
+            continue
+        value = getattr(req, field)
+        args.append(value)
+        updates.append(f"{column} = ${len(args)}")
+
+    if updates:
+        args.append(user_id)
+        args.append(metric_code)
+        await db.execute(
+            sql.metric_update_sql(updates, len(args)),
+            *args,
+        )
+    logger.info("更新指标: code=%s fields=%s", metric_code, sorted(req.model_fields_set))
     return {"metric_code": metric_code}
 
 
@@ -155,33 +154,11 @@ async def list_metric_data(req: MetricDataQuery) -> dict:
     """指标数据列表（分页）。"""
     offset = (req.page - 1) * req.page_size
     rows = await db.fetch(
-        """
-        SELECT qmd.id, qmc.metric_code, qmc.metric_name, qmc.metric_group AS category,
-               qmd.report_dept_id, d.dept_name,
-               qmd.report_period, qmd.actual_value, qmd.baseline_value,
-               qmd.compare_result, qmd.data_source, qmd.remark,
-               qmd.created_at
-        FROM t_quota_metric_data qmd
-        JOIN t_quota_metric qmc ON qmd.metric_id = qmc.id AND qmc.is_deleted = 0
-        LEFT JOIN `public`.`department` d ON qmd.report_dept_id = d.id AND d.is_deleted = 0
-        WHERE qmd.is_deleted = 0
-          AND ($1 IS NULL OR qmc.metric_code = $1)
-          AND ($2 IS NULL OR qmd.report_dept_id = $2)
-          AND ($3 IS NULL OR qmc.metric_group = $3)
-        ORDER BY qmd.report_period DESC, qmc.metric_code
-        LIMIT $5 OFFSET $4
-        """,
+        sql.METRICS_DATA_LIST,
         req.metric_code, req.dept_id, req.category, offset, req.page_size,
     )
     total_row = await db.fetchrow(
-        """
-        SELECT COUNT(*) AS total FROM t_quota_metric_data qmd
-        JOIN t_quota_metric qmc ON qmd.metric_id = qmc.id AND qmc.is_deleted = 0
-        WHERE qmd.is_deleted = 0
-          AND ($1 IS NULL OR qmc.metric_code = $1)
-          AND ($2 IS NULL OR qmd.report_dept_id = $2)
-          AND ($3 IS NULL OR qmc.metric_group = $3)
-        """,
+        sql.METRICS_DATA_COUNT,
         req.metric_code, req.dept_id, req.category,
     )
     total = int(total_row["total"]) if total_row else 0
@@ -217,10 +194,7 @@ async def create_metric_data(req: MetricDataCreate, user_id: int) -> dict:
     if req.period_end < req.period_start:
         raise ValidationError("结束日期不能早于开始日期")
 
-    metric = await db.fetchrow(
-        "SELECT id, metric_code, unit FROM t_quota_metric WHERE metric_code = $1 AND is_deleted = 0",
-        req.metric_code,
-    )
+    metric = await db.fetchrow(sql.METRIC_EXISTS_BY_CODE, req.metric_code)
     if not metric:
         raise NotFoundError(f"指标 {req.metric_code} 不存在")
 
@@ -228,12 +202,7 @@ async def create_metric_data(req: MetricDataCreate, user_id: int) -> dict:
     period_str = req.period_start.strftime("%Y%m")
 
     new_id = await db.insert(
-        """
-        INSERT INTO t_quota_metric_data
-          (metric_id, report_dept_id, report_period, actual_value,
-           data_source, remark, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        """,
+        sql.METRICS_DATA_INSERT,
         metric["id"], req.dept_id, period_str, req.value,
         req.source, req.remark, user_id,
     )
@@ -243,39 +212,17 @@ async def create_metric_data(req: MetricDataCreate, user_id: int) -> dict:
 
 async def delete_metric_data(data_id: int, user_id: int) -> dict:
     """删除指标数据（软删）。"""
-    row = await db.fetchrow(
-        "SELECT id, metric_id FROM t_quota_metric_data WHERE id = $1 AND is_deleted = 0",
-        data_id,
-    )
+    row = await db.fetchrow(sql.METRICS_DATA_EXISTS, data_id)
     if not row:
         raise NotFoundError(f"数据记录 {data_id} 不存在")
-    await db.execute(
-        "UPDATE t_quota_metric_data SET is_deleted = 1, updated_by = $2, updated_at = NOW() WHERE id = $1",
-        data_id, user_id,
-    )
+    await db.execute(sql.METRICS_DATA_DELETE, data_id, user_id)
     logger.info("删除指标数据: id=%s", data_id)
     return {"data_id": data_id}
 
 
 async def list_targets(metric_code: Optional[str] = None, dept_id: Optional[int] = None) -> list[dict]:
-    """指标目标列表。"""
-    rows = await db.fetch(
-        """
-        SELECT qmt.id, qmc.metric_code, qmc.metric_name,
-               qmt.report_dept_id, d.dept_name,
-               qmt.target_year, qmt.target_value,
-               qmt.passing_threshold, qmt.excellent_threshold,
-               qmt.created_at
-        FROM t_quota_metric_tgt qmt
-        JOIN t_quota_metric qmc ON qmt.metric_id = qmc.id AND qmc.is_deleted = 0
-        LEFT JOIN `public`.`department` d ON qmt.report_dept_id = d.id AND d.is_deleted = 0
-        WHERE qmt.is_deleted = 0
-          AND ($1 IS NULL OR qmc.metric_code = $1)
-          AND ($2 IS NULL OR qmt.report_dept_id = $2)
-        ORDER BY qmc.metric_code, qmt.target_year DESC
-        """,
-        metric_code, dept_id,
-    )
+    """指标目标列表（is_national 无落库列，暂不在列表返回）。"""
+    rows = await db.fetch(sql.METRICS_TARGETS_LIST, metric_code, dept_id)
     return [
         {
             "id": r["id"],
@@ -294,26 +241,17 @@ async def list_targets(metric_code: Optional[str] = None, dept_id: Optional[int]
 
 
 async def create_target(req: MetricTargetCreate, user_id: int) -> dict:
-    """创建指标目标。"""
-    metric = await db.fetchrow(
-        "SELECT id FROM t_quota_metric WHERE metric_code = $1 AND is_deleted = 0",
-        req.metric_code,
-    )
+    """创建指标目标。
+
+    is_national 因 t_quota_metric_tgt 无对应列暂不落库（P2-2 核查结论），
+    国考标记由 t_drg_perf_ind.is_national 承载。
+    """
+    metric = await db.fetchrow(sql.METRIC_EXISTS_FOR_TARGET, req.metric_code)
     if not metric:
         raise NotFoundError(f"指标 {req.metric_code} 不存在")
 
     new_id = await db.insert(
-        """
-        INSERT INTO t_quota_metric_tgt
-          (metric_id, report_dept_id, target_year, target_value,
-           passing_threshold, excellent_threshold, created_by)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        ON DUPLICATE KEY UPDATE target_value = VALUES(target_value),
-                      passing_threshold = VALUES(passing_threshold),
-                      excellent_threshold = VALUES(excellent_threshold),
-                      updated_by = VALUES(created_by),
-                      updated_at = NOW(), id = LAST_INSERT_ID(id)
-        """,
+        sql.METRICS_TARGET_INSERT,
         metric["id"], req.dept_id, req.year, req.target_value,
         req.warning_low, req.warning_high, user_id,
     )
@@ -323,23 +261,12 @@ async def create_target(req: MetricTargetCreate, user_id: int) -> dict:
 
 async def update_target(target_id: int, req: MetricTargetUpdate, user_id: int) -> dict:
     """更新指标目标。"""
-    existing = await db.fetchrow(
-        "SELECT id FROM t_quota_metric_tgt WHERE id = $1 AND is_deleted = 0",
-        target_id,
-    )
+    existing = await db.fetchrow(sql.METRICS_TARGET_EXISTS, target_id)
     if not existing:
         raise NotFoundError(f"目标记录 {target_id} 不存在")
 
     await db.execute(
-        """
-        UPDATE t_quota_metric_tgt
-        SET target_value = COALESCE($2, target_value),
-            passing_threshold = COALESCE($3, passing_threshold),
-            excellent_threshold = COALESCE($4, excellent_threshold),
-            updated_by = $5,
-            updated_at = NOW()
-        WHERE id = $1 AND is_deleted = 0
-        """,
+        sql.METRICS_TARGET_UPDATE,
         target_id, req.target_value, req.passing_threshold, req.excellent_threshold, user_id,
     )
     logger.info("更新指标目标: id=%s", target_id)
@@ -348,52 +275,17 @@ async def update_target(target_id: int, req: MetricTargetUpdate, user_id: int) -
 
 async def delete_target(target_id: int, user_id: int) -> dict:
     """删除指标目标（软删）。"""
-    existing = await db.fetchrow(
-        "SELECT id FROM t_quota_metric_tgt WHERE id = $1 AND is_deleted = 0",
-        target_id,
-    )
+    existing = await db.fetchrow(sql.METRICS_TARGET_EXISTS, target_id)
     if not existing:
         raise NotFoundError(f"目标记录 {target_id} 不存在")
-    await db.execute(
-        "UPDATE t_quota_metric_tgt SET is_deleted = 1, updated_by = $2, updated_at = NOW() WHERE id = $1",
-        target_id, user_id,
-    )
+    await db.execute(sql.METRICS_TARGET_DELETE, target_id, user_id)
     logger.info("删除指标目标: id=%s", target_id)
     return {"id": target_id}
 
 
 async def get_dashboard(query: DashboardQuery) -> dict:
     """指标看板：聚合所有指标的当前值+达标判定。"""
-    rows = await db.fetch(
-        """
-        WITH latest_data AS (
-            SELECT metric_id, actual_value, report_period,
-                   ROW_NUMBER() OVER (PARTITION BY metric_id ORDER BY report_period DESC) rn
-            FROM t_quota_metric_data
-            WHERE is_deleted = 0 AND ($1 IS NULL OR report_dept_id = $1)
-        ),
-        latest_tgt AS (
-            SELECT metric_id, target_value AS target_year_value, passing_threshold, excellent_threshold, target_year,
-                   ROW_NUMBER() OVER (PARTITION BY metric_id ORDER BY target_year DESC) rn
-            FROM t_quota_metric_tgt
-            WHERE is_deleted = 0 AND ($1 IS NULL OR report_dept_id = $1)
-              AND target_year = YEAR(CURDATE())
-        )
-        SELECT qmc.id AS metric_id, qmc.metric_code, qmc.metric_name,
-               qmc.metric_group AS category, qmc.unit,
-               qmc.target_value, qmc.warning_low, qmc.warning_high,
-               qmd.actual_value, qmd.report_period,
-               qmt.target_year_value,
-               qmt.passing_threshold, qmt.excellent_threshold,
-               qmt.target_year
-        FROM t_quota_metric qmc
-        LEFT JOIN latest_data qmd ON qmd.metric_id = qmc.id AND qmd.rn = 1
-        LEFT JOIN latest_tgt qmt ON qmt.metric_id = qmc.id AND qmt.rn = 1
-        WHERE qmc.is_deleted = 0 AND qmc.is_active = 1
-        ORDER BY qmc.sort_order, qmc.metric_code
-        """,
-        query.dept_id,
-    )
+    rows = await db.fetch(sql.METRICS_DASHBOARD, query.dept_id)
 
     items = []
     compliant_count = 0
@@ -508,8 +400,5 @@ async def _get_dept_name(dept_id: Optional[int]) -> Optional[str]:
     """获取科室名称。"""
     if not dept_id:
         return None
-    row = await db.fetchrow(
-        "SELECT dept_name FROM `public`.`department` WHERE id = $1 AND is_deleted = 0",
-        dept_id,
-    )
+    row = await db.fetchrow(sql.DEPT_NAME_BY_ID, dept_id)
     return row["dept_name"] if row else None

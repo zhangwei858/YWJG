@@ -15,25 +15,26 @@ export interface ImportRecord {
   created_at: string
 }
 
+/** 导入结果（P1-4 契约对齐：以后端 engine/file_importer.py 实际返回为准——
+ * 重复文件整批拒绝时 total/batch_id 缺省，故为可选字段） */
 export interface ImportResult {
-  status: string
-  total_rows: number
-  inserted: number
-  error_rows: number
+  status: 'imported' | 'rejected'
+  imported: number
+  total?: number
   errors: string[]
   batch_id?: number
 }
 
-export function listImports(viewDefId?: number) {
-  return request.get('/imports', {
+export function listImports(viewDefId?: number): Promise<ImportRecord[]> {
+  return request.get<ImportRecord[]>('/imports', {
     params: viewDefId ? { view_def_id: viewDefId } : {},
   })
 }
 
-export function uploadImport(viewCode: string, file: File) {
+export function uploadImport(viewCode: string, file: File): Promise<ImportResult> {
   const form = new FormData()
   form.append('file', file)
-  return request.post(`/imports/${viewCode}`, form, {
+  return request.post<ImportResult>(`/imports/${viewCode}`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
 }

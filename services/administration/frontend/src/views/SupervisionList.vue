@@ -10,16 +10,16 @@
 
       <!-- 统计卡片 -->
       <el-row :gutter="12" class="stats-row">
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="督导计划数" :value="stats.planCount" /></el-card>
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="待整改记录" :value="statistics.pending_rectification" /></el-card>
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="检查总数" :value="statistics.total_checked" /></el-card>
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="合格率(%)" :value="statistics.pass_rate" :precision="2" /></el-card>
         </el-col>
       </el-row>
@@ -384,7 +384,7 @@ async function submitCreate() {
   await createFormRef.value?.validate()
   creating.value = true
   try {
-    await createSupervisionPlan(createForm as any)
+    await createSupervisionPlan(createForm)
     ElMessage.success('创建成功')
     showCreateDialog.value = false
     Object.assign(createForm, { plan_name: '', check_type: '', frequency: 'weekly', start_date: '', end_date: '' })

@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
@@ -170,10 +169,7 @@ async def create_execution(req: CoreSystemExecCreate, user_id: int) -> dict:
             1 if req.completion_rate >= 60 else 2,  # check_result：1=通过 2=不通过
             user_id,
         )
-        row = await conn.fetchrow(
-            "SELECT id, system_config_id, exec_date, check_result, created_at "
-            "FROM t_admin_core_exec WHERE id = $1", new_id,
-        )
+        row = await conn.fetchrow(sql.CORE_SYSTEM_EXEC_CREATED_GET, new_id)
 
     logger.info(
         "核心制度执行记录创建: id=%s config_id=%s dept_id=%s date=%s operator=%s",
@@ -195,56 +191,14 @@ async def update_config(config_id: int, req: dict, user_id: int) -> dict:
     check_frequency / requirement 无独立列，合并写入 check_items JSON
     （对齐设计稿表结构：t_admin_core_cfg.check_items）。
     """
-    set_clauses: list[str] = []
-    args: list[Any] = [config_id]
-    idx = 2
-
-    field_map = {
-        "system_name": "system_name",
-        "category": "category",
-        "sort_order": "sort_order",
-        "is_active": "is_active",
-    }
-
-    for key, col in field_map.items():
-        if key in req and req[key] is not None:
-            set_clauses.append(f"{col} = ${idx}")
-            args.append(req[key])
-            idx += 1
-
-    # 检查频次/要求：合并进 check_items（列默认 '[]'，先归一为对象再合并）
-    json_merge = {k: req[k] for k in ("check_frequency", "requirement")
-                  if req.get(k) is not None}
-    if json_merge:
-        # 会话开启 PIPES_AS_CONCAT，|| 是字符串拼接而非 PG 的 jsonb 合并，改用 JSON_MERGE_PATCH
-        set_clauses.append(
-            f"check_items = JSON_MERGE_PATCH("
-            f"CASE WHEN JSON_TYPE(check_items) = 'OBJECT' THEN check_items "
-            f"ELSE CAST('{{}}' AS JSON) END, ${idx})"
-        )
-        args.append(json.dumps(json_merge, ensure_ascii=False))
-        idx += 1
-
-    if not set_clauses:
+    built = sql.build_config_update(config_id, req, user_id)
+    if built is None:
         raise ValidationError("无有效更新字段")
-
-    set_clauses.append(f"updated_by = ${idx}")
-    set_clauses.append("updated_at = NOW()")
-    args.append(user_id)
-
-    set_clause_str = ", ".join(set_clauses)
+    update_sql, args = built
 
     async with db.transaction() as conn:
-        await conn.execute(
-            f"UPDATE t_admin_core_cfg SET {set_clause_str} "
-            f"WHERE id = $1 AND is_deleted = 0",
-            *args,
-        )
-        row = await conn.fetchrow(
-            "SELECT id, system_code, system_name, category, sort_order, is_active, "
-            "created_at, updated_at FROM t_admin_core_cfg WHERE id = $1 AND is_deleted = 0",
-            config_id,
-        )
+        await conn.execute(update_sql, *args)
+        row = await conn.fetchrow(sql.CONFIG_UPDATE_GET, config_id)
     if not row:
         raise NotFoundError("核心制度配置不存在或已删除")
 

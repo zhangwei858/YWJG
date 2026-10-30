@@ -59,18 +59,18 @@ export interface AssessmentList {
 }
 
 /** 获取考核列表 */
-export function getAssessments(params: AssessmentQuery) {
+export function getAssessments(params: AssessmentQuery): Promise<AssessmentList> {
   return request.get<AssessmentList>('/assessments', { params })
 }
 
 /** 创建考核记录 */
-export function createAssessment(data: AssessmentCreateData) {
-  return request.post('/assessments', data)
+export function createAssessment(data: AssessmentCreateData): Promise<Assessment> {
+  return request.post<Assessment>('/assessments', data)
 }
 
 /** 获取考核详情 */
-export function getAssessment(id: number) {
-  return request.get(`/assessments/${id}`)
+export function getAssessment(id: number): Promise<Assessment> {
+  return request.get<Assessment>(`/assessments/${id}`)
 }
 
 /** 获取某医师所有考核记录 */

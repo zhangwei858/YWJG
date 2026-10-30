@@ -27,13 +27,15 @@ async def list_audit_logs(
     action: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    cursor: Optional[int] = Query(None, description="keyset 游标（上一页响应的 next_cursor），传入时忽略 page"),
     user: CurrentUser = Depends(require_permission("system:audit:read")),
 ):
-    """审计日志查询。"""
+    """审计日志查询（cursor 非空走 keyset 分页；未指定时间范围默认最近 90 天）。"""
     result = await audit_service.list_audit_logs(
         page=page, page_size=page_size,
         user_id=user_id, user_name=user_name,
         module=module, action=action,
         start_date=start_date, end_date=end_date,
+        cursor=cursor,
     )
     return success(result)

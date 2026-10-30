@@ -201,7 +201,7 @@ function onReset() {
 }
 
 function goApply() {
-  router.push('/consultations/apply')
+  router.push({ name: 'ConsultationApply' })
 }
 
 async function viewDetail(id: number) {

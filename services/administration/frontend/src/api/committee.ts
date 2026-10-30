@@ -2,6 +2,7 @@
  * 委员会管理 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 export interface CommitteeCreateData {
   committee_code: string
@@ -69,7 +70,7 @@ export interface MeetingCreateData {
   meeting_date: string
   meeting_type: string
   location?: string
-  attendees?: any[]
+  attendees?: Array<Record<string, unknown>>
   agenda?: string
   minutes?: string
   decisions?: string
@@ -91,22 +92,25 @@ export const MEETING_TYPE_MAP: Record<string, string> = {
   special: '临时',
 }
 
-export function getCommittees(params: CommitteeQuery) {
-  return request.get('/committees', { params })
+export function getCommittees(params: CommitteeQuery): Promise<PageResult<CommitteeItem>> {
+  return request.get<PageResult<CommitteeItem>>('/committees', { params })
 }
 
-export function createCommittee(data: CommitteeCreateData) {
-  return request.post('/committees', data)
+export function createCommittee(data: CommitteeCreateData): Promise<{ id: number; committee_code: string; committee_name: string }> {
+  return request.post<{ id: number; committee_code: string; committee_name: string }>('/committees', data)
 }
 
-export function getCommittee(id: number) {
-  return request.get(`/committees/${id}`)
+export function getCommittee(id: number): Promise<CommitteeDetail> {
+  return request.get<CommitteeDetail>(`/committees/${id}`)
 }
 
-export function getMeetings(committeeId: number, params: MeetingQuery) {
-  return request.get(`/committees/${committeeId}/meetings`, { params })
+export function getMeetings(committeeId: number, params: MeetingQuery): Promise<PageResult<MeetingItem>> {
+  return request.get<PageResult<MeetingItem>>(`/committees/${committeeId}/meetings`, { params })
 }
 
-export function createMeeting(committeeId: number, data: MeetingCreateData) {
-  return request.post(`/committees/${committeeId}/meetings`, data)
+export function createMeeting(committeeId: number, data: MeetingCreateData): Promise<{ id: number; meeting_no: string; status: number; status_name: string }> {
+  return request.post<{ id: number; meeting_no: string; status: number; status_name: string }>(
+    `/committees/${committeeId}/meetings`,
+    data,
+  )
 }

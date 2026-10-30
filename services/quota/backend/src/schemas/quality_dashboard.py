@@ -20,11 +20,16 @@ class QualityIndicatorQuery(BaseModel):
 
 
 class QualityDataQuery(BaseModel):
-    """指标数据查询。"""
+    """指标数据查询。
+
+    P2-7：补分页（LIMIT 防全表拖取）；响应保持数组形状以兼容现有前端 api 定义。
+    """
     indicator_code: Optional[str] = None
     dept_id: Optional[int] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=100)
 
 
 class QualityDataCreate(BaseModel):

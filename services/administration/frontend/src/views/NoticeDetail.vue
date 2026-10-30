@@ -67,7 +67,7 @@ function statusTagType(s: number) {
 }
 
 function goBack() {
-  router.push('/notices')
+  router.push({ name: 'NoticeList' })
 }
 
 async function loadDetail() {

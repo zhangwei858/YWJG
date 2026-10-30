@@ -1,11 +1,14 @@
 """全局异常与统一响应。"""
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================================
@@ -106,6 +109,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def _handle_unknown(_: Request, exc: Exception):
         from ..config import get_settings
 
+        # P2-1：兜底 500 必须留全栈日志，否则线上不可追溯
+        logger.exception("未处理异常: %s", exc)
         settings = get_settings()
         msg = str(exc) if settings.app_debug else "服务器内部错误"
         return JSONResponse(

@@ -13,7 +13,7 @@ router = APIRouter(prefix="/new-tech")
 
 @router.get("")
 async def list_new_techs(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     status: int | None = Query(None, ge=0, le=6),
     tech_name: str | None = None,
@@ -56,5 +56,5 @@ async def update_new_tech(
     user: CurrentUser = Depends(require_permission("new_tech:approve")),
 ):
     """新技术审批流转。"""
-    result = await new_tech_service.update_new_tech(tech_id, req, user.user_id)
+    result = await new_tech_service.update_new_tech(tech_id, req, user.user_id, user.org_id)
     return success(result, "状态已更新")

@@ -2,7 +2,7 @@
   <div class="core-systems-page">
     <!-- KPI 卡片 -->
     <el-row :gutter="16" v-loading="statsLoading">
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-blue">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(59,130,246,0.12)">
@@ -16,7 +16,7 @@
           <div class="stat-sub">核心制度配置项</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-green">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(16,185,129,0.12)">
@@ -30,7 +30,7 @@
           <div class="stat-sub">累计执行记录</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-orange">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(245,158,11,0.12)">
@@ -44,7 +44,7 @@
           <div class="stat-sub">各制度平均</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-purple">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(139,92,246,0.12)">
@@ -62,7 +62,7 @@
 
     <!-- 图表 + 操作栏 -->
     <el-row :gutter="16" class="mt-4">
-      <el-col :span="16">
+      <el-col :xs="24" :lg="16">
         <el-card shadow="never">
           <template #header>
             <span class="card-title">按类别平均执行率</span>
@@ -70,7 +70,7 @@
           <div ref="chartRef" class="chart-box"></div>
         </el-card>
       </el-col>
-      <el-col :span="8">
+      <el-col :xs="24" :lg="8">
         <el-card shadow="never">
           <template #header>
             <div class="card-header">
@@ -143,11 +143,20 @@
           />
         </el-form-item>
         <el-form-item label="执行医师" prop="executor_id">
-          <el-select v-model="execForm.executor_id" placeholder="可选" clearable style="width:100%">
+          <el-select
+            v-model="execForm.executor_id"
+            placeholder="可选，输入姓名/工号搜索"
+            clearable
+            filterable
+            remote
+            :remote-method="searchPhysicians"
+            :loading="physicianLoading"
+            style="width:100%"
+          >
             <el-option
               v-for="p in physicianList"
               :key="p.id"
-              :label="p.name"
+              :label="`${p.name}（${p.physician_code}）`"
               :value="p.id"
             />
           </el-select>
@@ -193,6 +202,7 @@ const physicianList = ref<Physician[]>([])
 
 const statsLoading = ref(false)
 const listLoading = ref(false)
+const physicianLoading = ref(false)
 
 // 图表
 const chartRef = ref<HTMLElement>()
@@ -250,12 +260,26 @@ async function loadDepartments() {
   }
 }
 
+// 初载仅拉 20 条，避免一次拉 500 条全量医师；其余走远程搜索
 async function loadPhysicians() {
   try {
-    const res: any = await listPhysicians({ page: 1, page_size: 500 })
+    const res: any = await listPhysicians({ keyword: undefined, page: 1, page_size: 20 })
     physicianList.value = res?.items || []
-  } catch (e: any) {
-    // 非关键
+  } catch {
+    // 非关键数据，静默失败
+  }
+}
+
+// el-select remote 远程搜索：按姓名/工号模糊匹配
+async function searchPhysicians(keyword: string) {
+  physicianLoading.value = true
+  try {
+    const res: any = await listPhysicians({ keyword: keyword || undefined, page: 1, page_size: 20 })
+    physicianList.value = res?.items || []
+  } catch {
+    // 搜索失败保留现有选项，请求类异常由拦截器提示
+  } finally {
+    physicianLoading.value = false
   }
 }
 

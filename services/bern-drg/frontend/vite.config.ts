@@ -16,11 +16,8 @@ export default defineConfig({
     port: 3006,
     host: '0.0.0.0',
     proxy: {
-      // 指标报表三页跨服务调用 quota 后端（须置于通用 /api 规则之前）
-      '/api/v1/quota': {
-        target: 'http://localhost:8003',
-        changeOrigin: true,
-      },
+      // 指标报表三页已迁入 bern-drg 本服务后端（/api/v1/drg/indicator-reports/*），
+      // 不再跨服务调用 quota:8003，原专用代理已删除防误导
       '/api': {
         target: 'http://localhost:8006',
         changeOrigin: true,

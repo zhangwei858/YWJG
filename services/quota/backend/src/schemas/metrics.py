@@ -22,12 +22,19 @@ class MetricCreate(BaseModel):
 
 
 class MetricUpdate(BaseModel):
-    """更新指标配置。"""
+    """更新指标配置。
+
+    P2-2：补 target_value/warning_low/warning_high（原 schema 缺失导致
+    service 硬编码 None）；service 按 model_fields_set 精确更新，未传不动。
+    """
     metric_name: Optional[str] = Field(None, max_length=128)
     category: Optional[str] = None
     unit: Optional[str] = Field(None, max_length=16)
     direction: Optional[str] = None
     description: Optional[str] = None
+    target_value: Optional[float] = None
+    warning_low: Optional[float] = None
+    warning_high: Optional[float] = None
     is_active: Optional[int] = Field(None, ge=0, le=1)
 
 

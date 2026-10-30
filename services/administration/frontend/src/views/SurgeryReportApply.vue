@@ -85,7 +85,7 @@ const rules = {
 }
 
 function goBack() {
-  router.push('/surgery-reports')
+  router.push({ name: 'SurgeryReportList' })
 }
 
 async function onSubmit() {

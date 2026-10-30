@@ -205,6 +205,7 @@ import {
   type QualityIndicator,
   type QualityDataItem,
   type QualityDeptItem,
+  type QualityTrendResult,
 } from '@/api/quality'
 import { listDepartmentsFlat, type Department } from '@/api/department'
 
@@ -275,11 +276,11 @@ function selectIndicator(code: string) {
 async function loadData() {
   loadingData.value = true
   try {
-    const params: any = {}
+    const params: Parameters<typeof listQualityData>[0] = {}
     if (selectedIndicator.value) params.indicator_code = selectedIndicator.value
     if (filterDept.value) params.dept_id = filterDept.value
-    const res: any = await listQualityData(params)
-    qualityData.value = (res || []) as QualityDataItem[]
+    const res = await listQualityData(params)
+    qualityData.value = res || []
     dataTotal.value = qualityData.value.length
   } catch {
     qualityData.value = []
@@ -295,7 +296,7 @@ async function loadTrend() {
   try {
     const monthsMap: Record<string, number> = { month: 6, quarter: 3, year: 12 }
     const months = monthsMap[timeRange.value] || 6
-    const res: any = await getQualityTrends({
+    const res = await getQualityTrends({
       indicator_code: selectedIndicator.value,
       months,
       ...(filterDept.value ? { dept_id: filterDept.value } : {}),
@@ -312,7 +313,7 @@ async function loadTrend() {
   }
 }
 
-function renderTrendChart(data: any) {
+function renderTrendChart(data: QualityTrendResult) {
   if (!trendChartRef.value) return
   if (!trendChart) {
     trendChart = echarts.init(trendChartRef.value)
@@ -327,9 +328,9 @@ function renderTrendChart(data: any) {
     })
     return
   }
-  const months = data.points.map((p: any) => p.month)
-  const values = data.points.map((p: any) => p.avg_value)
-  const thresholds: any[] = []
+  const months = data.points.map((p) => p.month)
+  const values = data.points.map((p) => p.avg_value)
+  const thresholds: Array<{ line: number | null; label: string }> = []
   if (data.threshold_low !== null) thresholds.push({ line: data.threshold_low, label: '下限' })
   if (data.threshold_high !== null) thresholds.push({ line: data.threshold_high, label: '上限' })
   if (data.target_value !== null) thresholds.push({ line: data.target_value, label: '目标' })
@@ -369,11 +370,11 @@ function renderTrendChart(data: any) {
 async function loadDeptSummary() {
   loadingDept.value = true
   try {
-    const params: any = {}
+    const params: Parameters<typeof getQualityDeptSummary>[0] = {}
     if (selectedIndicator.value) params.indicator_code = selectedIndicator.value
     if (filterDept.value) params.dept_id = filterDept.value
-    const res: any = await getQualityDeptSummary(params)
-    deptRanking.value = (res?.items || []) as QualityDeptItem[]
+    const res = await getQualityDeptSummary(params)
+    deptRanking.value = res?.items || []
     deptTotal.value = deptRanking.value.length
   } catch {
     deptRanking.value = []
@@ -412,7 +413,7 @@ onMounted(async () => {
       listDepartmentsFlat(),
     ])
     // 拦截器已解包：listQualityIndicators 返回指标数组本身
-    indicators.value = ((indRes as any) || []) as QualityIndicator[]
+    indicators.value = indRes || []
     deptList.value = deptRes || []
     if (!deptList.value.length) {
       deptList.value = []

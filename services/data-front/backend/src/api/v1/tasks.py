@@ -6,15 +6,14 @@
 """
 from __future__ import annotations
 
-import asyncio
-
+from apscheduler.triggers.cron import CronTrigger
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import NotFoundError, ValidationError, success
 from ...database import db
-from ...scheduler import reload_jobs, _run_with_lock
+from ...scheduler import reload_jobs, spawn_bg, _run_with_lock
 from ...sql import tasks as task_sql
 
 router = APIRouter(prefix="/tasks", tags=["跑批调度中心"])
@@ -23,9 +22,19 @@ _CONSUMERS = ("bern-drg", "quota", "administration")
 
 
 def _validate_cron(expr: str) -> None:
+    """5 段 cron 校验（P2-2）：段数 + APScheduler CronTrigger 同源解析。
+
+    与调度器同源（scheduler._parse_cron → CronTrigger），非法表达式保存即 422，
+    杜绝"保存成功但永不调度"的静默失效。
+    """
     parts = expr.split()
     if len(parts) != 5:
         raise ValidationError("cron 表达式必须为 5 段（分 时 日 月 周）")
+    try:
+        CronTrigger(minute=parts[0], hour=parts[1], day=parts[2],
+                    month=parts[3], day_of_week=parts[4])
+    except ValueError as e:
+        raise ValidationError(f"cron 表达式非法: {e}")
 
 
 # ---------- 同步任务（拉取：HIS→datafront） ----------
@@ -53,8 +62,9 @@ async def update_sync(
     _: CurrentUser = Depends(require_permission("df:task:write")),
 ):
     _validate_cron(body.cron_expr)
-    if body.overlap_policy not in ("skip", "queue"):
-        raise ValidationError("overlap_policy 仅支持 skip/queue")
+    # P2-3：overlap_policy=queue 尚未实现，枚举先收紧为 skip（实现 queue 后再放开）
+    if body.overlap_policy != "skip":
+        raise ValidationError("overlap_policy 当前仅支持 skip（queue 暂未实现）")
     if await task_sql.get_sync_task(db, task_id) is None:
         raise NotFoundError("同步任务不存在")
     await task_sql.update_sync_task(
@@ -76,7 +86,8 @@ async def run_sync_now(
         raise NotFoundError("同步任务不存在")
     if t["view_status"] != "live":
         raise ValidationError(f"视图未上线（{t['view_status']}），请先完成配置并上线")
-    asyncio.get_running_loop().create_task(_run_with_lock(task_id))
+    # P2-8：fire-and-forget 挂 done_callback 记录未捕获异常（不再静默丢失）
+    spawn_bg(_run_with_lock(task_id), f"手动同步任务 {task_id}")
     return success(message="已触发同步执行，请到运行监控查看批次")
 
 

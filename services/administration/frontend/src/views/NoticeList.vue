@@ -131,7 +131,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
-import { getNotices, createNotice, revokeNotice, type Notice } from '@/api/notice'
+import { getNotices, createNotice, revokeNotice, type Notice, type NoticeCreateData } from '@/api/notice'
 
 const router = useRouter()
 const list = ref<Notice[]>([])
@@ -147,8 +147,8 @@ const submitting = ref(false)
 const formRef = ref<FormInstance>()
 const form = reactive({
   title: '',
-  notice_type: 'general',
-  target_scope: 'all',
+  notice_type: 'general' as NoticeCreateData['notice_type'],
+  target_scope: 'all' as NoticeCreateData['target_scope'],
   content: '',
   expire_date: '',
   publish: 1,
@@ -202,7 +202,7 @@ function onReset() {
 }
 
 function viewDetail(id: number) {
-  router.push(`/notices/${id}`)
+  router.push({ name: 'NoticeDetail', params: { id } })
 }
 
 function openCreate() {
@@ -226,8 +226,8 @@ async function submitCreate() {
       await createNotice({
         title: form.title,
         content: form.content,
-        notice_type: form.notice_type as any,
-        target_scope: form.target_scope as any,
+        notice_type: form.notice_type,
+        target_scope: form.target_scope,
         target_dept_ids: form.target_scope === 'department' ? targetDeptIds.value : undefined,
         target_role_codes: form.target_scope === 'role' ? targetRoleCodes.value : undefined,
         expire_date: form.expire_date || undefined,

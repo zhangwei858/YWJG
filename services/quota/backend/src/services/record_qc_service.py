@@ -2,6 +2,7 @@
 
 融合 hospital-quality-platform 的 record_qc 模块。
 复用现有 department、sys_user 等基础表，新增 t_quota_rec_qc 表。
+SQL 集中在 sql/record_qc（S7 起），本模块只做编排与加解密/脱敏编排。
 """
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ import logging
 from typing import Any, Optional
 
 from ..database import db
+from ..sql import record_qc as sql
+from ..utils.patient_privacy import encrypt_patient_name, mask_patient_name
 
 logger = logging.getLogger(__name__)
 
@@ -44,75 +47,25 @@ async def get_stats(
     status: Optional[str] = None,
 ) -> dict[str, Any]:
     """内涵质控统计概览。"""
-    where = "WHERE rqt.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-
-    if dept_id is not None:
-        where += f" AND rqt.department_id = ${idx}"
-        args.append(dept_id)
-        idx += 1
-    if qc_type is not None:
-        where += f" AND rqt.qc_type = ${idx}"
-        args.append(qc_type)
-        idx += 1
-    if status is not None:
-        where += f" AND rqt.status = ${idx}"
-        args.append(status)
-        idx += 1
+    where, args = sql.filter_where(dept_id, qc_type, status)
 
     # 总体统计
     overall_row = await db.fetch(
-        f"""
-        SELECT
-            COUNT(*) as total,
-            ROUND(AVG(rqt.score), 1) as avg_score,
-            ROUND(AVG(rqt.diagnosis_logic), 1) as avg_diag,
-            ROUND(AVG(rqt.treatment_rationality), 1) as avg_treat,
-            ROUND(AVG(rqt.record_timeliness), 1) as avg_time,
-            ROUND(AVG(rqt.logic_consistency), 1) as avg_logic,
-            SUM(CASE WHEN rqt.status = '优秀' THEN 1 ELSE 0 END) as excellent,
-            SUM(CASE WHEN rqt.status = '合格' THEN 1 ELSE 0 END) as qualified,
-            SUM(CASE WHEN rqt.status = '需整改' THEN 1 ELSE 0 END) as need_fix,
-            SUM(rqt.defect_count) as total_defects
-        FROM t_quota_rec_qc rqt
-        {where}
-        """,
+        sql.stats_overall_sql(where),
         *args,
     )
     overall = overall_row[0] if overall_row else {}
 
     # 科室统计
     dept_rows = await db.fetch(
-        f"""
-        SELECT
-            d.id as dept_id,
-            d.dept_name,
-            COUNT(*) as total,
-            ROUND(AVG(rqt.score), 1) as avg_score,
-            SUM(CASE WHEN rqt.status = '需整改' THEN 1 ELSE 0 END) as need_fix
-        FROM t_quota_rec_qc rqt
-        JOIN `public`.`department` d ON d.id = rqt.department_id AND d.is_deleted = 0
-        {where}
-        GROUP BY d.id, d.dept_name
-        ORDER BY avg_score ASC
-        """,
+        sql.stats_dept_sql(where),
         *args,
     )
     dept_stats = [dict(r) for r in dept_rows]
 
     # 质控类型统计
     type_rows = await db.fetch(
-        f"""
-        SELECT
-            qc_type,
-            COUNT(*) as count,
-            ROUND(AVG(rqt.score), 1) as avg_score
-        FROM t_quota_rec_qc rqt
-        {where}
-        GROUP BY rqt.qc_type
-        ORDER BY count DESC
-        """,
+        sql.stats_type_sql(where),
         *args,
     )
     type_stats = [dict(r) for r in type_rows]
@@ -141,35 +94,19 @@ async def list_cases(
     dept_id: Optional[int] = None,
     qc_type: Optional[str] = None,
     status: Optional[str] = None,
-    keyword: Optional[str] = None,
     sort_field: str = "qc_date",
     sort_order: str = "DESC",
 ) -> dict[str, Any]:
-    """内涵质控病例分页列表。"""
-    where = "WHERE rqt.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
+    """内涵质控病例分页列表。
 
-    if dept_id is not None:
-        where += f" AND rqt.department_id = ${idx}"
-        args.append(dept_id)
-        idx += 1
-    if qc_type is not None:
-        where += f" AND rqt.qc_type = ${idx}"
-        args.append(qc_type)
-        idx += 1
-    if status is not None:
-        where += f" AND rqt.status = ${idx}"
-        args.append(status)
-        idx += 1
-    if keyword:
-        where += f" AND rqt.patient_name LIKE ${idx}"
-        args.append(f"%{keyword}%")
-        idx += 1
+    P0-D：patient_name 改为密文存储后不支持明文模糊检索，keyword 参数已移除
+    （前端姓名搜索框同步下线）；列表出口统一经 mask_patient_name 脱敏。
+    """
+    where, args = sql.filter_where(dept_id, qc_type, status)
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM t_quota_rec_qc rqt {where}",
+        sql.count_sql(where),
         *args,
     )
     total = int(count_row[0]["c"]) if count_row else 0
@@ -183,35 +120,15 @@ async def list_cases(
     # 列表
     offset = (page - 1) * page_size
     rows = await db.fetch(
-        f"""
-        SELECT
-            rqt.id,
-            rqt.patient_name,
-            d.dept_name,
-            rqt.record_type,
-            rqt.qc_type,
-            rqt.score,
-            rqt.diagnosis_logic,
-            rqt.treatment_rationality,
-            rqt.record_timeliness,
-            rqt.logic_consistency,
-            rqt.defect_count,
-            rqt.defects,
-            su.real_name as qc_person,
-            rqt.qc_date,
-            rqt.status
-        FROM t_quota_rec_qc rqt
-        JOIN `public`.`department` d ON d.id = rqt.department_id AND d.is_deleted = 0
-        LEFT JOIN `public`.`sys_user` su ON su.id = rqt.qc_person_id AND su.is_deleted = 0
-        {where}
-        ORDER BY rqt.`{sort_field}` {sort_dir}
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, sort_field, sort_dir, idx=len(args) + 1),
         *args,
         page_size,
         offset,
     )
+    # P0-D：读出口统一解密+脱敏，不暴露密文/明文姓名
     data = [dict(r) for r in rows]
+    for item in data:
+        item["patient_name"] = mask_patient_name(item.get("patient_name"))
 
     return {
         "total": total,
@@ -236,28 +153,26 @@ async def create_case(
     qc_person_id: Optional[int] = None,
     qc_date: str = "",
     created_by: int = 0,
+    org_id: Optional[int] = None,
 ) -> dict[str, Any]:
-    """创建内涵质控任务记录。"""
+    """创建内涵质控任务记录（P0-D：姓名加密落库；P3：写入机构归属 org_id）。"""
     status = _status_from_score(score)
+    name_enc = encrypt_patient_name(patient_name)
 
     new_id = await db.insert(
-        """
-        INSERT INTO t_quota_rec_qc (
-            department_id, patient_name, record_type, qc_type,
-            score, diagnosis_logic, treatment_rationality,
-            record_timeliness, logic_consistency,
-            defect_count, defects, qc_person_id, qc_date, status, created_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-        """,
-        department_id, patient_name, record_type, qc_type,
+        sql.CASE_INSERT,
+        department_id, name_enc, record_type, qc_type,
         score, diagnosis_logic, treatment_rationality,
         record_timeliness, logic_consistency,
-        defect_count, defects, qc_person_id, qc_date, status, created_by,
+        defect_count, defects, qc_person_id, qc_date, status, created_by, org_id,
     )
-    rows = await db.fetch(
-        "SELECT * FROM t_quota_rec_qc WHERE id = $1 AND is_deleted = 0", new_id
-    )
-    return dict(rows[0]) if rows else {}
+    rows = await db.fetch(sql.CASE_GET_BY_ID, new_id)
+    if not rows:
+        return {}
+    result = dict(rows[0])
+    # P0-D：返回前脱敏，不回吐密文
+    result["patient_name"] = mask_patient_name(result.get("patient_name"))
+    return result
 
 
 async def update_case(
@@ -279,10 +194,7 @@ async def update_case(
 ) -> dict[str, Any]:
     """更新内涵质控任务记录。"""
     # 先获取现有记录
-    existing = await db.fetch(
-        "SELECT * FROM t_quota_rec_qc WHERE id = $1 AND is_deleted = 0",
-        case_id,
-    )
+    existing = await db.fetch(sql.CASE_GET_BY_ID, case_id)
     if not existing:
         return {}
     existing = existing[0]
@@ -297,8 +209,9 @@ async def update_case(
         args.append(department_id)
         idx += 1
     if patient_name is not None:
+        # P0-D：姓名更新走加密通道
         updates.append(f"patient_name = ${idx}")
-        args.append(patient_name)
+        args.append(encrypt_patient_name(patient_name))
         idx += 1
     if record_type is not None:
         updates.append(f"record_type = ${idx}")
@@ -353,26 +266,27 @@ async def update_case(
     idx += 1
 
     if not updates:
-        return dict(existing)
+        result = dict(existing)
+        result["patient_name"] = mask_patient_name(result.get("patient_name"))
+        return result
 
-    sql = f"""
-        UPDATE t_quota_rec_qc
-        SET {', '.join(updates)}
-        WHERE id = ${idx} AND is_deleted = 0
-        """
+    sql_text = sql.update_sql(updates, idx)
     args.append(case_id)
 
-    await db.execute(sql, *args)
-    row = await db.fetch(
-        "SELECT * FROM t_quota_rec_qc WHERE id = $1 AND is_deleted = 0", case_id
-    )
-    return dict(row[0]) if row else {}
+    await db.execute(sql_text, *args)
+    row = await db.fetch(sql.CASE_GET_BY_ID, case_id)
+    if not row:
+        return {}
+    result = dict(row[0])
+    # P0-D：返回前脱敏，不回吐密文
+    result["patient_name"] = mask_patient_name(result.get("patient_name"))
+    return result
 
 
 async def delete_case(case_id: int) -> bool:
     """软删除内涵质控任务记录。"""
     result = await db.execute(
-        "UPDATE t_quota_rec_qc SET is_deleted = 1, updated_at = NOW() WHERE id = $1 AND is_deleted = 0",
+        sql.CASE_SOFT_DELETE,
         case_id,
     )
     return result != "UPDATE 0"

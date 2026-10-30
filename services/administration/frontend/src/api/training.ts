@@ -2,6 +2,7 @@
  * 培训考试中心 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 // =====================================================
 // 课程管理
@@ -55,24 +56,54 @@ export interface CourseUpdate {
   status?: number
 }
 
-export function getCourseList(params?: { page?: number; page_size?: number; course_type?: string; status?: number; keyword?: string }) {
-  return request.get('/training/courses', { params })
+/** 删除类操作通用响应 */
+export interface TrainingDeleteResult {
+  id: number
+  message: string
 }
 
-export function getCourse(id: number) {
-  return request.get(`/training/courses/${id}`)
+/** 报名结果 */
+export interface EnrollResult {
+  enrollment_id: number | null
+  message: string
 }
 
-export function createCourse(data: CourseCreate) {
-  return request.post('/training/courses', data)
+/** 开考响应（题目不含答案） */
+export interface ExamStartResult {
+  enrollment_id: number
+  course_id: number
+  questions: Array<Pick<Question, 'id' | 'question_text' | 'question_type' | 'option_a' | 'option_b' | 'option_c' | 'option_d' | 'difficulty'>>
+  total_questions: number
 }
 
-export function updateCourse(id: number, data: CourseUpdate) {
-  return request.put(`/training/courses/${id}`, data)
+/** 交卷结果 */
+export interface ExamSubmitResult {
+  exam_id: number
+  score: number
+  passed: boolean
+  total_questions: number
+  correct_count: number
+  submit_time: string
 }
 
-export function deleteCourse(id: number) {
-  return request.delete(`/training/courses/${id}`)
+export function getCourseList(params?: { page?: number; page_size?: number; course_type?: string; status?: number; keyword?: string }): Promise<PageResult<Course>> {
+  return request.get<PageResult<Course>>('/training/courses', { params })
+}
+
+export function getCourse(id: number): Promise<Course> {
+  return request.get<Course>(`/training/courses/${id}`)
+}
+
+export function createCourse(data: CourseCreate): Promise<Course> {
+  return request.post<Course>('/training/courses', data)
+}
+
+export function updateCourse(id: number, data: CourseUpdate): Promise<Course> {
+  return request.put<Course>(`/training/courses/${id}`, data)
+}
+
+export function deleteCourse(id: number): Promise<TrainingDeleteResult> {
+  return request.delete<TrainingDeleteResult>(`/training/courses/${id}`)
 }
 
 // =====================================================
@@ -108,38 +139,38 @@ export interface QuestionCreate {
   sort_order: number
 }
 
-export function getQuestionList(course_id: number, params?: { page?: number; page_size?: number }) {
-  return request.get(`/training/courses/${course_id}/questions`, { params })
+export function getQuestionList(course_id: number, params?: { page?: number; page_size?: number }): Promise<PageResult<Question>> {
+  return request.get<PageResult<Question>>(`/training/courses/${course_id}/questions`, { params })
 }
 
-export function createQuestion(course_id: number, data: QuestionCreate) {
-  return request.post(`/training/courses/${course_id}/questions`, data)
+export function createQuestion(course_id: number, data: QuestionCreate): Promise<Question> {
+  return request.post<Question>(`/training/courses/${course_id}/questions`, data)
 }
 
-export function updateQuestion(id: number, data: Partial<QuestionCreate>) {
-  return request.put(`/training/questions/${id}`, data)
+export function updateQuestion(id: number, data: Partial<QuestionCreate>): Promise<Question> {
+  return request.put<Question>(`/training/questions/${id}`, data)
 }
 
-export function deleteQuestion(id: number) {
-  return request.delete(`/training/questions/${id}`)
+export function deleteQuestion(id: number): Promise<TrainingDeleteResult> {
+  return request.delete<TrainingDeleteResult>(`/training/questions/${id}`)
 }
 
 // =====================================================
 // 考试报名
 // =====================================================
-export function enrollCourse(course_id: number, physician_id: number) {
-  return request.post('/training/enroll', null, { params: { course_id, physician_id } })
+export function enrollCourse(course_id: number, physician_id: number): Promise<EnrollResult> {
+  return request.post<EnrollResult>('/training/enroll', null, { params: { course_id, physician_id } })
 }
 
 // =====================================================
 // 考试
 // =====================================================
-export function startExam(enrollment_id: number) {
-  return request.post(`/training/exams/${enrollment_id}/start`, {})
+export function startExam(enrollment_id: number): Promise<ExamStartResult> {
+  return request.post<ExamStartResult>(`/training/exams/${enrollment_id}/start`, {})
 }
 
-export function submitExam(enrollment_id: number, answers: Record<string, string>) {
-  return request.post(`/training/exams/${enrollment_id}/submit`, { answers })
+export function submitExam(enrollment_id: number, answers: Record<string, string>): Promise<ExamSubmitResult> {
+  return request.post<ExamSubmitResult>(`/training/exams/${enrollment_id}/submit`, { answers })
 }
 
 // =====================================================
@@ -165,10 +196,10 @@ export interface ScoreStatistics {
   pass_rate: number
 }
 
-export function getScoreList(params?: { page?: number; page_size?: number; course_id?: number; physician_id?: number; passed?: number }) {
-  return request.get('/training/results', { params })
+export function getScoreList(params?: { page?: number; page_size?: number; course_id?: number; physician_id?: number; passed?: number }): Promise<PageResult<ScoreRecord>> {
+  return request.get<PageResult<ScoreRecord>>('/training/results', { params })
 }
 
-export function getScoreStatistics(course_id?: number) {
-  return request.get('/training/results/statistics', { params: course_id ? { course_id } : undefined })
+export function getScoreStatistics(course_id?: number): Promise<ScoreStatistics> {
+  return request.get<ScoreStatistics>('/training/results/statistics', { params: course_id ? { course_id } : undefined })
 }

@@ -79,7 +79,7 @@ const statusFilter = ref('')
 async function load() {
   loading.value = true
   try {
-    rows.value = (await listViews(statusFilter.value || undefined)) as any
+    rows.value = await listViews(statusFilter.value || undefined)
   } finally {
     loading.value = false
   }

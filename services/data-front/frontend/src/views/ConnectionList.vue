@@ -167,7 +167,7 @@ function formatTime(t: string | null): string {
 async function load() {
   loading.value = true
   try {
-    rows.value = (await listConnections()) as any
+    rows.value = await listConnections()
   } finally {
     loading.value = false
   }
@@ -215,7 +215,7 @@ async function onSave() {
 }
 
 async function onTest(row: SourceConnection) {
-  const res: any = await testConnection(row.id)
+  const res = await testConnection(row.id)
   if (res.ok) {
     ElMessage.success(`连接正常：${res.message}`)
   } else {

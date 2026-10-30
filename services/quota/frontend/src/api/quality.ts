@@ -2,6 +2,7 @@
  * 质量安全模块 API（质量分析 + 督导检查 + 不良事件 + 医德医风）
  */
 import request from '@/utils/request'
+import type { PageDetail } from './types'
 
 // =====================================================
 // 督导检查
@@ -56,22 +57,72 @@ export interface SupervisionStatistics {
   pending_rectification: number
 }
 
+/** 创建督导计划响应 */
+export interface SupervisionPlanCreated {
+  plan_id: number
+  plan_name: string
+}
+
+/** 我的督导任务行 */
+export interface SupervisionTask {
+  id: number
+  plan_name: string
+  physician_name: string
+  dept_name: string
+  check_type: string
+  check_type_name: string
+  check_date: string | null
+  status: number
+  status_name: string
+}
+
+/** 待整改行 */
+export interface PendingRectification {
+  id: number
+  plan_name: string
+  physician_name: string
+  dept_name: string
+  check_type: string
+  check_type_name: string
+  result: number | null
+  result_name: string
+  issue_desc: string
+  rectification_deadline: string | null
+  is_overdue: boolean
+}
+
+/** 流程操作响应（执行/整改提交/复核共用） */
+export interface SupervisionRecordOp {
+  record_id: number
+  status: number
+  status_name: string
+}
+
 export function getSupervisionPlans() {
-  return request.get('/supervisions/plans')
+  return request.get<SupervisionPlan[]>('/supervisions/plans')
 }
 
 export function createSupervisionPlan(data: Partial<SupervisionPlan>) {
-  return request.post('/supervisions/plans', data)
+  return request.post<SupervisionPlanCreated>('/supervisions/plans', data)
 }
 
 export function toggleSupervisionPlan(planId: number, status: number) {
-  return request.patch(`/supervisions/plans/${planId}/toggle`, null, {
+  return request.patch<void>(`/supervisions/plans/${planId}/toggle`, null, {
     params: { status },
   })
 }
 
-export function getSupervisionRecords(params: Record<string, any>) {
-  return request.get('/supervisions/records', { params })
+export function getSupervisionRecords(params: {
+  plan_id?: number
+  dept_id?: number
+  check_type?: string
+  status?: number
+  start_date?: string
+  end_date?: string
+  page?: number
+  page_size?: number
+}) {
+  return request.get<PageDetail<SupervisionRecord>>('/supervisions/records', { params })
 }
 
 export function executeSupervisionRecord(recordId: number, data: {
@@ -79,30 +130,30 @@ export function executeSupervisionRecord(recordId: number, data: {
   issue_desc?: string
   rectification_deadline?: string
 }) {
-  return request.post(`/supervisions/records/${recordId}/execute`, data)
+  return request.post<SupervisionRecordOp>(`/supervisions/records/${recordId}/execute`, data)
 }
 
 export function submitRectification(recordId: number, data: {
   rectification_result: string
   rectification_file?: string
 }) {
-  return request.post(`/supervisions/records/${recordId}/rectification`, data)
+  return request.post<SupervisionRecordOp>(`/supervisions/records/${recordId}/rectification`, data)
 }
 
 export function verifyRectification(recordId: number, data: { passed: boolean }) {
-  return request.post(`/supervisions/records/${recordId}/verify`, data)
+  return request.post<SupervisionRecordOp>(`/supervisions/records/${recordId}/verify`, data)
 }
 
 export function getMySupervisionTasks() {
-  return request.get('/supervisions/my-tasks')
+  return request.get<SupervisionTask[]>('/supervisions/my-tasks')
 }
 
 export function getPendingRectifications() {
-  return request.get('/supervisions/pending')
+  return request.get<PendingRectification[]>('/supervisions/pending')
 }
 
 export function getSupervisionStatistics() {
-  return request.get('/supervisions/statistics')
+  return request.get<SupervisionStatistics>('/supervisions/statistics')
 }
 
 // =====================================================
@@ -144,8 +195,61 @@ export interface IncidentStatistics {
   total: number
 }
 
-export function getIncidents(params: Record<string, any>) {
-  return request.get('/incidents', { params })
+/** 不良事件列表行（后端 brief 格式，详情字段的子集） */
+export interface IncidentBrief {
+  id: number
+  report_no: string
+  physician_id: number | null
+  physician_name: string
+  dept_id: number
+  dept_name: string
+  incident_type: string
+  incident_type_name: string
+  incident_level: number
+  incident_level_name: string
+  occur_time: string | null
+  description: string
+  status: number
+  status_name: string
+  is_anonymous: number
+  created_at: string | null
+}
+
+/** 我的上报记录行 */
+export interface IncidentBriefMine {
+  id: number
+  report_no: string
+  incident_type: string
+  incident_type_name: string
+  incident_level: number
+  incident_level_name: string
+  occur_time: string | null
+  description: string
+  status: number
+  status_name: string
+  dept_name: string
+  created_at: string | null
+}
+
+/** 不良事件流程操作响应（上报/调查/整改共用） */
+export interface IncidentOp {
+  incident_id: number
+  report_no?: string
+  status: number
+  status_name: string
+}
+
+export function getIncidents(params: {
+  dept_id?: number
+  incident_type?: string
+  incident_level?: number
+  status?: number
+  start_date?: string
+  end_date?: string
+  page?: number
+  page_size?: number
+}) {
+  return request.get<PageDetail<IncidentBrief>>('/incidents', { params })
 }
 
 export function reportIncident(data: {
@@ -159,11 +263,11 @@ export function reportIncident(data: {
   immediate_measure?: string
   is_anonymous: number
 }) {
-  return request.post('/incidents/report', data)
+  return request.post<IncidentOp>('/incidents/report', data)
 }
 
 export function getIncident(incidentId: number) {
-  return request.get(`/incidents/${incidentId}`)
+  return request.get<Incident>(`/incidents/${incidentId}`)
 }
 
 export function investigateIncident(incidentId: number, data: {
@@ -171,19 +275,19 @@ export function investigateIncident(incidentId: number, data: {
   investigation_result?: string
   root_cause?: string
 }) {
-  return request.post(`/incidents/${incidentId}/investigate`, data)
+  return request.post<IncidentOp>(`/incidents/${incidentId}/investigate`, data)
 }
 
 export function rectifyIncident(incidentId: number, data: { rectification_plan: string }) {
-  return request.post(`/incidents/${incidentId}/rectify`, data)
+  return request.post<IncidentOp>(`/incidents/${incidentId}/rectify`, data)
 }
 
 export function getMyReports() {
-  return request.get('/incidents/my-reports')
+  return request.get<IncidentBriefMine[]>('/incidents/my-reports')
 }
 
 export function getIncidentStatistics() {
-  return request.get('/incidents/statistics')
+  return request.get<IncidentStatistics>('/incidents/statistics')
 }
 
 // =====================================================
@@ -206,8 +310,21 @@ export interface Virtue {
   created_at: string
 }
 
-export function getVirtues(params: Record<string, any>) {
-  return request.get('/virtues', { params })
+/** 创建医德医风记录响应 */
+export interface VirtueCreated {
+  virtue_id: number
+  event_type: string
+}
+
+export function getVirtues(params: {
+  dept_id?: number
+  event_type?: string
+  start_date?: string
+  end_date?: string
+  page?: number
+  page_size?: number
+}) {
+  return request.get<PageDetail<Virtue>>('/virtues', { params })
 }
 
 export function createVirtue(data: {
@@ -218,15 +335,15 @@ export function createVirtue(data: {
   description?: string
   file_path?: string
 }) {
-  return request.post('/virtues', data)
+  return request.post<VirtueCreated>('/virtues', data)
 }
 
 export function getVirtue(virtueId: number) {
-  return request.get(`/virtues/${virtueId}`)
+  return request.get<Virtue>(`/virtues/${virtueId}`)
 }
 
 export function deleteVirtue(virtueId: number) {
-  return request.delete(`/virtues/${virtueId}`)
+  return request.delete<void>(`/virtues/${virtueId}`)
 }
 
 // =====================================================
@@ -294,8 +411,31 @@ export interface QualityDeptItem {
   status: string
 }
 
+/** 质量趋势响应（GET /quality/trends） */
+export interface QualityTrendResult {
+  indicator_code: string | null
+  indicator_name: string
+  unit: string
+  target_value: number | null
+  threshold_low: number | null
+  threshold_high: number | null
+  points: QualityTrendPoint[]
+}
+
+/** 质量数据录入响应 */
+export interface QualityDataCreated {
+  data_id: number
+  indicator_code: string
+}
+
+/** 科室汇总响应（GET /quality/dept-summary） */
+export interface QualityDeptSummary {
+  items: QualityDeptItem[]
+  total: number
+}
+
 export function listQualityIndicators(params?: { category?: string; is_active?: number }) {
-  return request.get('/quality/indicators', { params })
+  return request.get<QualityIndicator[]>('/quality/indicators', { params })
 }
 
 export function listQualityData(params?: {
@@ -303,8 +443,10 @@ export function listQualityData(params?: {
   dept_id?: number
   start_date?: string
   end_date?: string
+  page?: number
+  page_size?: number
 }) {
-  return request.get('/quality/data', { params })
+  return request.get<QualityDataItem[]>('/quality/data', { params })
 }
 
 export function createQualityData(data: {
@@ -316,7 +458,7 @@ export function createQualityData(data: {
   unit?: string
   source_note?: string
 }) {
-  return request.post('/quality/data', data)
+  return request.post<QualityDataCreated>('/quality/data', data)
 }
 
 export function getQualityTrends(params: {
@@ -324,12 +466,12 @@ export function getQualityTrends(params: {
   dept_id?: number | null
   months?: number
 }) {
-  return request.get('/quality/trends', { params })
+  return request.get<QualityTrendResult>('/quality/trends', { params })
 }
 
 export function getQualityDeptSummary(params?: {
   indicator_code?: string
   dept_id?: number
 }) {
-  return request.get('/quality/dept-summary', { params })
+  return request.get<QualityDeptSummary>('/quality/dept-summary', { params })
 }

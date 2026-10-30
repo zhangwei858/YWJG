@@ -71,4 +71,6 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _handle_unknown(_: Request, exc: Exception):
+        # P1-1：500 兜底必须留痕（logger.exception 带堆栈），否则线上完全不可追溯
+        logger.exception("未处理异常: %s: %s", type(exc).__name__, exc)
         return JSONResponse(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, content={"code": 500, "message": "服务器内部错误", "data": None})

@@ -27,7 +27,7 @@ router = APIRouter(prefix="/training")
 # =====================================================
 @router.get("/courses")
 async def list_courses(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     course_type: str | None = None,
     status: int | None = Query(None, ge=0, le=2),
@@ -87,7 +87,7 @@ async def delete_course(
 @router.get("/courses/{course_id}/questions")
 async def list_questions(
     course_id: int,
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(50, ge=1, le=200),
     user: CurrentUser = Depends(require_permission("training:read")),
 ):
@@ -188,7 +188,7 @@ async def submit_exam(
 # =====================================================
 @router.get("/results")
 async def list_scores(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     course_id: int | None = None,
     physician_id: int | None = None,

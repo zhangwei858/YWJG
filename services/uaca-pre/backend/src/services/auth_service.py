@@ -1,30 +1,48 @@
-"""认证服务：登录、登出、刷新、当前用户。"""
+"""认证服务：登录、登出、刷新、当前用户。
+
+修复记录（2026-10-28 代码审核批次）：
+- UACA-P1B [P1] refresh 轮换改用 redis_client.consume()（GETDEL 原子），
+  消除 GET→DEL 两步的 TOCTOU 重放窗口（对齐共享库 SHR-003）
+- UACA-P2B [P2] 登录防枚举：用户不存在时对 dummy hash 跑一次 bcrypt（恒定时间）；
+  禁用/密码错/不存在统一返回"用户名或密码错误"（禁用原因仅留日志）
+- UACA-P2C [P2] 登录失败增加 IP 维度限流：login:fail:ip:{ip} 15 分钟窗口 20 次
+- UACA-P2F [P2] 登出黑名单 TTL 改按 access token 剩余有效期计算（exp - now）
+- UACA-P3B [P3] login_max_fail/login_lock_minutes 改 $n 绑定；institution 全限定
+"""
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from ..config import get_settings
 from ..core.audit_context import apply_audit_session, current_request_ip, current_user_agent
-from ..core.exceptions import AuthError, ValidationError
+from ..core.exceptions import AuthError
 from ..core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    hash_password,
     verify_password,
 )
 from ..database import db
 from ..redis_client import redis_client
 from ..schemas.login import LoginRequest, UserInfo
+from ..sql import auth as auth_sql
 from .user_service import build_user_info
 
 logger = logging.getLogger(__name__)
 
 # Refresh Token Redis key 前缀
 RT_KEY_PREFIX = "rt:"
-# 用户令牌世代 key 前缀（改密/重置密码 bump，吊销该用户全部 refresh token）
+# 用户令牌世代 key 前缀（改密/重置密码 bump，吊销该用户全部 refresh token；
+# bump 与 TTL 由 user_service._revoke_refresh_tokens 写入，TTL 与 refresh 有效期一致 7 天）
 EPOCH_KEY_PREFIX = "rt-epoch:"
+# UACA-P2C：IP 维度登录失败限流（密码喷洒面）——15 分钟窗口 20 次失败
+_IP_FAIL_KEY_PREFIX = "login:fail:ip:"
+_IP_FAIL_LIMIT = 20
+_IP_FAIL_WINDOW_SECONDS = 15 * 60
 
 
 def _db_now_naive() -> datetime:
@@ -33,6 +51,67 @@ def _db_now_naive() -> datetime:
 
 
 _RT_EPOCH_PREFIX = "rt-epoch:"
+
+# UACA-P2B：dummy hash（懒生成一次，cost=12）——用户不存在时也跑一次 bcrypt 校验，
+# 使"用户不存在"与"密码错误"的响应耗时一致，杜绝按耗时的账户枚举。
+_dummy_hash: Optional[str] = None
+
+
+def _get_dummy_hash() -> str:
+    """惰性生成一次性 bcrypt dummy hash（模块级缓存，全程仅生成一次）。"""
+    global _dummy_hash
+    if _dummy_hash is None:
+        _dummy_hash = hash_password("uaca-anti-enumeration-dummy")
+    return _dummy_hash
+
+
+def _ip_fail_key(ip: Optional[str]) -> str:
+    return f"{_IP_FAIL_KEY_PREFIX}{ip or 'unknown'}"
+
+
+async def _ip_fail_window_check(ip: Optional[str]) -> None:
+    """UACA-P2C：窗口内失败次数超限则直接拒绝（redis_client 降级抽象已兼容内存模式）。
+
+    值格式 "{count}:{window_end_epoch}"：固定窗口，读改写保留原窗口截止时间，
+    不因持续失败而无限顺延；窗口结束后首次失败重置计数。
+    """
+    key = _ip_fail_key(ip)
+    raw = await redis_client.get(key)
+    now = int(time.time())
+    if raw:
+        try:
+            count_s, _, end_s = raw.partition(":")
+            count = int(count_s)
+            window_end = int(end_s)
+        except ValueError:
+            count, window_end = 0, 0
+        if window_end > now:
+            if count >= _IP_FAIL_LIMIT:
+                logger.warning(
+                    "[UACA-P2C] IP 登录失败限流触发: ip=%s count=%s", ip, count
+                )
+                raise AuthError("登录失败次数过多，请 15 分钟后重试")
+            return
+    # 窗口外（或无记录）：由失败路径负责写入新窗口，此处直接放行
+
+
+async def _ip_fail_record(ip: Optional[str]) -> None:
+    """UACA-P2C：记录一次登录失败（新窗口写入 TTL；窗口内累加计数）。"""
+    key = _ip_fail_key(ip)
+    now = int(time.time())
+    raw = await redis_client.get(key)
+    count, window_end = 0, 0
+    if raw:
+        try:
+            count_s, _, end_s = raw.partition(":")
+            count = int(count_s)
+            window_end = int(end_s)
+        except ValueError:
+            count, window_end = 0, 0
+    if window_end <= now:
+        count, window_end = 0, now + _IP_FAIL_WINDOW_SECONDS
+    count += 1
+    await redis_client.set(key, f"{count}:{window_end}", expire=max(window_end - now, 1))
 
 
 async def _current_epoch(user_id: int) -> str:
@@ -44,12 +123,7 @@ async def _audit_login(success: bool, user_id: Optional[int], username: str,
     """登录成功/失败写精简审计行（UACA-020）：不落全行 JSON，带 IP/UA。"""
     try:
         await db.execute(
-            """
-            INSERT INTO audit_log
-                (user_id, user_name, user_role, module, action, target_type, target_id,
-                 target_name, error_msg, request_ip, user_agent, result, created_at, is_deleted)
-            VALUES (COALESCE($1, 0), $2, $3, 'auth', $4, 'sys_user', $5, NULL, $6, $7, $8, $9, NOW(3), 0)
-            """,
+            auth_sql.AUDIT_LOGIN_INSERT,
             user_id,
             username,
             role_code,
@@ -65,59 +139,48 @@ async def _audit_login(success: bool, user_id: Optional[int], username: str,
 
 
 async def login(req: LoginRequest) -> dict:
-    """登录流程：校验账户 → 校验密码 → 检查锁定 → 生成双令牌。"""
+    """登录流程：IP 限流 → 校验账户 → 校验密码 → 检查锁定 → 生成双令牌。"""
     settings = get_settings()
+    login_ip = current_request_ip()
+
+    # 0. UACA-P2C：IP 维度失败限流（密码喷洒防护），先于任何账户查询
+    await _ip_fail_window_check(login_ip)
 
     # 1. 查询用户
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.password_hash, u.real_name, u.status, u.is_deleted,
-               u.login_fail_count, u.locked_until, u.last_login_at, u.password_expired_at,
-               u.dept_id, u.org_id, r.role_code, r.role_name,
-               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
-        LEFT JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
-        WHERE u.username = $1
-        GROUP BY u.id, r.id
-        """,
-        req.username,
-    )
+    row = await db.fetchrow(auth_sql.LOGIN_USER_BY_USERNAME, req.username)
 
-    # 2. 用户不存在：统一返回"用户名或密码错误"（避免账户枚举）
+    # 2. 用户不存在：对 dummy hash 跑一次 bcrypt 保持恒定耗时（UACA-P2B 防枚举），
+    #    统一返回"用户名或密码错误"
     if row is None or row["is_deleted"]:
+        await _ip_fail_record(login_ip)
+        verify_password(req.password, _get_dummy_hash())
         raise AuthError("用户名或密码错误")
 
-    # 3. 账户状态校验
+    # 3. 账户状态校验（UACA-P2B：禁用不外显，统一"用户名或密码错误"，原因留日志）
     if row["status"] != 1:
-        raise AuthError("账户已被禁用，请联系管理员")
+        logger.warning(
+            "[UACA-P2B] 登录被拒（账户禁用）: username=%s ip=%s", row["username"], login_ip
+        )
+        await _ip_fail_record(login_ip)
+        verify_password(req.password, row["password_hash"])
+        raise AuthError("用户名或密码错误")
 
     # 4. 锁定校验
-    fail_count = row["login_fail_count"] or 0
     locked_until = row["locked_until"]
     if locked_until is not None and locked_until > _db_now_naive():
         raise AuthError(f"账户已锁定，请于 {locked_until.strftime('%H:%M')} 后重试")
 
     # 5. 密码校验（UACA-007：失败计数原子自增，先自增后读判定，杜绝读-改-写竞态；
-    #    借用户变量确定阈值判断使用的正是本次自增后的计数，避免提前一次锁定）
+    #    借用户变量确定阈值判断使用的正是本次自增后的计数，避免提前一次锁定。
+    #    UACA-P3B：阈值/时长配置改 $n 绑定，不再内插 f-string）
     if not verify_password(req.password, row["password_hash"]):
-        settings_ = settings
         await db.execute(
-            f"""
-            UPDATE sys_user
-            SET login_fail_count = @uaca_new_fail := login_fail_count + 1,
-                locked_until = IF(@uaca_new_fail >= {settings_.login_max_fail},
-                                  DATE_ADD(NOW(), INTERVAL {settings_.login_lock_minutes} MINUTE),
-                                  locked_until)
-            WHERE id = $1
-            """,
-            row["id"],
+            auth_sql.LOGIN_FAIL_BUMP,
+            row["id"], settings.login_max_fail, settings.login_lock_minutes,
         )
-        state = await db.fetchrow(
-            "SELECT login_fail_count, locked_until FROM sys_user WHERE id = $1", row["id"]
-        )
+        state = await db.fetchrow(auth_sql.LOGIN_FAIL_STATE, row["id"])
         fail_now = int(state["login_fail_count"] or 0)
+        await _ip_fail_record(login_ip)
         await _audit_login(False, row["id"], row["username"], row["role_code"],
                            f"密码错误（第 {fail_now} 次）")
         if state["locked_until"] is not None and state["locked_until"] > _db_now_naive():
@@ -131,14 +194,7 @@ async def login(req: LoginRequest) -> dict:
     async with db.transaction() as conn:
         await db.set_user_context(conn, row["id"], row["username"], "auth")
         await apply_audit_session(conn, row["role_code"])
-        await conn.execute(
-            """
-            UPDATE sys_user
-            SET login_fail_count = 0, locked_until = NULL, last_login_at = NOW()
-            WHERE id = $1
-            """,
-            row["id"],
-        )
+        await conn.execute(auth_sql.LOGIN_SUCCESS_RESET, row["id"])
 
     # 7. 生成双令牌（携带 org_id 与令牌世代 epoch，UACA-006 吊销链）
     epoch = await _current_epoch(row["id"])
@@ -164,10 +220,7 @@ async def login(req: LoginRequest) -> dict:
     user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构名称
     if row.get("org_id"):
-        org_row = await db.fetchrow(
-            "SELECT org_name, org_level, org_type, bed_count, logo_url FROM institution WHERE id = $1 AND is_deleted = 0",
-            row["org_id"],
-        )
+        org_row = await db.fetchrow(auth_sql.ORG_INFO_BY_ID, row["org_id"])
         if org_row:
             user_info.org_id = row["org_id"]
             user_info.org_name = org_row["org_name"]
@@ -205,7 +258,9 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("令牌类型错误")
 
     jti = payload.get("jti")
-    stored = await redis_client.get(f"{RT_KEY_PREFIX}{jti}")
+    # UACA-P1B：原子消费（GETDEL 语义，SHR-003）——校验+删除一步完成，
+    # 同一 RT 并发刷新只有一个请求能胜出，其余一律 401（原 GET→DEL 两步存在 TOCTOU 重放窗口）
+    stored = await redis_client.consume(f"{RT_KEY_PREFIX}{jti}")
     if stored is None:
         raise AuthError("刷新令牌已失效，请重新登录")
 
@@ -216,14 +271,7 @@ async def refresh(refresh_token: str) -> dict:
         raise AuthError("刷新令牌已失效，请重新登录")
 
     # 重新签发 access token
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.status, r.role_code
-        FROM sys_user u JOIN sys_role r ON u.role_id = r.id
-        WHERE u.id = $1 AND u.is_deleted = 0
-        """,
-        int(payload["sub"]),
-    )
+    row = await db.fetchrow(auth_sql.REFRESH_USER_BY_ID, int(payload["sub"]))
     if row is None:
         raise AuthError("用户不存在")
     if row["status"] != 1:
@@ -234,11 +282,10 @@ async def refresh(refresh_token: str) -> dict:
         extra={"epoch": current_epoch},
     )
 
-    # 轮换：旧 refresh token 立即作废，签发新的（防止旧 token 被重放）
+    # 轮换：旧 refresh token 已在上面被原子消费作废，直接签发新的（防止旧 token 被重放）
     new_refresh_token, new_jti, new_expire = create_refresh_token(
         user_id=row["id"], username=row["username"]
     )
-    await redis_client.delete(f"{RT_KEY_PREFIX}{jti}")
     await redis_client.set(
         f"{RT_KEY_PREFIX}{new_jti}",
         f"{row['id']}:{current_epoch}",
@@ -252,8 +299,13 @@ async def refresh(refresh_token: str) -> dict:
     }
 
 
-async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None) -> None:
-    """登出：删除 Refresh Token；可选将 Access Token jti 加入黑名单。"""
+async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None,
+                 access_exp: Optional[int] = None) -> None:
+    """登出：删除 Refresh Token；可选将 Access Token jti 加入黑名单。
+
+    UACA-P2F：黑名单 TTL 按 access token 的 exp - now 计算（原 1800 硬编码与
+    JWT_ACCESS_EXPIRE_MINUTES 解耦，改时效后会留下吊销空洞或无谓长驻）。
+    """
     if refresh_token:
         try:
             payload = decode_token(refresh_token)
@@ -264,40 +316,24 @@ async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None)
             # 即使令牌无效也视为登出成功
             pass
 
-    # Demo 阶段不强制黑名单 access token（生产环境应加入黑名单直至过期）
     if access_jti:
-        await redis_client.set(f"blacklist:{access_jti}", "1", expire=1800)
+        now = int(time.time())
+        remaining = int(access_exp) - now if access_exp else 0
+        if remaining <= 0:
+            return  # token 已自然过期，无需拉黑
+        await redis_client.set(f"blacklist:{access_jti}", "1", expire=remaining)
 
 
 async def get_current_user_info(user_id: int) -> dict:
     """获取当前用户完整信息。"""
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,
-               u.dept_id, u.org_id, u.last_login_at, u.password_expired_at,
-               r.role_code, r.role_name,
-               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms,
-               d.dept_name
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN department d ON u.dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
-        LEFT JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0
-        GROUP BY u.id, r.id, d.dept_name
-        """,
-        user_id,
-    )
+    row = await db.fetchrow(auth_sql.ME_USER_FULL, user_id)
     if row is None:
         raise AuthError("用户不存在")
 
     user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构信息
     if row.get("org_id"):
-        org_row = await db.fetchrow(
-            "SELECT org_name, org_level, org_type, bed_count, logo_url FROM institution WHERE id = $1 AND is_deleted = 0",
-            row["org_id"],
-        )
+        org_row = await db.fetchrow(auth_sql.ORG_INFO_BY_ID, row["org_id"])
         if org_row:
             user_info.org_id = row["org_id"]
             user_info.org_name = org_row["org_name"]

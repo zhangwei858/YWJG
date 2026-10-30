@@ -61,6 +61,22 @@ a:hover {
   margin-bottom: var(--spacing-md);
 }
 
+/* ========== 窄屏响应式补强 ========== */
+/* 筛选行：窄屏下输入/下拉控件占满整行，防止横向溢出（覆盖行内固定宽度） */
+@media (max-width: 768px) {
+  .search-bar .el-input,
+  .search-bar .el-select {
+    width: 100% !important;
+  }
+  .search-bar .el-input__wrapper,
+  .search-bar .el-select__wrapper {
+    width: 100%;
+  }
+  .table-operations {
+    flex-wrap: wrap;
+  }
+}
+
 /* Element Plus 主题调整 */
 .el-button--primary {
   --el-button-bg-color: var(--primary);

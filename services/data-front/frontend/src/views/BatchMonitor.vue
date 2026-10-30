@@ -181,20 +181,21 @@ function statusName(s: string) { return STATUS_NAMES[s] || s }
 function statusTag(s: string) { return STATUS_TAGS[s] || 'info' }
 
 function triggerName(t: string): string {
-  return t === 'manual' ? '手动' : t === 'schedule' ? '调度' : t
+  // P3-4：后端 trigger_type 为 'cron'（原映射 'schedule' 恒显示原文）
+  return t === 'manual' ? '手动' : t === 'cron' ? '调度' : t
 }
 
 async function loadStats() {
-  stats.value = (await getBatchStats()) as any
+  stats.value = await getBatchStats()
 }
 
 async function loadBatches() {
   loading.value = true
   try {
-    rows.value = (await listBatches({
+    rows.value = await listBatches({
       task_type: typeFilter.value || undefined,
       limit: 200,
-    })) as any
+    })
   } finally {
     loading.value = false
   }
@@ -207,7 +208,7 @@ function refreshAll() {
 
 async function openChecks(row: BatchRow) {
   currentBatch.value = row
-  checkResults.value = (await getBatchChecks(row.id)) as any
+  checkResults.value = await getBatchChecks(row.id)
   checksVisible.value = true
 }
 
@@ -215,7 +216,7 @@ async function onRunChecks() {
   if (!currentBatch.value) return
   checking.value = true
   try {
-    const res: any = await runBatchChecks(currentBatch.value.id)
+    const res = await runBatchChecks(currentBatch.value.id)
     checkResults.value = res
     ElMessage.success(`完成 ${res.length} 项对账检查`)
   } finally {
@@ -224,7 +225,7 @@ async function onRunChecks() {
 }
 
 async function onRerun(row: BatchRow) {
-  const res: any = await rerunBatch(row.id)
+  const res = await rerunBatch(row.id)
   ElMessage.success(res.message || '已触发重跑')
   setTimeout(loadBatches, 1500)
 }

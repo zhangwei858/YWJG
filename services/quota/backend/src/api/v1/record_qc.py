@@ -28,15 +28,15 @@ class CaseCreate(BaseModel):
     defect_count: int = Field(0, ge=0)
     defects: str | None = None
     qc_person_id: int | None = None
-    qc_date: str = Field(..., description="格式: YYYY-MM-DD")
+    qc_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$", description="格式: YYYY-MM-DD")
 
 
 class CaseUpdate(BaseModel):
     """更新内涵质控任务请求体。"""
     department_id: int | None = None
-    patient_name: str | None = None
-    record_type: str | None = None
-    qc_type: str | None = None
+    patient_name: str | None = Field(None, max_length=64)
+    record_type: str | None = Field(None, max_length=32)
+    qc_type: str | None = Field(None, max_length=32)
     score: float | None = Field(None, ge=0, le=100)
     diagnosis_logic: float | None = Field(None, ge=0, le=100)
     treatment_rationality: float | None = Field(None, ge=0, le=100)
@@ -45,7 +45,7 @@ class CaseUpdate(BaseModel):
     defect_count: int | None = Field(None, ge=0)
     defects: str | None = None
     qc_person_id: int | None = None
-    qc_date: str | None = None
+    qc_date: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 @router.get("/stats")
@@ -71,19 +71,17 @@ async def list_cases(
     dept_id: int | None = Query(None, ge=1),
     qc_type: str | None = Query(None, max_length=32),
     status: str | None = Query(None, max_length=16),
-    keyword: str | None = Query(None, max_length=64),
     sort_field: str = Query("qc_date", regex="^(qc_date|score|diagnosis_logic|treatment_rationality|record_timeliness|logic_consistency)$"),
     sort_order: str = Query("DESC", regex="^(ASC|DESC)$"),
     user: CurrentUser = Depends(require_permission("record_qc:read")),
 ):
-    """内涵质控病例分页列表。"""
+    """内涵质控病例分页列表（P0-D：姓名加密后不再提供姓名关键词检索）。"""
     result = await record_qc_service.list_cases(
         page=page,
         page_size=page_size,
         dept_id=dept_id,
         qc_type=qc_type,
         status=status,
-        keyword=keyword,
         sort_field=sort_field,
         sort_order=sort_order,
     )
@@ -111,6 +109,7 @@ async def create_case(
         qc_person_id=req.qc_person_id,
         qc_date=req.qc_date,
         created_by=user.user_id,
+        org_id=user.org_id,
     )
     return success(result, "内涵质控任务创建成功")
 

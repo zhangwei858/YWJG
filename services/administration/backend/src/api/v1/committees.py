@@ -18,7 +18,7 @@ router = APIRouter(prefix="/committees")
 
 @router.get("")
 async def list_committees(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     committee_type: str | None = None,
     keyword: str | None = None,
@@ -53,7 +53,7 @@ async def get_committee(
 @router.get("/{committee_id}/meetings")
 async def list_meetings(
     committee_id: int,
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     meeting_type: str | None = None,
     keyword: str | None = None,

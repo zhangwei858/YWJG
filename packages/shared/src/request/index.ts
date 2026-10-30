@@ -23,6 +23,21 @@ import {
 // 401 提示节流：并发请求同时失效时只弹一次
 let last401MsgAt = 0
 
+// 链路追踪（规范 §6.2）：每请求生成/透传 X-Request-ID（uuid4 无连字符前 16 位），
+// 与后端 ywjg_common.middleware.request_id 的生成规则一致，网关/后端可据此串联日志
+const REQUEST_ID_HEADER = 'X-Request-ID'
+
+function buildRequestId(): string {
+  const cryptoObj = typeof crypto !== 'undefined' ? crypto : undefined
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID().replace(/-/g, '').slice(0, 16)
+  }
+  // 降级：无 crypto.randomUUID（非安全上下文）时用时间+随机数拼 16 位 hex
+  return `${Date.now().toString(16)}${Math.floor(Math.random() * 16 ** 12).toString(16)}`
+    .replace(/-/g, '')
+    .slice(0, 16)
+}
+
 // =====================================================
 // 第一层：静默刷新（单飞锁——并发 401 共享同一次 /auth/refresh）
 // =====================================================
@@ -68,12 +83,17 @@ export function createRequest(apiBase: string) {
     timeout: 30000,
   })
 
-  // 请求拦截器：自动加 Token
+  // 请求拦截器：自动加 Token + X-Request-ID
   instance.interceptors.request.use(
     (config) => {
       const token = localStorage.getItem('access_token')
       if (token) {
         config.headers.Authorization = `Bearer ${token}`
+      }
+      // 已有请求 ID（上游/网关注入）则透传，否则本端生成
+      const existing = config.headers?.[REQUEST_ID_HEADER]
+      if (!existing) {
+        config.headers[REQUEST_ID_HEADER] = buildRequestId()
       }
       return config
     },

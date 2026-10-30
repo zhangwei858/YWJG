@@ -14,9 +14,9 @@ export interface Department {
 }
 
 export function listDepartmentsFlat(): Promise<Department[]> {
-  return request.get('/departments') as any
+  return request.get<Department[]>('/departments')
 }
 
 export function listDepartmentsTree(): Promise<Department[]> {
-  return request.get('/departments/tree') as any
+  return request.get<Department[]>('/departments/tree')
 }

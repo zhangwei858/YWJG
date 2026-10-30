@@ -35,9 +35,9 @@ export function createInstitutionApi(apiBase: string): InstitutionApi {
 
   return {
     getInstitutions: (): Promise<Institution[]> =>
-      request.get('/institutions') as any,
+      request.get<Institution[]>('/institutions'),
     getCurrentOrg: (): Promise<Institution | null> =>
-      request.get('/auth/me/org') as any,
+      request.get<Institution | null>('/auth/me/org'),
   }
 }
 

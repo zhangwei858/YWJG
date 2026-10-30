@@ -1,7 +1,7 @@
 <template>
   <div class="training-scores">
     <el-row :gutter="16">
-      <el-col :span="16">
+      <el-col :xs="24" :lg="16">
         <el-card shadow="never">
           <template #header>
             <div class="card-header">
@@ -49,7 +49,7 @@
         </el-card>
       </el-col>
 
-      <el-col :span="8">
+      <el-col :xs="24" :lg="8">
         <el-card shadow="never" class="chart-card">
           <template #header>通过情况</template>
           <div ref="pieChartRef" class="chart-container"></div>
@@ -72,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import * as echarts from 'echarts'
 import { getScoreList, getScoreStatistics, getCourseList } from '@/api/training'
 import type { Course, ScoreRecord } from '@/api/training'
@@ -132,10 +132,10 @@ function updateCharts() {
     })
   }
 
-  // 柱状图 - 分数段分布
+  // 柱状图 - 分数段分布（5 个分数桶与 xAxis 5 类目一一对应）
   if (barChartRef.value) {
     if (!barChart) barChart = echarts.init(barChartRef.value)
-    const dist = [0, 0, 0, 0, 0, 0] // 0-59, 60-69, 70-79, 80-89, 90-100
+    const dist = [0, 0, 0, 0, 0] // <60, 60-69, 70-79, 80-89, >=90
     list.value.forEach(r => {
       const s = r.exam_score || 0
       if (s < 60) dist[0]++
@@ -157,10 +157,22 @@ function updateCharts() {
   }
 }
 
-onMounted(() => { loadData(); loadCourses() })
-onBeforeUnmount(() => {
+onMounted(() => {
+  // 请求类异常由 request 拦截器统一弹出提示，catch 静默避免未处理 rejection
+  loadData().catch(() => { /* 静默 */ })
+  loadCourses().catch(() => { /* 静默 */ })
+})
+const handleResize = () => {
+  pieChart?.resize()
+  barChart?.resize()
+}
+window.addEventListener('resize', handleResize)
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
   pieChart?.dispose()
   barChart?.dispose()
+  pieChart = null
+  barChart = null
 })
 </script>
 

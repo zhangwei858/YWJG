@@ -63,7 +63,7 @@ async def get_core_system_stats(
 # =====================================================
 @router.get("/executions")
 async def list_executions(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     config_id: int | None = Query(None),
     dept_id: int | None = Query(None),

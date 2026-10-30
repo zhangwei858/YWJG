@@ -134,24 +134,13 @@ async def get_user_current_org(user_id: int) -> dict | None:
     CM-014: 用户 org_id 悬挂（指向不存在/已删除机构）不再静默兜底为
     "第一个启用机构"——保留兜底会随新机构创建改变悬挂用户的归属口径。
     """
-    row = await db.fetchrow(
-        """
-        SELECT i.id, i.org_code, i.org_name, i.org_level, i.org_type,
-               i.bed_count, i.logo_url
-        FROM sys_user u
-        LEFT JOIN institution i ON u.org_id = i.id AND i.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0
-        """,
-        user_id,
-    )
+    row = await db.fetchrow(sql.USER_CURRENT_ORG, user_id)
     if row and row["id"]:
         return dict(row)
 
     # 用户未分配机构或机构悬挂：返回 None（由上层按"未选择机构"处理）
     if row:
-        user_row = await db.fetchrow(
-            "SELECT org_id FROM sys_user WHERE id = $1", user_id
-        )
+        user_row = await db.fetchrow(sql.USER_ORG_ID_BY_ID, user_id)
         if user_row and user_row["org_id"]:
             logger.warning(
                 "用户 %s 的 org_id=%s 指向不存在/已删除的机构（悬挂），按未选机构返回",

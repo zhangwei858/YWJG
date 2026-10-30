@@ -9,6 +9,7 @@
  *   getAnalyticsRecords()      → GET /medical-analytics/records            第7期 报表导出
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 /** KPI 指标 */
 export interface AnalyticsKpi {
@@ -121,12 +122,12 @@ export function getDiseaseGroups(params?: {
   order?: string
   keyword?: string
 }) {
-  return request.get<{ total: number; items: DiseaseGroupItem[] }>('/medical-analytics/disease-groups', { params })
+  return request.get<PageResult<DiseaseGroupItem>>('/medical-analytics/disease-groups', { params })
 }
 
 /** 获取科室对比 */
 export function getDeptStats(params?: { month_key?: string; sort?: string; order?: string }) {
-  return request.get<{ total: number; items: DeptStatItem[] }>('/medical-analytics/dept-stats', { params })
+  return request.get<PageResult<DeptStatItem>>('/medical-analytics/dept-stats', { params })
 }
 
 // =====================================================
@@ -252,7 +253,7 @@ export function getQualityAlerts(params?: {
   page_size?: number
   keyword?: string
 }) {
-  return request.get<{ total: number; items: QualityAlertItem[] }>('/medical-analytics/quality/alerts', { params })
+  return request.get<PageResult<QualityAlertItem>>('/medical-analytics/quality/alerts', { params })
 }
 
 /** 获取质量趋势 */
@@ -333,11 +334,10 @@ export function getSingleDiseaseDetail(disease_code: string) {
 // task-014: 病案明细查询 + 导出
 // =====================================================
 
-/** 病案明细项 */
+/** 病案明细项（后端 medical_record_fact 不含就诊次数字段，已移除 visit_count） */
 export interface MedicalRecordItem {
   id: number
   patient_no: string
-  visit_count: number
   dept_name: string
   dx_code: string
   dx_name: string
@@ -371,10 +371,10 @@ export function getMedicalRecords(params?: {
   sort?: string
   order?: string
 }) {
-  return request.get<{ total: number; items: MedicalRecordItem[] }>('/medical-analytics/records', { params })
+  return request.get<PageResult<MedicalRecordItem>>('/medical-analytics/records', { params })
 }
 
-/** 导出病案明细（全量） */
+/** 导出病案明细（全量，服务端分批拉取拼接后整体返回） */
 export function exportMedicalRecords(params?: {
   month_key?: string
   dept_code?: string
@@ -386,7 +386,7 @@ export function exportMedicalRecords(params?: {
   min_cost?: number
   max_cost?: number
 }) {
-  return request.get<MedicalRecordItem[]>('/medical-analytics/records/export', { params })
+  return request.get<PageResult<MedicalRecordItem>>('/medical-analytics/records/export', { params })
 }
 
 // =====================================================
@@ -434,7 +434,7 @@ export function getDrgStructureReport(params: { month_key?: string; status: 'act
 
 /** 导出指标报表 */
 export function exportIndicatorReport(params: { report_type: string; month_key?: string }) {
-  return request.get<{ total: number; items: Record<string, any>[] }>('/medical-analytics/indicator-reports/export', { params })
+  return request.get<PageResult<Record<string, unknown>>>('/medical-analytics/indicator-reports/export', { params })
 }
 
 // =====================================================
@@ -471,7 +471,7 @@ export function getSurgeryLevelRecords(params?: {
   page: number
   page_size: number
 }) {
-  return request.get<{ items: SurgeryRecord[]; total: number }>('/medical-analytics/surgery-level-query', { params })
+  return request.get<PageResult<SurgeryRecord>>('/medical-analytics/surgery-level-query', { params })
 }
 
 // =====================================================

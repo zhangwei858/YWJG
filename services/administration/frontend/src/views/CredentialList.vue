@@ -7,13 +7,13 @@
           v-if="auth.hasPerm('credential:apply')"
           type="primary"
           :icon="Plus"
-          @click="$router.push('/credentials/apply')"
+          @click="$router.push({ name: 'CredentialApply' })"
         >资质申请</el-button>
-        <el-button :icon="Bell" @click="$router.push('/credentials/expiry')">到期预警</el-button>
+        <el-button :icon="Bell" @click="$router.push({ name: 'CredentialExpiry' })">到期预警</el-button>
         <el-button
           v-if="auth.hasPerm('credential:approve')"
           :icon="Check"
-          @click="$router.push('/credentials/approval')"
+          @click="$router.push({ name: 'CredentialApproval' })"
         >审批工作台</el-button>
       </div>
     </div>

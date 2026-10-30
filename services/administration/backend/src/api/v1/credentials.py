@@ -64,7 +64,7 @@ async def list_credentials(
     physician_id: int | None = None,
     credential_type: str | None = None,
     status: int | None = Query(None, ge=0, le=4),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(20, ge=1, le=100),
 ):
     q = CredentialQuery(
@@ -106,7 +106,7 @@ async def approve_credential(
     user: CurrentUser = Depends(require_permission("credential:approve")),
 ):
     result = await credential_service.approve_credential(
-        req.credential_id, req, user.user_id
+        req.credential_id, req, user.user_id, user.org_id
     )
     return success(result, "审批完成" if req.action == "approve" else "已拒绝")
 
@@ -116,7 +116,7 @@ async def expiry_alerts(
     user: CurrentUser = Depends(require_permission("credential:read")),
     alert_level: int | None = Query(None, ge=0, le=3),
 ):
-    result = await credential_service.get_expiry_alerts(alert_level)
+    result = await credential_service.get_expiry_alerts(alert_level, user.org_id)
     return success(result)
 
 
@@ -149,6 +149,6 @@ async def revoke_credential(
     user: CurrentUser = Depends(require_permission("credential:revoke")),
 ):
     await credential_service.revoke_credential(
-        credential_id, req.reason, user.user_id
+        credential_id, req.reason, user.user_id, user.org_id
     )
     return success(None, "资质已撤销")

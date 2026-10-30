@@ -74,7 +74,7 @@ const rules = {
 }
 
 function goBack() {
-  router.push('/consultations')
+  router.push({ name: 'ConsultationList' })
 }
 
 async function onSubmit() {

@@ -148,7 +148,7 @@ function onReset() {
 }
 
 function goApply() {
-  router.push('/new-tech/apply')
+  router.push({ name: 'NewTechApply' })
 }
 
 async function viewDetail(id: number) {

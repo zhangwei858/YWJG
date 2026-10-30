@@ -64,6 +64,8 @@ ALLOWED_CROSS_READS = {
         "drg.medical_record_fact", "drg.t_drg_cn_drg", "drg.t_drg_cn_drg_weight",
         "drg.t_drg_cn_mdc", "drg.t_drg_group", "drg.t_drg_hqms_single_disease",
         "drg.v_drg_mr_wide",
+        # P1-2：病案报表读路径切换到 bern-drg 物化平表（随 drg_case_batch 刷新）
+        "drg.t_drg_mr_flat",
         "admin.t_admin_physician",  # 科室医师计数/在职校验
     },
     "bern-drg": {"quota.t_quota_qc_data", "quota.t_quota_qc_ind"},
@@ -87,6 +89,16 @@ KNOWN_VIOLATIONS = {
         "V-2 cooperation-main 的 sys_config 写路径待下线（配置修改走 uaca-pre）",
 }
 
+# 跨域写契约白名单（约定文档 3.2）：{（消费方, "库.表"）: 契约说明}
+# 与 KNOWN_VIOLATIONS（历史违规待整改）不同——本清单是已评审登记的常驻跨域写契约。
+# 新增条目必须同步登记 docs/数据库Schema所有权与变更约定.md 3.2 节并说明数据流向。
+CONTRACT_WRITES = {
+    # 质量看板录入契约：质量看板页归属 bern-drg（服务架构全景图），页面录入落
+    # quota 域质量数据表（bern-drg 既有跨库读同表）；owner=quota 保留完整读写权。
+    ("bern-drg", "quota.t_quota_qc_data"):
+        "质量看板录入契约：bern-drg 页面录入 → quota.t_quota_qc_data（owner=quota 保留读写权）",
+}
+
 # 仅触发器可写的对象（任何服务的直接 DML 都违规）
 TRIGGER_ONLY = {"audit_log"}
 
@@ -94,7 +106,8 @@ TRIGGER_ONLY = {"audit_log"}
 # 登录失败（含账号不存在）无 sys_user 行变更，触发器无法落审计；
 # UACA-020 由 uaca-pre auth_service._audit_login 写精简 INSERT（不含全行 JSON，敏感列查询侧脱敏）
 TRIGGER_ONLY_KNOWN = {
-    ("uaca-pre", "services/uaca-pre/backend/src/services/auth_service.py"):
+    # 2026-10-29 S7 收敛后语句落位 src/sql/auth.py（调用点仍在 auth_service._audit_login）
+    ("uaca-pre", "services/uaca-pre/backend/src/sql/auth.py"):
         "UACA-020 登录成功/失败精简审计写点（触发器覆盖不到账号不存在的失败登录）",
 }
 
@@ -115,7 +128,7 @@ RE_CONN_DB = re.compile(r"(?:connect_kwargs|create_database)\(\s*[\"'](\w+)[\"']
 def load_all_tables() -> set[tuple[str, str]]:
     """(库, 表) 全集——取自各服务将要落地的 MySQL 迁移脚本，不连库。
 
-    迁移脚本按 `USE \`库\`;` 分段（公共表落 public，业务表落本域库），
+    迁移脚本按 `USE 库;` 分段（公共表落 public，业务表落本域库），
     所以裸名建表要归到当前 USE 的库，不能一律算成服务默认库。
     """
     tables: set[tuple[str, str]] = set()
@@ -209,6 +222,9 @@ def main() -> int:
                         else:
                             errors.append(f"[ERROR] {svc} -> {obj} : 直接 DML（仅允许触发器写入） @ {loc}")
                     elif owner != svc:
+                        if (svc, obj) in CONTRACT_WRITES:
+                            knowns.append(f"[CONTRACT] {svc} -> {obj} : 跨域写（已登记契约） @ {loc} — {CONTRACT_WRITES[(svc, obj)]}")
+                            continue
                         msg = f"[KNOWN-VIOLATION] {svc} -> {obj} : 写操作，owner={owner} @ {loc} — {KNOWN_VIOLATIONS.get((svc, obj), '')}" \
                             if (svc, obj) in KNOWN_VIOLATIONS else \
                             f"[ERROR] {svc} -> {obj} : 写操作，owner={owner} @ {loc}"

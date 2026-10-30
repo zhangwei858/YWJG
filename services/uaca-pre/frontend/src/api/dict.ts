@@ -22,21 +22,32 @@ export interface DictGroup {
 }
 
 export function listDictGroups(): Promise<DictGroup[]> {
-  return request.get('/dicts') as any
+  return request.get<DictGroup[]>('/dicts')
 }
 
 export function listDictItems(dictCode: string): Promise<DictItem[]> {
-  return request.get(`/dicts/${dictCode}`) as any
+  return request.get<DictItem[]>(`/dicts/${dictCode}`)
 }
 
-export function createDictItem(data: Partial<DictItem>): Promise<any> {
-  return request.post('/dicts', data) as any
+/** 字典项创建/更新载荷（对应后端 DictItemCreate/DictItemUpdate，部分更新全可选） */
+export interface DictItemPayload {
+  dict_code?: string
+  dict_value?: string
+  dict_label?: string
+  parent_code?: string | null
+  sort_order?: number
+  is_active?: number
+  remark?: string
 }
 
-export function updateDictItem(id: number, data: Partial<DictItem>): Promise<any> {
-  return request.put(`/dicts/${id}`, data) as any
+export function createDictItem(data: DictItemPayload): Promise<DictItem> {
+  return request.post<DictItem>('/dicts', data)
+}
+
+export function updateDictItem(id: number, data: DictItemPayload): Promise<DictItem> {
+  return request.put<DictItem>(`/dicts/${id}`, data)
 }
 
 export function deleteDictItem(id: number): Promise<void> {
-  return request.delete(`/dicts/${id}`) as any
+  return request.delete<void>(`/dicts/${id}`)
 }

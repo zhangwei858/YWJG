@@ -56,7 +56,8 @@ case "$cmd" in
     fi
 
     # ---------- 2. JWT 密钥对（5 服务共享同一对，支撑跨服务 SSO） ----------
-    # 生成到 deploy/secrets/（gitignore），分发到各服务 secrets/（compose 挂载 ./secrets:/app/secrets）
+    # 生成到 deploy/secrets/（gitignore），分发到各服务 backend/secrets/
+    # （compose 统一挂载 ./backend/secrets:/app/secrets:ro，密钥必须落在 backend/secrets/）
     if [ ! -f "deploy/secrets/jwt-private.pem" ]; then
       echo "[INFO] 生成生产 JWT 密钥对 → deploy/secrets/（请异地备份）"
       mkdir -p deploy/secrets
@@ -64,9 +65,12 @@ case "$cmd" in
       openssl rsa -in deploy/secrets/jwt-private.pem -pubout -out deploy/secrets/jwt-public.pem 2>/dev/null
     fi
     for svc in "${SERVICES[@]}"; do
-      mkdir -p "services/$svc/secrets"
-      cp deploy/secrets/jwt-private.pem "services/$svc/secrets/"
-      cp deploy/secrets/jwt-public.pem  "services/$svc/secrets/"
+      mkdir -p "services/$svc/backend/secrets"
+      cp deploy/secrets/jwt-private.pem "services/$svc/backend/secrets/"
+      cp deploy/secrets/jwt-public.pem  "services/$svc/backend/secrets/"
+      # 容器内非 root（uid 10001）只读挂载，密钥须全局可读
+      chmod 644 "services/$svc/backend/secrets/jwt-private.pem" \
+                "services/$svc/backend/secrets/jwt-public.pem"
     done
 
     # ---------- 3. 网络 + 基础设施 ----------

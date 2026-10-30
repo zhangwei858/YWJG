@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query
 
 from ...core.dependencies import CurrentUser, require_permission
@@ -22,14 +24,14 @@ router = APIRouter(prefix="/incidents")
 
 @router.get("")
 async def list_incidents(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     dept_id: int | None = None,
     incident_type: str | None = None,
     incident_level: int | None = Query(None, ge=1, le=4),
     status: int | None = Query(None, ge=0, le=4),
-    start_date=None,
-    end_date=None,
+    start_date: date | None = Query(default=None, description="发生日期起"),
+    end_date: date | None = Query(default=None, description="发生日期止"),
     keyword: str | None = None,
     user: CurrentUser = Depends(require_permission("incident:read")),
 ):
@@ -77,7 +79,7 @@ async def get_incident(
     user: CurrentUser = Depends(require_permission("incident:read")),
 ):
     """事件详情。"""
-    result = await incident_service.get_incident(incident_id)
+    result = await incident_service.get_incident(incident_id, user.org_id)
     return success(result)
 
 
@@ -88,7 +90,7 @@ async def investigate(
     user: CurrentUser = Depends(require_permission("incident:investigate")),
 ):
     """启动调查。"""
-    result = await incident_service.investigate(incident_id, req, user.user_id)
+    result = await incident_service.investigate(incident_id, req, user.user_id, user.org_id)
     return success(result, "调查已启动")
 
 
@@ -99,7 +101,7 @@ async def dispatch(
     user: CurrentUser = Depends(require_permission("incident:investigate")),
 ):
     """派发整改：调查中(1) → 待整改(2)。只有待整改状态才能提交整改完结。"""
-    result = await incident_service.dispatch(incident_id, req, user.user_id)
+    result = await incident_service.dispatch(incident_id, req, user.user_id, user.org_id)
     return success(result, "整改已派发")
 
 
@@ -110,5 +112,5 @@ async def rectify(
     user: CurrentUser = Depends(require_permission("incident:rectify")),
 ):
     """提交整改（仅待整改状态；状态机 ADMIN-014）。"""
-    result = await incident_service.rectify(incident_id, req, user.user_id)
+    result = await incident_service.rectify(incident_id, req, user.user_id, user.org_id)
     return success(result, "整改已提交")

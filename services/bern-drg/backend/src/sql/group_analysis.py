@@ -31,10 +31,8 @@ async def list_analyses(
         args.append(period)
         idx += 1
     if dept_id:
-        # 通过 t_drg_mr 关联查询有病例的 DRG 编码
-        dept_subq = f"(SELECT DISTINCT drg_code FROM t_drg_group g2 JOIN t_drg_mr m ON m.`出院科别` IS NOT NULL WHERE g2.drg_code = g.drg_code AND m.id IN (SELECT id FROM t_drg_mr WHERE `出院科别` = (SELECT dept_code FROM `public`.`department` WHERE id = ${idx} LIMIT 1) AND is_deleted = 0))"
-        # 简化：直接按分析周期内病例最多的 DRG 匹配
-        # 使用 subquery 方式获取该科室参与的 DRG
+        # 先按科室 id 换取 dept_code，再经 t_drg_main×t_drg_mr 反查该科室参与过的 DRG
+        # （P3：删除从未引用的 dept_subq 死变量，子查询逻辑以下方两步查询实现）
         dept_sub = await _db.fetchval(
             "SELECT dept_code FROM `public`.`department` WHERE id = $1 AND is_deleted = 0",
             dept_id,
@@ -55,8 +53,6 @@ async def list_analyses(
                 idx += len(drg_codes)
             else:
                 conditions.append("1 = 0")  # 无匹配则返回空
-    else:
-        dept_sub = None
 
     where = " AND ".join(conditions)
 

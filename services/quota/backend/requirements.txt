@@ -1,10 +1,11 @@
-# uaca-pre 后端依赖（用户权限管理服务）
+# quota 后端依赖（运营决策中心服务）
 # 与主后端共享同一数据库，依赖保持一致
+# S6：版本锁定以 services/.venv 实际安装版本为准（pip freeze 回填）
 
 # Web 框架
-fastapi>=0.115.6
-uvicorn[standard]>=0.34.0
-python-multipart>=0.0.20
+fastapi==0.115.6
+uvicorn[standard]==0.52.0
+python-multipart==0.0.32
 
 # 数据库
 aiomysql==0.3.2
@@ -16,14 +17,14 @@ PyJWT==2.10.1
 cryptography==44.0.0
 
 # 数据校验
-pydantic>=2.11.0
-pydantic-settings>=2.7.1
+pydantic==2.13.4
+pydantic-settings==2.14.2
 
 # Redis（可选，REDIS_ENABLED=false 时跳过）
 redis==5.2.1
 
 # 调度器（consume 消费任务定时跑批）
-APScheduler>=3.10,<4
+APScheduler==3.11.3
 
 # 后端共享包（monorepo 本地包：本地/CI/Docker 先执行 pip install packages/shared-python，此处仅锁版本）
 ywjg-common==0.1.0

@@ -2,6 +2,7 @@
  * 审计日志 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 export interface AuditLog {
   id: number
@@ -19,14 +20,18 @@ export interface AuditLog {
   created_at: string
 }
 
-export function getAuditLogs(params?: {
+/** 审计日志查询参数（后端 audit_service.list_audit_logs 入参对齐） */
+export interface AuditLogParams {
   page?: number
   page_size?: number
   user_id?: number
+  user_name?: string
   module?: string
   action?: string
   start_date?: string
   end_date?: string
-}) {
-  return request.get('/audit-logs', { params }) as any
+}
+
+export function getAuditLogs(params?: AuditLogParams): Promise<PageResult<AuditLog>> {
+  return request.get<PageResult<AuditLog>>('/audit-logs', { params })
 }

@@ -46,3 +46,38 @@ JOIN t_admin_physician p ON c.physician_id = p.id AND p.is_deleted = 0
 WHERE c.status = 1 AND c.is_deleted = 0
   AND c.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 90 DAY)
 """
+
+# =====================================================
+# 资质类型配置（t_admin_cred_type）
+# =====================================================
+CRED_TYPE_LIST = """
+SELECT id, type_code, type_name, parent_code, required_title,
+       need_training, training_doc, validity_years, auto_expire,
+       sort_order, is_active
+FROM t_admin_cred_type
+WHERE is_deleted = 0
+ORDER BY sort_order, id
+"""
+
+CRED_TYPE_EXIST_BY_CODE = "SELECT id FROM t_admin_cred_type WHERE type_code = $1 AND is_deleted = 0"
+
+CRED_TYPE_INSERT = """
+INSERT INTO t_admin_cred_type (
+    type_code, type_name, parent_code, required_title,
+    need_training, training_doc, validity_years, auto_expire, sort_order
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+"""
+
+CRED_TYPE_UPDATE = """
+UPDATE t_admin_cred_type
+SET type_name = COALESCE($2, type_name),
+    required_title = COALESCE($3, required_title),
+    need_training = COALESCE($4, need_training),
+    training_doc = COALESCE($5, training_doc),
+    validity_years = COALESCE($6, validity_years),
+    auto_expire = COALESCE($7, auto_expire),
+    sort_order = COALESCE($8, sort_order),
+    is_active = COALESCE($9, is_active),
+    updated_at = NOW()
+WHERE type_code = $1 AND is_deleted = 0
+"""

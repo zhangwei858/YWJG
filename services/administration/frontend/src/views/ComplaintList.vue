@@ -147,7 +147,7 @@ function onReset() {
 }
 
 function goDetail(id: number) {
-  router.push(`/complaints/${id}`)
+  router.push({ name: 'ComplaintDetail', params: { id } })
 }
 
 function statusTagType(status: number) {

@@ -1,4 +1,3 @@
-version: "3.8"
 services:
   backend:
     build:
@@ -17,7 +16,24 @@ services:
       SERVICE_NAME: uaca-pre
       SERVICE_PORT: 8002
     volumes:
-      - ./secrets:/app/secrets:ro
+      # S3：密钥真实位置在 backend/secrets/（原 ./secrets 与仓库布局不符，挂载成空目录）。
+      # 注意：宿主侧密钥文件需对容器内 appuser(uid 10001) 可读（如 chmod 640 + 授权组 / 644）
+      - ./backend/secrets:/app/secrets:ro
+    # S5：资源限制（非 swarm 的 docker compose up 下 limits 生效、reservations 忽略）
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3).status == 200 else 1)\""]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     # 注：mysql/redis 在 docker-compose.infra.yml（独立 compose 项目），
     # 跨文件 depends_on 无效；请先启动 infra，本服务重启策略会自动重试直至就绪
     restart: unless-stopped
@@ -34,8 +50,21 @@ services:
         APP_VERSION: ${VERSION:-0.1.0}
     container_name: uaca-pre-frontend
     restart: unless-stopped
-    env_file:
-      - ../../env.conf
+    # S5：前端容器不注入整套 env.conf（含 DB 口令）——静态资源容器无运行时环境依赖
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3002/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     networks:
       - platform-net
 networks:

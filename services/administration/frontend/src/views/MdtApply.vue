@@ -96,7 +96,7 @@ async function loadDepartments() {
 }
 
 function goBack() {
-  router.push('/mdt')
+  router.push({ name: 'MdtList' })
 }
 
 async function onSubmit() {

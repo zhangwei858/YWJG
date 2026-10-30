@@ -6,5 +6,5 @@ import { useAuthStore } from '@/stores/auth'
 import { setupChildGuards } from '@ywjg/shared/router'
 
 export function setupGuards(router: Router): void {
-  setupChildGuards(router, useAuthStore as any)
+  setupChildGuards(router, useAuthStore)
 }

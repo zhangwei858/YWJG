@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query
 
 from ...core.dependencies import CurrentUser, require_permission
@@ -46,20 +48,20 @@ async def toggle_plan(
     user: CurrentUser = Depends(require_permission("supervision:plan:create")),
 ):
     """启用/停用督导计划。"""
-    await supervision_service.toggle_plan(plan_id, status, user.user_id)
+    await supervision_service.toggle_plan(plan_id, status, user.user_id, user.org_id)
     return success(None, "操作成功")
 
 
 @router.get("/records")
 async def list_records(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     plan_id: int | None = None,
     dept_id: int | None = None,
     check_type: str | None = None,
     status: int | None = None,
-    start_date=None,
-    end_date=None,
+    start_date: date | None = Query(default=None, description="检查日期起"),
+    end_date: date | None = Query(default=None, description="检查日期止"),
     user: CurrentUser = Depends(require_permission("supervision:read")),
 ):
     """督导记录列表。"""
@@ -67,7 +69,7 @@ async def list_records(
         page=page, page_size=page_size, plan_id=plan_id, dept_id=dept_id,
         check_type=check_type, status=status, start_date=start_date, end_date=end_date,
     )
-    result = await supervision_service.list_records(req)
+    result = await supervision_service.list_records(req, user.org_id)
     return success(result)
 
 
@@ -89,7 +91,7 @@ async def submit_rectification(
     user: CurrentUser = Depends(require_permission("supervision:rectify")),
 ):
     """提交整改报告。"""
-    result = await supervision_service.submit_rectification(record_id, req, user.user_id)
+    result = await supervision_service.submit_rectification(record_id, req, user.user_id, user.org_id)
     return success(result, "整改报告已提交")
 
 

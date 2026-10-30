@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from ..core.exceptions import NotFoundError, ValidationError
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..database import db
 from ..schemas.new_tech import NewTechCreate, NewTechQuery, NewTechUpdate
 
@@ -34,9 +35,8 @@ async def _gen_apply_no() -> str:
     from datetime import datetime as _dt
     today = _dt.now().strftime("%Y%m%d")
     try:
-        seq = await db.fetchval(
-            "SELECT `public`.`fn_nextval`('admin.seq_new_tech_no')"
-        )
+        from ..sql import new_tech as sql
+        seq = await db.fetchval(sql.TECH_SEQ_NEXT)
     except Exception:  # 序列异常时退避：直接用时间戳，保证唯一性优先于格式
         logger.exception("新技术申请号序列生成失败，退化为时间戳编号")
         return f"NT{today}{_dt.now().strftime('%H%M%S%f')[:10]}"
@@ -45,17 +45,12 @@ async def _gen_apply_no() -> str:
 
 async def create_new_tech(req: NewTechCreate, user_id: int, org_id: int | None = None) -> dict:
     """提交新技术准入申请。"""
+    from ..sql import new_tech as sql
     apply_no = await _gen_apply_no()
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "new_tech")
         new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_new_tech (
-                apply_no, title, tech_category, apply_physician_id, dept_id,
-                tech_description, literature_ref, risk_assessment,
-                expected_benefit, status, created_by, updated_by, org_id
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $12)
-            """,
+            sql.TECH_INSERT,
             apply_no, req.tech_name, req.tech_category,
             req.applicant_id, req.apply_dept_id,
             req.application, req.literature_ref, req.risk_assessment,
@@ -118,14 +113,15 @@ async def list_new_techs(req: NewTechQuery, org_id: int | None = None) -> dict:
     }
 
 
-async def update_new_tech(tech_id: int, req: NewTechUpdate, operator_id: int) -> dict:
+async def update_new_tech(tech_id: int, req: NewTechUpdate, operator_id: int,
+                          org_id: int | None = None) -> dict:
     """审批流转：更新状态及相关字段。"""
-    tech = await db.fetchrow(
-        "SELECT id, status FROM t_admin_new_tech WHERE id = $1 AND is_deleted = 0",
-        tech_id,
-    )
+    from ..sql import new_tech as sql
+    tech = await db.fetchrow(sql.TECH_EXIST_GET, tech_id)
     if not tech:
         raise NotFoundError("新技术准入申请不存在")
+    # P1-1D：归属校验（不存在 404 / 跨机构 403）
+    ensure_accessible(tech, "新技术准入申请", org_id)
 
     new_status = req.status
     if new_status is None:
@@ -140,19 +136,15 @@ async def update_new_tech(tech_id: int, req: NewTechUpdate, operator_id: int) ->
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator_id, None, "new_tech")
-        await conn.execute(
-            """
-            UPDATE t_admin_new_tech
-            SET status = $2,
-                approved_by = COALESCE($3, approved_by),
-                committee_opinion = COALESCE($4, committee_opinion),
-                approved_at = CASE WHEN $2 IN (2, 3) THEN NOW() ELSE approved_at END,
-                updated_by = $5, updated_at = NOW()
-            WHERE id = $1
-            """,
+        # P1-5 同口径：并发流转乐观锁——仅允许从校验通过的前置状态流转；P1-1D：org 归属守卫
+        result = await conn.execute(
+            sql.TECH_STATUS_UPDATE,
             tech_id, new_status, req.approved_by,
-            req.approval_remark, operator_id,
+            req.approval_remark, operator_id, tech["status"], org_id,
         )
+    if result == "UPDATE 0":
+        row = await db.fetchrow(sql.TECH_ORG_STATUS_GET, tech_id)
+        raise_on_zero_update(row, "新技术准入申请", org_id)
     logger.info("新技术状态流转: id=%s %s -> %s operator=%s", tech_id, STATUS_MAP[tech["status"]], STATUS_MAP[new_status], operator_id)
     return {"id": tech_id, "status": new_status, "status_name": STATUS_MAP[new_status]}
 

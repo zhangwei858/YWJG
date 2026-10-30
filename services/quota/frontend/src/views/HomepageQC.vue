@@ -109,7 +109,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="关键词">
-          <el-input v-model="filters.keyword" placeholder="患者/病案号" clearable style="width:160px" @keyup.enter="handleFilter" @clear="handleFilter" />
+          <el-input v-model="filters.keyword" placeholder="病案号" clearable style="width:160px" @keyup.enter="handleFilter" @clear="handleFilter" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="handleFilter">查询</el-button>

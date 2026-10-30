@@ -237,7 +237,8 @@ async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None)
             pass
 
     # SHR-002：Access Token jti 写入黑名单（至其自然过期）。
-    # 消费点在各服务 get_current_user 查 `blacklist:{jti}`（由对应服务批次接入校验）。
+    # 消费点：各服务 get_current_user 经 ywjg_common.auth.blacklist.
+    # assert_jti_not_blacklisted() 统一校验（Redis 不可用静默跳过）。
     if access_jti:
         await redis_client.set(f"blacklist:{access_jti}", "1", expire=1800)
 

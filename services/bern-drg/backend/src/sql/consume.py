@@ -172,6 +172,42 @@ MR_COLUMN_MAP: dict[str, str] = {
     "入院诊断编码": "ry_zdbm",
     "入院诊断名称": "ry_zdmc",
     "离院方式": "lyfs",
+    # ---- 二批映射补齐（2026-10-29）：医师/护理/质控/再住院计划等，源列以 ods_ba 实际列集为准。
+    #      出院诊断/手术/费用明细在本批接口视图（ods_ba 217 列）中不存在，仍在 t_drg_diag/
+    #      t_drg_oper/t_drg_fee 子表专用接口（CMS_V_ZD/SS/FY）范围，后续版本随子表接入补齐。
+    "病案质量": "bazl",
+    "科主任编码": "kzr_bh",
+    "科主任": "kzr",
+    "主（副主）任医师编码": "zrys_bh",
+    "主（副主）任医师": "zrys",
+    "主治医师编码": "zzys_bh",
+    "主治医师": "zzys",
+    "住院医师编码": "zyys_bh",
+    "住院医师": "zyys",
+    "责任护士编码": "zrhs_bh",
+    "责任护士": "zrhs",
+    "进修医师": "jxys",
+    "实习医师": "sxys",
+    "编码员": "bmy",
+    "质控医师": "zkys",
+    "质控护师": "zkhs",
+    "质控日期": "zkrq",
+    "特级护理天数": "tjhlts",
+    "一级护理天数": "yjhlts",
+    "二级护理天数": "ejhlts",
+    "三级护理天数": "sjhlts",
+    "入院后确诊日期": "qzrq",
+    "有无药物过敏": "ywgm",
+    "过敏药物名称": "gmyw",
+    "新生儿出生体重（克）": "xsecstz",
+    "新生儿出生体重（克）2": "xsecstz2",
+    "新生儿出生体重（克）3": "xsecstz3",
+    "新生儿出生体重（克）4": "xsecstz4",
+    "新生儿出生体重（克）5": "xsecstz5",
+    "新生儿入院体重（克）": "xserytz",
+    "是否有出院31日内再住院计划": "sfzzjhs",
+    "出院31天再住院计划目的": "zzjhcszj",
+    "医嘱转院社区或乡镇卫生院名称": "yzzy_yljg",
 }
 
 
@@ -186,25 +222,46 @@ async def mr_columns(db) -> set[str]:
     return {r["attname"] for r in rows}
 
 
-async def fetch_ba_increment(db, cols_sql: str, watermark: str | None, limit: int = 2000):
+async def fetch_ba_increment(
+    db, cols_sql: str, watermark: str | None, last_id: int = 0, limit: int = 2000,
+):
+    """拉取 ods_ba 增量。
+
+    P1-1：游标用 (synced_at, _id) 二元组——严格 `>` 会丢同秒跨分页边界的行
+    （ods 批量 ETL 同秒落库常见），改为
+    `(synced_at > $1 OR (synced_at = $1 AND _id > $2)) ORDER BY synced_at, _id`。
+    """
     return await db.fetch(
         f"""
-        SELECT synced_at, bah, {cols_sql} FROM datafront.ods_ba
-        WHERE org_id=1 AND is_revoked=0 AND synced_at > $1
+        SELECT synced_at, _id, bah, {cols_sql} FROM datafront.ods_ba
+        WHERE org_id=1 AND is_revoked=0
+          AND (synced_at > $1 OR (synced_at = $1 AND _id > $2))
         ORDER BY synced_at, _id LIMIT {int(limit)}
         """,
         watermark or '1970-01-01',
+        int(last_id or 0),
     )
 
 
-async def replace_mr_row(db, zh_cols: list[str], values: list):
-    """整行替换（t_drg_mr 无业务唯一键，按病案号 delete+insert 保证幂等）。"""
+async def replace_mr_row(
+    db, zh_cols: list[str], values: list, bah: str, zycs,
+):
+    """整行替换：按（病案号, 住院次数）delete+insert 保证幂等，删除与插入同一事务。
+
+    P0-1 修复：删除键必须与业务身份一致——此前 values[0] 是组织机构代码
+    （MR_COLUMN_MAP 首键），被误当病案号匹配导致幂等替换失效、重复跑批即翻倍。
+    住院次数可能为空：两侧 COALESCE(住院次数,-1) 兜底，NULL 与 NULL 互相匹配，
+    避免删除条件退化为"只匹配病案号"。
+    """
     quoted = ", ".join(f"`{c}`" for c in zh_cols)
-    ph = ", ".join(f"${i+3}" for i in range(len(zh_cols)))
+    # INSERT 与 DELETE 是两条独立语句，占位符各自从 $1 起编（$1/$2 只属于 DELETE 的删除键）
+    ph = ", ".join(f"${i+1}" for i in range(len(zh_cols)))
     async with db.transaction() as conn:
         await conn.execute(
-            'DELETE FROM drg.t_drg_mr WHERE `病案号`=$1 AND COALESCE(is_deleted,0)=0',
-            values[0],
+            'DELETE FROM drg.t_drg_mr '
+            'WHERE `病案号`=$1 AND COALESCE(`住院次数`,-1)=COALESCE($2,-1) '
+            'AND COALESCE(is_deleted,0)=0',
+            bah, zycs,
         )
         await conn.execute(
             f'INSERT INTO drg.t_drg_mr ({quoted}) VALUES ({ph})',
@@ -230,7 +287,12 @@ async def upsert_dept_dict(db) -> int:
 
 
 async def upsert_drg_main(db) -> int:
-    """DIP 病组目录（ods_dip_case 的 drgdm/drgmc 去重后补录 t_drg_main）。"""
+    """DIP 病组目录（ods_dip_case 的 drgdm/drgmc 去重后补录 t_drg_main）。
+
+    依赖迁移 V5__alter_t_drg_main_record_id.sql：record_id 放宽为 NULL。
+    目录补录场景本就无病案，INSERT 不提供 record_id；未跑 V5 前本语句
+    在 STRICT 模式必报 1364。
+    """
     return await db.execute(
         """
         INSERT INTO drg.t_drg_main (drg_code, drg_name)

@@ -108,9 +108,6 @@
             <el-option label="需整改" value="需整改" />
           </el-select>
         </el-form-item>
-        <el-form-item label="关键词">
-          <el-input v-model="filters.keyword" placeholder="患者姓名" clearable style="width:150px" @keyup.enter="handleFilterChange" @clear="handleFilterChange" />
-        </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="handleFilterChange">查询</el-button>
           <el-button @click="handleReset">重置</el-button>
@@ -268,7 +265,6 @@ const filters = reactive({
   dept_id: null as number | null,
   qc_type: '' as string,
   status: '' as string,
-  keyword: '' as string,
 })
 
 const sortField = ref('qc_date')
@@ -344,7 +340,6 @@ async function loadCases() {
       dept_id: filters.dept_id ?? undefined,
       qc_type: filters.qc_type || undefined,
       status: filters.status || undefined,
-      keyword: filters.keyword || undefined,
       sort_field: sortField.value,
       sort_order: sortOrder.value,
     })
@@ -464,7 +459,6 @@ function handleReset() {
   filters.dept_id = null
   filters.qc_type = ''
   filters.status = ''
-  filters.keyword = ''
   page.value = 1
   loadStats()
   loadCases()

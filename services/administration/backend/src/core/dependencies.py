@@ -5,7 +5,7 @@ import logging
 from typing import Annotated, Optional
 
 import jwt
-from fastapi import Depends, Header, Request
+from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..config import Settings, get_settings
@@ -13,6 +13,7 @@ from ..core.exceptions import AuthError, PermissionError_
 from ..core.security import decode_token
 from ..database import db
 from ..redis_client import redis_client
+from ywjg_common.auth.blacklist import assert_jti_not_blacklisted
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,16 @@ async def get_current_user(
     if payload.get("type") != "access":
         raise AuthError("令牌类型错误")
 
-    user_id = int(payload["sub"])
+    # sub 声明防护：非整数 sub 一律按无效令牌处理（避免 500）
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise AuthError("令牌无效")
+
+    # S1：登出黑名单消费（logout 写入 blacklist:{jti}，命中即 401；
+    # Redis 不可用时静默跳过，令牌仍有 exp 自然过期兜底）
+    await assert_jti_not_blacklisted(redis_client, AuthError, payload["jti"])
+
     username = payload["username"]
     role_code = payload["role"]
 
@@ -118,26 +128,3 @@ def require_permission(perm_code: str):
         return user
 
     return _checker
-
-
-async def get_request_context(
-    request: Request,
-    user: CurrentUserDep,
-) -> dict[str, str]:
-    """构造审计上下文（IP、UA、用户信息）。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    client_ip = forwarded.split(",")[0].strip() if forwarded else (
-        request.client.host if request.client else "unknown"
-    )
-    return {
-        "user_id": str(user.user_id),
-        "user_name": user.username,
-        "role_code": user.role_code,
-        "client_ip": client_ip,
-        "user_agent": request.headers.get("user-agent", ""),
-        "request_url": str(request.url),
-        "request_method": request.method,
-    }
-
-
-RequestContextDep = Annotated[dict[str, str], Depends(get_request_context)]

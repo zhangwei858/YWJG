@@ -10,16 +10,16 @@
 
       <!-- 统计卡片 -->
       <el-row :gutter="12" class="stats-row">
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="事件总数" :value="statistics.total" /></el-card>
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="I/II级事件" :value="level12Count" /></el-card>
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="已整改" :value="statistics.status_distribution?.['3'] || 0" /></el-card>
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="24" :sm="12" :lg="6">
           <el-card shadow="hover"><el-statistic title="待处理" :value="pendingCount" /></el-card>
         </el-col>
       </el-row>
@@ -330,7 +330,7 @@ async function submitReport() {
   await reportFormRef.value?.validate()
   reporting.value = true
   try {
-    await reportIncident(reportDialog.form as any)
+    await reportIncident(reportDialog.form)
     ElMessage.success('上报成功')
     reportDialog.visible = false
     loadList()

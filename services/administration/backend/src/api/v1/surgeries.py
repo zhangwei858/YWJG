@@ -21,7 +21,7 @@ router = APIRouter(prefix="/surgery-reports")
 
 @router.get("")
 async def list_surgery_reports(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     status: int | None = Query(None, ge=0, le=3),
     physician_id: int | None = None,
@@ -65,5 +65,7 @@ async def approve_surgery_report(
     user: CurrentUser = Depends(require_permission("surgery:approve")),
 ):
     """审批手术报告。"""
-    result = await surgery_service.approve_surgery_report(report_id, req, user.user_id)
+    result = await surgery_service.approve_surgery_report(
+        report_id, req, user.user_id, user.org_id
+    )
     return success(result, "审批完成")

@@ -19,13 +19,13 @@ async def get_stats(
     user: CurrentUser = Depends(require_permission("ward_round:read")),
 ):
     """查房按级别统计。"""
-    result = await ward_rounds_service.get_stats(dept_id=dept_id)
+    result = await ward_rounds_service.get_stats(dept_id=dept_id, org_id=user.org_id)
     return success(result)
 
 
 @router.get("/cases")
 async def list_cases(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(20, ge=1, le=100),
     dept_id: int | None = Query(None, ge=1),
     round_level: str | None = Query(None, max_length=64),
@@ -43,5 +43,6 @@ async def list_cases(
         keyword=keyword,
         sort_field=sort_field,
         sort_order=sort_order,
+        org_id=user.org_id,
     )
     return success(result)

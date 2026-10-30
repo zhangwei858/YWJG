@@ -3,6 +3,7 @@
  * 对应设计稿第4轮 §三 会诊管理 API
  */
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 /** 会诊申请参数 */
 export interface ConsultationApplyData {
@@ -54,35 +55,50 @@ export interface ConsultationQuery {
   apply_dept_id?: number
 }
 
+/** 会诊申请创建结果 */
+export interface ConsultationApplyResult {
+  consult_id: number
+  consult_no: string
+  status: number
+  status_name: string
+}
+
+/** 会诊审批/完成结果 */
+export interface ConsultationStatusResult {
+  consult_id: number
+  status: number
+  status_name: string
+}
+
 /** 会诊列表（分页） */
-export function getConsultations(params: ConsultationQuery) {
-  return request.get('/consultations', { params })
+export function getConsultations(params: ConsultationQuery): Promise<PageResult<Consultation>> {
+  return request.get<PageResult<Consultation>>('/consultations', { params })
 }
 
 /** 我的会诊申请 */
-export function getMyConsultations() {
-  return request.get('/consultations/my-apply')
+export function getMyConsultations(): Promise<Consultation[]> {
+  return request.get<Consultation[]>('/consultations/my-apply')
 }
 
 /** 发起会诊申请 */
-export function applyConsultation(data: ConsultationApplyData) {
-  return request.post('/consultations', data)
+export function applyConsultation(data: ConsultationApplyData): Promise<ConsultationApplyResult> {
+  return request.post<ConsultationApplyResult>('/consultations', data)
 }
 
 /** 会诊详情 */
-export function getConsultation(id: number) {
-  return request.get(`/consultations/${id}`)
+export function getConsultation(id: number): Promise<ConsultationDetail> {
+  return request.get<ConsultationDetail>(`/consultations/${id}`)
 }
 
 /** 审批会诊 */
 export function approveConsultation(id: number, data: {
   approved: boolean
   approve_comment?: string
-}) {
-  return request.post(`/consultations/${id}/approve`, data)
+}): Promise<ConsultationStatusResult> {
+  return request.post<ConsultationStatusResult>(`/consultations/${id}/approve`, data)
 }
 
 /** 完成会诊（填写意见） */
-export function completeConsultation(id: number, data: { consult_opinion: string }) {
-  return request.post(`/consultations/${id}/complete`, data)
+export function completeConsultation(id: number, data: { consult_opinion: string }): Promise<ConsultationStatusResult> {
+  return request.post<ConsultationStatusResult>(`/consultations/${id}/complete`, data)
 }

@@ -2,7 +2,7 @@
   <div class="ward-rounds-page">
     <!-- 统计卡片区 -->
     <el-row :gutter="16" v-loading="statsLoading">
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-blue">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(59,130,246,0.12)">
@@ -16,7 +16,7 @@
           <div class="stat-sub">三级查房全覆盖</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-green">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(16,185,129,0.12)">
@@ -30,7 +30,7 @@
           <div class="stat-sub">记录质量评分</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-orange">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(245,158,11,0.12)">
@@ -44,7 +44,7 @@
           <div class="stat-sub">需跟进整改</div>
         </el-card>
       </el-col>
-      <el-col :span="6">
+      <el-col :xs="24" :sm="12" :lg="6">
         <el-card shadow="hover" class="stat-card stat-card-purple">
           <div class="stat-card-inner">
             <div class="stat-icon" style="background:rgba(139,92,246,0.12)">
@@ -62,14 +62,14 @@
 
     <!-- 图表区 -->
     <el-row :gutter="16" class="mt-md">
-      <el-col :span="10">
+      <el-col :xs="24" :lg="10">
         <el-card shadow="never">
           <template #header><span class="card-title">各级别查房执行情况</span></template>
           <div ref="chartRef" class="chart-box chart-lg"></div>
           <el-empty v-if="!chartLoaded && !statsLoading" description="暂无数据" :image-size="50" />
         </el-card>
       </el-col>
-      <el-col :span="14">
+      <el-col :xs="24" :lg="14">
         <el-card shadow="never">
           <template #header><span class="card-title">查房记录明细</span></template>
           <el-table v-loading="loading" :data="cases" stripe border size="small">

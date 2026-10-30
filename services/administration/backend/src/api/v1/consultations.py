@@ -25,7 +25,7 @@ router = APIRouter(prefix="/consultations")
 # =====================================================
 @router.get("")
 async def list_consultations(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     status: int | None = Query(None, ge=0, le=4),
     type: str | None = None,
@@ -91,5 +91,5 @@ async def complete_consultation(
     user: CurrentUser = Depends(require_permission("t_admin_consult:complete")),
 ):
     """完成会诊（填写会诊意见）。"""
-    result = await consultation_service.complete_consultation(consult_id, req, user.user_id)
+    result = await consultation_service.complete_consultation(consult_id, req, user.user_id, user.org_id)
     return success(result, "会诊已完成")

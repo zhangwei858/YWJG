@@ -249,7 +249,7 @@ function batchStatusTag(s: string): string {
 async function loadSync() {
   loadingSync.value = true
   try {
-    syncTasks.value = (await listSyncTasks()) as any
+    syncTasks.value = await listSyncTasks()
   } finally {
     loadingSync.value = false
   }
@@ -258,7 +258,7 @@ async function loadSync() {
 async function loadConsume() {
   loadingConsume.value = true
   try {
-    consumeTasks.value = (await listConsumeTasks()) as any
+    consumeTasks.value = await listConsumeTasks()
   } finally {
     loadingConsume.value = false
   }
@@ -281,7 +281,7 @@ async function saveSync() {
   savingSync.value = true
   try {
     const { id, ...payload } = syncForm
-    const res: any = await updateSyncTask(id, payload)
+    const res = await updateSyncTask(id, payload)
     ElMessage.success(res.message || '同步任务已更新')
     syncEditVisible.value = false
     await loadSync()
@@ -302,14 +302,14 @@ async function onToggleSync(row: SyncTask, v: boolean) {
 }
 
 async function onRunNow(row: SyncTask) {
-  const res: any = await runSyncNow(row.id)
+  const res = await runSyncNow(row.id)
   ElMessage.success(res.message || '已触发同步执行')
 }
 
 async function onReloadScheduler() {
   reloading.value = true
   try {
-    const res: any = await reloadScheduler()
+    const res = await reloadScheduler()
     ElMessage.success(res.message || '调度器已重载')
   } finally {
     reloading.value = false
@@ -330,7 +330,7 @@ async function saveConsume() {
   savingConsume.value = true
   try {
     const { id, ...payload } = consumeForm
-    const res: any = await updateConsumeTask(id, payload)
+    const res = await updateConsumeTask(id, payload)
     ElMessage.success(res.message || '消费任务已更新')
     consumeEditVisible.value = false
     await loadConsume()
@@ -349,7 +349,7 @@ async function onToggleConsume(row: ConsumeTask, v: boolean) {
 }
 
 async function onTriggerConsume(row: ConsumeTask) {
-  const res: any = await triggerConsumeTask(row.id)
+  const res = await triggerConsumeTask(row.id)
   ElMessage.success(res.message || '已请求触发')
   await loadConsume()
 }

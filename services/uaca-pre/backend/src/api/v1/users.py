@@ -4,6 +4,13 @@
 - UACA-030 [P2] PUT /users/{user_id}/password 仅允许用户本人调用
 - UACA-008 [P1] 密码入参统一 min_length=8（校验函数做完整策略）
 - 服务层均召回 CurrentUser 以执行机构隔离/自我保护（UACA-002/011/029）
+
+修复记录（2026-10-28 代码审核批次）：
+- UACA-P1A [P1] PUT /users/{user_id}/password 去掉 system:user:password 权限门槛
+  （该权限仅 admin 持有 → 非管理员密码过期后自助改密被 403，形成死锁）：
+  改为仅需登录（CurrentUserDep），service 层强制 user_id == operator.user_id；
+  管理员重置他人密码仍走 POST /users/reset-password（权限不变）。
+  密码过期豁免路径表（core/dependencies.py）包含本路径，现状保留。
 """
 from __future__ import annotations
 
@@ -12,7 +19,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from ...core.dependencies import CurrentUser, require_permission
+from ...core.dependencies import CurrentUserDep, CurrentUser, require_permission
 from ...core.exceptions import success
 from ...schemas.user import UserCreate, UserStatusChange, UserUpdate
 from ...services import user_service
@@ -100,9 +107,14 @@ class PasswordResetReq(BaseModel):
 async def change_password(
     user_id: int,
     req: PasswordChangeReq,
-    user: CurrentUser = Depends(require_permission("system:user:password")),
+    user: CurrentUserDep,
 ):
-    """用户修改自己的密码（仅限本人）。"""
+    """用户修改自己的密码（UACA-P1A：仅登录态即可，service 层强制仅本人）。
+
+    权限门槛已移除：原 system:user:password 仅 admin 持有，导致非管理员
+    密码过期后所有接口 403、自助改密亦 403 的死锁。管理员重置他人密码
+    走 POST /users/reset-password（system:user:manage，权限不变）。
+    """
     await user_service.change_password(user_id, req.old_password, req.new_password, user)
     return success(None, "密码修改成功")
 

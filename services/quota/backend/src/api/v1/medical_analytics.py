@@ -195,8 +195,11 @@ async def get_medical_records(
     max_los: float | None = Query(None),
     min_cost: float | None = Query(None),
     max_cost: float | None = Query(None),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(15, ge=1, le=5000),
+    # P1-5：深分页防护——page 上限 10000、page_size 收紧 5000→1000；
+    # 全量导出走 /records/export（服务端游标循环分批拉取），完整 keyset
+    # 重构（WHERE (sort_col, id) > (last, last_id)）涉及前端翻页协议改造，本期不做。
+    page: int = Query(1, ge=1, le=10000),
+    page_size: int = Query(15, ge=1, le=1000),
     sort: str = Query("discharge_date"),
     order: str = Query("desc"),
     user: CurrentUser = Depends(require_permission("analytics")),
@@ -241,24 +244,26 @@ async def get_surgery_level_query(
     surgery_level: int | None = Query(None, ge=1, le=4, description="手术级别"),
     dept_code: str | None = Query(None, max_length=32, description="科室编码"),
     month_key: str | None = Query(None, max_length=8, description="月份 YYYY-MM"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(10, ge=1, le=100),
     user: CurrentUser = Depends(require_permission("analytics")),
 ):
-    """手术级别查询（医疗服务分析子界面）。"""
+    """手术级别查询（医疗服务分析子界面）。
+
+    P1-1：surgery_level 条件下推 SQL（service get_records 过滤后再分页/计数），
+    修复原「先取页再 Python 过滤」导致的翻页漏数与 total 跳变。
+    """
     result = await medical_analytics_service.get_records(
         month_key=month_key,
         dept_code=dept_code,
         keyword=keyword,
         has_surgery=1,
+        surgery_level=str(surgery_level) if surgery_level is not None else None,
         page=page,
         page_size=page_size,
         sort="surgery_level",
         order="asc",
     )
-    if surgery_level is not None:
-        result["items"] = [i for i in result["items"] if i["surgery_level"] == str(surgery_level)]
-        result["total"] = len(result["items"])
     return success(result)
 
 

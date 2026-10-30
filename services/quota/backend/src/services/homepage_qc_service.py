@@ -1,6 +1,7 @@
 """病案首页质控服务。
 
 融合 hospital-quality-platform 的 homepage-qc 模块。
+SQL 集中在 sql/homepage_qc（S7 起），本模块只做编排与脱敏编排。
 """
 from __future__ import annotations
 
@@ -8,6 +9,8 @@ import logging
 from typing import Any, Optional
 
 from ..database import db
+from ..sql import homepage_qc as sql
+from ..utils.patient_privacy import mask_patient_name
 
 logger = logging.getLogger(__name__)
 
@@ -16,65 +19,25 @@ async def get_stats(
     dept_id: Optional[int] = None,
 ) -> dict[str, Any]:
     """首页质控统计概览。"""
-    where = "WHERE hq.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-
-    if dept_id is not None:
-        where += f" AND hq.department_id = ${idx}"
-        args.append(dept_id)
-        idx += 1
+    where, args = sql.filter_where(dept_id)
 
     # 总体统计
     overall_row = await db.fetch(
-        f"""
-        SELECT
-            COUNT(*) as total,
-            ROUND(AVG(hq.score), 1) as avg_score,
-            SUM(CASE WHEN hq.status = '甲级' THEN 1 ELSE 0 END) as grade_a,
-            SUM(CASE WHEN hq.status = '乙级' THEN 1 ELSE 0 END) as grade_b,
-            SUM(CASE WHEN hq.status = '丙级' THEN 1 ELSE 0 END) as grade_c,
-            SUM(hq.defect_count) as total_defects
-        FROM t_quota_home_qc hq
-        {where}
-        """,
+        sql.stats_overall_sql(where),
         *args,
     )
     overall = overall_row[0] if overall_row else {}
 
     # 科室统计
     dept_rows = await db.fetch(
-        f"""
-        SELECT
-            d.id as dept_id,
-            d.dept_name,
-            COUNT(*) as total,
-            ROUND(AVG(hq.score), 1) as avg_score,
-            SUM(CASE WHEN hq.status = '甲级' THEN 1 ELSE 0 END) as grade_a,
-            SUM(hq.defect_count) as defects
-        FROM t_quota_home_qc hq
-        JOIN `public`.`department` d ON d.id = hq.department_id AND d.is_deleted = 0
-        {where}
-        GROUP BY d.id, d.dept_name
-        ORDER BY avg_score ASC
-        """,
+        sql.stats_dept_sql(where),
         *args,
     )
     dept_stats = [dict(r) for r in dept_rows]
 
     # 质控类型统计
     type_rows = await db.fetch(
-        f"""
-        SELECT
-            hq.qc_type,
-            COUNT(*) as count,
-            ROUND(AVG(hq.score), 1) as avg_score,
-            SUM(hq.defect_count) as defects
-        FROM t_quota_home_qc hq
-        {where}
-        GROUP BY hq.qc_type
-        ORDER BY count DESC
-        """,
+        sql.stats_type_sql(where),
         *args,
     )
     type_stats = [dict(r) for r in type_rows]
@@ -104,30 +67,11 @@ async def list_cases(
     sort_order: str = "DESC",
 ) -> dict[str, Any]:
     """首页质控病例分页列表。"""
-    where = "WHERE hq.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-
-    if dept_id is not None:
-        where += f" AND hq.department_id = ${idx}"
-        args.append(dept_id)
-        idx += 1
-    if qc_type:
-        where += f" AND hq.qc_type = ${idx}"
-        args.append(qc_type)
-        idx += 1
-    if status:
-        where += f" AND hq.status = ${idx}"
-        args.append(status)
-        idx += 1
-    if keyword:
-        where += f" AND (hq.patient_name LIKE ${idx} OR hq.record_id LIKE ${idx})"
-        args.append(f"%{keyword}%")
-        idx += 1
+    where, args = sql.filter_where(dept_id, qc_type, status, keyword)
 
     # 总数
     count_row = await db.fetch(
-        f"SELECT COUNT(*) as c FROM t_quota_home_qc hq {where}",
+        sql.count_sql(where),
         *args,
     )
     total = int(count_row[0]["c"]) if count_row else 0
@@ -141,31 +85,15 @@ async def list_cases(
     # 列表
     offset = (page - 1) * page_size
     rows = await db.fetch(
-        f"""
-        SELECT
-            hq.id,
-            hq.patient_name,
-            hq.record_id,
-            d.dept_name,
-            hq.qc_type,
-            hq.score,
-            hq.status,
-            hq.defect_count,
-            hq.defects,
-            su.real_name as checker,
-            hq.check_date
-        FROM t_quota_home_qc hq
-        JOIN `public`.`department` d ON d.id = hq.department_id AND d.is_deleted = 0
-        LEFT JOIN `public`.`sys_user` su ON su.id = hq.checker_id AND su.is_deleted = 0
-        {where}
-        ORDER BY hq.`{sort_field}` {sort_dir}
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, sort_field, sort_dir, idx=len(args) + 1),
         *args,
         page_size,
         offset,
     )
+    # P0-D：读出口统一解密+脱敏（存量明文行按明文脱敏兜底），不暴露密文/明文姓名
     data = [dict(r) for r in rows]
+    for item in data:
+        item["patient_name"] = mask_patient_name(item.get("patient_name"))
 
     return {
         "total": total,

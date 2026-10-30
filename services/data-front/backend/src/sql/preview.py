@@ -1,6 +1,8 @@
 """ods 数据预览 SQL（脱敏在服务层做）。"""
 from __future__ import annotations
 
+from typing import Optional
+
 SENSITIVE_PATTERNS = ("sfzh", "sfzjhm", "dh", "phone", "lxdh", "jtdh", "dhhm", "yb")
 
 # 预览允许的表（白名单，防任意表探测）
@@ -18,7 +20,8 @@ def _is_sensitive(col: str) -> bool:
     return any(p in c for p in SENSITIVE_PATTERNS)
 
 
-def mask_value(col: str, val) -> str:
+def mask_value(col: str, val) -> Optional[str]:
+    """敏感列脱敏、普通列截断；val 为 None 时返回 None（P3-6 返回类型标注修正）。"""
     if val is None:
         return None
     s = str(val)

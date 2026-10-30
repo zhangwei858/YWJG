@@ -3,9 +3,16 @@
  * 第6期各报表页复用。
  */
 
-/** 转义 CSV 单元格：含逗号/引号/换行时包裹引号，双引号转义 */
+/** 公式注入危险前缀：= + - @ 开头时 Excel/Numbers 会当公式执行 */
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/
+
+/** 转义 CSV 单元格：公式注入防护（危险前缀插单引号），含逗号/引号/换行时包裹引号 */
 function escapeCell(value: unknown): string {
-  const s = value === null || value === undefined ? '' : String(value)
+  let s = value === null || value === undefined ? '' : String(value)
+  // 公式注入防护：先于引号包裹处理，避免 =xxx,yyy 被引号包裹后仍以 = 开头入格
+  if (s && FORMULA_PREFIX_RE.test(s)) {
+    s = `'${s}`
+  }
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`
   }

@@ -74,3 +74,51 @@ async def add_check_result(db, *, batch_id, check_type, passed,
         """,
         batch_id, check_type, passed, expect_value, actual_value, diff_detail_json,
     )
+
+
+# ---------------- S7 收敛自 api/v1/batches.py 与 checker/__init__.py ----------------
+
+async def get_batch(db, batch_id):
+    return await db.fetchrow("SELECT * FROM datafront.df_batch WHERE id=$1", batch_id)
+
+
+async def get_view_def(db, view_def_id):
+    return await db.fetchrow("SELECT * FROM datafront.df_view_def WHERE id=$1", view_def_id)
+
+
+async def get_check_results(db, batch_id):
+    return await db.fetch(
+        "SELECT check_type, passed, expect_value, actual_value, diff_detail_json "
+        "FROM datafront.df_check_result WHERE batch_id=$1 ORDER BY id",
+        batch_id,
+    )
+
+
+async def get_batch_brief(db, batch_id):
+    return await db.fetchrow(
+        "SELECT id, task_type, task_id FROM datafront.df_batch WHERE id=$1", batch_id
+    )
+
+
+# 对账动态计数模板：{table}/{uniq} 由调用侧过 _pg_safe 白名单校验后 format 注入（模板不落白名单逻辑）
+COUNT_TARGET_BY_BATCH = "SELECT count(*) FROM datafront.{table} WHERE sync_batch_id=$1"
+
+COUNT_UNIQ_DUP = (
+    "SELECT count(*) FROM (SELECT 1 FROM datafront.{table} "
+    "WHERE org_id=1 GROUP BY {uniq} HAVING count(*)>1) d"
+)
+
+# 费用三方（每日首个成功批次后跑，容忍 1 元差）
+FEE_THREE_WAY = """
+        SELECT o.zfy AS ba_zfy,
+               (SELECT SUM(d.je) FROM datafront.ods_fee_detail d
+                 WHERE d.org_id = 1 AND d.relation_field = o.relation_field) AS detail_sum
+        FROM datafront.ods_ba_index o
+        WHERE o.org_id = 1 AND o.zfy IS NOT NULL AND o.relation_field IS NOT NULL
+        ORDER BY o.synced_at DESC
+        LIMIT 1
+        """
+
+
+async def fee_three_way(db):
+    return await db.fetchrow(FEE_THREE_WAY)

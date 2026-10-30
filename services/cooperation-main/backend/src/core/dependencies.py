@@ -13,6 +13,8 @@ from ..core.exceptions import AuthError, PermissionError_
 from ..core.security import decode_token
 from ..database import db
 from ..redis_client import redis_client
+from ..sql import auth as auth_sql
+from ywjg_common.auth.blacklist import assert_jti_not_blacklisted
 
 logger = logging.getLogger(__name__)
 
@@ -68,25 +70,21 @@ async def get_current_user(
     if payload.get("type") != "access":
         raise AuthError("令牌类型错误")
 
-    user_id = int(payload["sub"])
+    # sub 声明防护：非整数 sub 一律按无效令牌处理（避免 500）
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise AuthError("令牌无效")
+
+    # S1：登出黑名单消费（logout 写入 blacklist:{jti}，命中即 401；
+    # Redis 不可用时静默跳过，令牌仍有 exp 自然过期兜底）
+    await assert_jti_not_blacklisted(redis_client, AuthError, payload["jti"])
+
     username = payload["username"]
     role_code = payload["role"]
 
     # 从数据库加载完整用户信息（含权限）
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,
-               u.dept_id, u.org_id, r.role_code, r.role_name,
-               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
-        LEFT JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0
-        GROUP BY u.id, r.id
-        """,
-        user_id,
-    )
+    row = await db.fetchrow(auth_sql.SESSION_USER_FULL, user_id)
     if row is None:
         raise AuthError("用户不存在或已删除")
     if row["status"] != 1:

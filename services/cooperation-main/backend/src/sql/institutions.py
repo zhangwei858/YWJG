@@ -48,3 +48,17 @@ INSTITUTION_SOFT_DELETE = """
 UPDATE institution SET is_deleted=1, updated_by=$2, updated_at=NOW()
 WHERE id=$1 AND is_deleted=0
 """
+
+
+# ---------------- S7 收敛自 services/institution_service.py ----------------
+
+# CM-014: 用户 org_id 悬挂（指向不存在/已删除机构）不再静默兜底为"第一个启用机构"
+USER_CURRENT_ORG = """
+        SELECT i.id, i.org_code, i.org_name, i.org_level, i.org_type,
+               i.bed_count, i.logo_url
+        FROM sys_user u
+        LEFT JOIN institution i ON u.org_id = i.id AND i.is_deleted = 0
+        WHERE u.id = $1 AND u.is_deleted = 0
+        """
+
+USER_ORG_ID_BY_ID = "SELECT org_id FROM sys_user WHERE id = $1"

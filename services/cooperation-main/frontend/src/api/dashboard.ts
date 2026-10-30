@@ -2,7 +2,6 @@
  * Dashboard API（第5轮）
  */
 import request from '@/utils/request'
-import type { AxiosResponse } from 'axios'
 
 // 工作台概览
 export interface StatCard {
@@ -32,8 +31,8 @@ export interface OverviewResponse {
   }
 }
 
-export function getDashboardOverview(params?: { dept_id?: number }): Promise<any> {
-  return request.get('/dashboard/overview', { params }) as Promise<any>
+export function getDashboardOverview(params?: { dept_id?: number }): Promise<OverviewResponse> {
+  return request.get<OverviewResponse>('/dashboard/overview', { params })
 }
 
 // 待办事项
@@ -46,12 +45,13 @@ export interface PendingTask {
   priority: string  // urgent | high | warning | info
 }
 
+/** 待办列表（后端返回数组本体，拦截器已解包） */
 export function getPendingTasks(params?: {
   task_type?: string
   status?: number
   limit?: number
-}): Promise<any> {
-  return request.get('/dashboard/pending-tasks', { params }) as Promise<any>
+}): Promise<PendingTask[]> {
+  return request.get<PendingTask[]>('/dashboard/pending-tasks', { params })
 }
 
 // 预警通知
@@ -62,15 +62,17 @@ export interface AlertItem {
   detail: string
   severity: string  // expired | urgent | warning | notice
   link: string
+  dept_name?: string  // 预警所属科室（全院级预警后端可缺省）
   created_at: string | null
 }
 
+/** 预警列表（后端返回数组本体，拦截器已解包） */
 export function getAlerts(params?: {
   alert_type?: string
   severity?: string
   limit?: number
-}): Promise<any> {
-  return request.get('/dashboard/alerts', { params }) as Promise<any>
+}): Promise<AlertItem[]> {
+  return request.get<AlertItem[]>('/dashboard/alerts', { params })
 }
 
 // 快捷入口
@@ -82,8 +84,8 @@ export interface QuickAction {
   color: string
 }
 
-export function getQuickActions(): Promise<any> {
-  return request.get('/dashboard/quick-actions') as Promise<any>
+export function getQuickActions(): Promise<QuickAction[]> {
+  return request.get<QuickAction[]>('/dashboard/quick-actions')
 }
 
 // 全局搜索
@@ -123,8 +125,8 @@ export function globalSearch(params: {
   keyword: string
   category?: string
   limit?: number
-}): Promise<any> {
-  return request.get('/dashboard/search', { params }) as Promise<any>
+}): Promise<SearchResult> {
+  return request.get<SearchResult>('/dashboard/search', { params })
 }
 
 // 院领导驾驶舱
@@ -161,6 +163,6 @@ export interface LeaderDashboard {
   }
 }
 
-export function getLeaderDashboard(): Promise<any> {
-  return request.get('/dashboard/leader') as Promise<any>
+export function getLeaderDashboard(): Promise<LeaderDashboard> {
+  return request.get<LeaderDashboard>('/dashboard/leader')
 }

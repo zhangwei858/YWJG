@@ -9,6 +9,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from ywjg_common import migration
+from ywjg_common.config import validate_security_prerequisites
+from ywjg_common.middleware import RequestIdMiddleware, setup_logging
 
 from .api.v1 import router as v1_router
 from .config import get_settings
@@ -32,11 +34,8 @@ except Exception:
 def get_app_version() -> str:
     return _app_version.value
 
-_log_level = getattr(logging, str(_settings.log_level).upper(), logging.INFO)
-logging.basicConfig(
-    level=_log_level,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
+# S2：统一根日志格式并自动携带 request_id（规范 §6.2 链路追踪）
+setup_logging(str(_settings.log_level))
 logger = logging.getLogger(__name__)
 
 _MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
@@ -45,6 +44,8 @@ _MIGRATION_DIR = Path(__file__).resolve().parent.parent / "db" / "migration"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("=== 启动 %s ===", get_settings().app_name)
+    # S4：安全前置条件 fail-fast 校验（迁移执行前，production 不满足即拒绝启动）
+    validate_security_prerequisites(get_settings())
     # datafront schema 元数据表 + ods 贴源表（自研 runner，纪律见数据库Schema所有权约定）
     await migration.run(
         "data-front",
@@ -80,6 +81,9 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # S2：X-Request-ID 链路追踪（入站取/生成，contextvars 绑定 + 响应头回写）
+    app.add_middleware(RequestIdMiddleware)
 
     register_exception_handlers(app)
     app.include_router(v1_router)

@@ -271,7 +271,7 @@ async function handleSave() {
       await createPhysician(form)
       ElMessage.success('创建成功')
     }
-    router.push('/physicians')
+    router.push({ name: 'PhysicianList' })
   } catch (e: any) {
     if (e?.message) ElMessage.error(e.message)
   } finally {
@@ -280,8 +280,12 @@ async function handleSave() {
 }
 
 onMounted(async () => {
-  depts.value = await listDepartmentsFlat()
-  await loadData()
+  try {
+    depts.value = await listDepartmentsFlat()
+    await loadData()
+  } catch {
+    // 请求类异常已由 request 拦截器统一弹出提示，此处静默避免双弹
+  }
 })
 </script>
 

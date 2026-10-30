@@ -191,8 +191,8 @@ async function handleSave() {
     }
     dialogVisible.value = false
     loadData()
-  } catch (e: any) {
-    if (e?.message) ElMessage.error(e.message)
+  } catch {
+    // 拦截器已弹出后端错误信息，这里不再重复 toast（避免双 toast）
   } finally {
     saving.value = false
   }

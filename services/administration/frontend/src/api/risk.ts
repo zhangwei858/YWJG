@@ -8,7 +8,7 @@ export interface RiskRuleCreateData {
   rule_code: string
   rule_name: string
   rule_category?: string
-  trigger_condition: Record<string, any>
+  trigger_condition: Record<string, unknown>
   alert_level?: number
   notify_roles?: string[]
   is_active?: number
@@ -17,7 +17,7 @@ export interface RiskRuleCreateData {
 /** 规则更新参数 */
 export interface RiskRuleUpdateData {
   rule_name?: string
-  trigger_condition?: Record<string, any>
+  trigger_condition?: Record<string, unknown>
   alert_level?: number
   notify_roles?: string[]
   is_active?: number
@@ -77,7 +77,7 @@ export interface RiskRule {
   rule_code: string
   rule_name: string
   rule_category: string
-  trigger_condition: Record<string, any>
+  trigger_condition: Record<string, unknown>
   alert_level: number
   alert_level_name: string
   notify_roles: string[]
@@ -87,32 +87,50 @@ export interface RiskRule {
   updated_at: string | null
 }
 
+/** 规则创建结果 */
+export interface RiskRuleCreateResult {
+  id: number
+  rule_code: string
+}
+
+/** 规则更新结果 */
+export interface RiskRuleUpdateResult {
+  id: number
+}
+
+/** 预警处理结果 */
+export interface RiskAlertHandleResult {
+  id: number
+  status: number
+  status_name: string
+}
+
 /** 获取规则列表 */
-export function getRiskRules(params: { page?: number; page_size?: number; rule_category?: string; is_active?: number }) {
+export function getRiskRules(params: { page?: number; page_size?: number; rule_category?: string; is_active?: number }): Promise<RiskRuleList> {
   return request.get<RiskRuleList>('/risks/rules', { params })
 }
 
 /** 创建规则 */
-export function createRiskRule(data: RiskRuleCreateData) {
-  return request.post('/risks/rules', data)
+export function createRiskRule(data: RiskRuleCreateData): Promise<RiskRuleCreateResult> {
+  return request.post<RiskRuleCreateResult>('/risks/rules', data)
 }
 
 /** 更新规则 */
-export function updateRiskRule(id: number, data: RiskRuleUpdateData) {
-  return request.put(`/risks/rules/${id}`, data)
+export function updateRiskRule(id: number, data: RiskRuleUpdateData): Promise<RiskRuleUpdateResult> {
+  return request.put<RiskRuleUpdateResult>(`/risks/rules/${id}`, data)
 }
 
 /** 删除规则 */
-export function deleteRiskRule(id: number) {
-  return request.delete(`/risks/rules/${id}`)
+export function deleteRiskRule(id: number): Promise<void> {
+  return request.delete<void>(`/risks/rules/${id}`)
 }
 
 /** 获取预警列表 */
-export function getRiskAlerts(params: RiskAlertQuery) {
+export function getRiskAlerts(params: RiskAlertQuery): Promise<RiskAlertList> {
   return request.get<RiskAlertList>('/risks/alerts', { params })
 }
 
 /** 处理预警 */
-export function handleRiskAlert(id: number, data: { handle_note: string }) {
-  return request.post(`/risks/alerts/${id}/handle`, data)
+export function handleRiskAlert(id: number, data: { handle_note: string }): Promise<RiskAlertHandleResult> {
+  return request.post<RiskAlertHandleResult>(`/risks/alerts/${id}/handle`, data)
 }

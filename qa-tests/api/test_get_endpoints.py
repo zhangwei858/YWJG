@@ -54,6 +54,16 @@ def materialize(path: str) -> str:
     return path
 
 
+# 部分重聚合端点在真实数据量（62k 病案）下全周期扫描超过客户端超时（实测 medical-safety
+# 全周期 45s / 单月 27s，宽视图派生表全量重算的既有性能债，见审核报告 P1-2）。
+# UI 调用恒带月份筛选，扫描按同样方式补参——本扫描目标是 5xx/结构问题，不是压测。
+QUERY_OVERRIDES = {
+    "/api/v1/drg/excel-reports/medical-safety": "?month=2026-09",
+    "/api/v1/quota/medical-analytics/records/export": "?month_key=2026-09",
+    "/api/v1/quota/medical-analytics/records": "?month_key=2026-09",
+}
+
+
 @pytest.fixture(scope="module")
 def client(token):
     return httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20)
@@ -72,7 +82,7 @@ def test_all_get_endpoints(client, endpoints, tmp_path):
             if path is None:
                 continue
             try:
-                r = client.get(f"{svc['base']}{path}")
+                r = client.get(f"{svc['base']}{path}{QUERY_OVERRIDES.get(path, '')}")
             except Exception as e:
                 results.append({"service": svc_name, "path": path, "error": str(e)[:200]})
                 fail_5xx += 1

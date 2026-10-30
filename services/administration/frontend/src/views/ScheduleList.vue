@@ -242,7 +242,7 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   getSchedules, getMySchedule, createSchedule, updateSchedule, deleteSchedule,
   getResidencies, applyResidency, approveResidency,
-  type Schedule, type Residency,
+  type Schedule, type Residency, type ScheduleFormData,
 } from '@/api/schedule'
 
 const activeTab = ref('schedules')
@@ -280,7 +280,7 @@ const form = reactive({
   physician_id: undefined as number | undefined,
   dept_id: undefined as number | undefined,
   schedule_date: '',
-  shift_type: 'morning',
+  shift_type: 'morning' as ScheduleFormData['shift_type'],
   status: 1,
   substitute_id: undefined as number | undefined,
   remark: '',
@@ -397,7 +397,7 @@ function openEdit(row: Schedule) {
   form.physician_id = row.physician_id
   form.dept_id = row.dept_id || undefined
   form.schedule_date = row.schedule_date
-  form.shift_type = row.shift_type as any
+  form.shift_type = row.shift_type as ScheduleFormData['shift_type']
   form.status = row.status
   form.substitute_id = row.substitute_id || undefined
   form.remark = row.remark

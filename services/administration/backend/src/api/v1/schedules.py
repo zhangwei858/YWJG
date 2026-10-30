@@ -22,7 +22,7 @@ router = APIRouter(prefix="/schedules")
 # =====================================================
 @router.get("")
 async def list_schedules(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(50, ge=1, le=200),
     dept_id: int | None = None,
     physician_id: int | None = None,
@@ -77,5 +77,5 @@ async def delete_schedule(
     user: CurrentUser = Depends(require_permission("t_admin_schedule:write")),
 ):
     """删除排班。"""
-    await schedule_service.delete_schedule(schedule_id, user.user_id)
+    await schedule_service.delete_schedule(schedule_id, user.user_id, user.org_id)
     return success(None, "排班已删除")

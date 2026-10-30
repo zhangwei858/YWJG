@@ -22,7 +22,7 @@ router = APIRouter(prefix="/surveys")
 # =====================================================
 @router.get("")
 async def list_surveys(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     page_size: int = Query(20, ge=1, le=100),
     survey_type: str | None = None,
     status: int | None = None,

@@ -37,8 +37,10 @@ async def get_analytics_filters(
 async def get_disease_groups(
     month_key: str | None = Query(None, max_length=7, description="月份，如 2023-01"),
     dept_code: str | None = Query(None, max_length=16, description="科室编码"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(15, ge=1, le=100),
+    # P2-9：深分页上限（page ≤ 10000、page_size ≤ 500；现有前端调用 page_size ≤ 20）
+    # 后续大表迁移 keyset 分页后可移除
+    page: int = Query(1, ge=1, le=10000),
+    page_size: int = Query(15, ge=1, le=500),
     sort: str = Query("case_count", description="排序字段：case_count|avg_los|avg_cost|death_count"),
     order: str = Query("desc", description="排序方向：desc|asc"),
     keyword: str | None = Query(None, max_length=64, description="诊断名称模糊搜索"),
@@ -68,8 +70,10 @@ async def get_disease_group_detail(
 async def query_drg(
     patient_id: str | None = Query(None, max_length=64, description="病案号（模糊匹配）"),
     drg_code: str | None = Query(None, max_length=32, description="病组/诊断编码（前缀匹配）"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
+    # P2-9：深分页上限（page ≤ 10000、page_size ≤ 500；现有前端调用 page_size ≤ 20）
+    # 后续大表迁移 keyset 分页后可移除
+    page: int = Query(1, ge=1, le=10000),
+    page_size: int = Query(20, ge=1, le=500),
     user: CurrentUser = Depends(require_permission("drg:read")),
 ):
     result = await medical_analytics_service.query_drg_records(
@@ -101,8 +105,9 @@ from ...services import medical_analytics_service as _ma_svc
 async def get_drg_structure_report(
     month_key: str | None = Query(None, max_length=7),
     status: str = Query("active", description="active=已开展 inactive=未开展"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(15, ge=1, le=100),
+    # P2-9：深分页上限（page ≤ 10000、page_size ≤ 500；导出走 service 全量不经此校验）
+    page: int = Query(1, ge=1, le=10000),
+    page_size: int = Query(15, ge=1, le=500),
     user: CurrentUser = Depends(require_permission("drg:read")),
 ):
     """DRG疾病结构报表。"""

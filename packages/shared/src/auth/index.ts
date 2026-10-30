@@ -43,13 +43,13 @@ export function createAuthStore(apiBase: string) {
   const { request } = createRequest(apiBase)
 
   const loginApi = (data: LoginParams): Promise<LoginResult> =>
-    request.post('/auth/login', data) as any
+    request.post<LoginResult>('/auth/login', data)
   const logoutApi = (refreshToken: string): Promise<void> =>
-    request.post('/auth/logout', { refresh_token: refreshToken }) as any
+    request.post<void>('/auth/logout', { refresh_token: refreshToken })
   const refreshApi = (refreshToken: string): Promise<{ access_token: string; refresh_token: string; expires_in: number }> =>
-    request.post('/auth/refresh', { refresh_token: refreshToken }) as any
+    request.post<{ access_token: string; refresh_token: string; expires_in: number }>('/auth/refresh', { refresh_token: refreshToken })
   const meApi = (): Promise<UserInfo> =>
-    request.get('/auth/me') as any
+    request.get<UserInfo>('/auth/me')
 
   return defineStore('auth', () => {
     // SHR-012：token 只保留一个权威来源——localStorage（拦截器静默刷新、SSO 注入
@@ -113,7 +113,7 @@ export function createAuthStore(apiBase: string) {
       if (!token.value) return
       try {
         user.value = await meApi()
-      } catch (e: any) {
+      } catch {
         // token 失效：尝试刷新
         const refreshed = await tryRefresh()
         if (!refreshed) {

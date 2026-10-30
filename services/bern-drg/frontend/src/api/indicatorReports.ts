@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import type { PageResult } from './types'
 
 /** DRG结构报表项 */
 export interface DrgStructureItem {
@@ -26,14 +27,14 @@ export function getDrgStructureReport(params: {
   page?: number
   page_size?: number
 }) {
-  return request.get<{ period: string | null; status: string; total: number; items: DrgStructureItem[] }>(
+  return request.get<PageResult<DrgStructureItem>>(
     `${BASE}/drg-structure`, { params }
   )
 }
 
 /** 导出 */
 export function exportIndicatorReport(params: { report_type: string; month_key?: string }) {
-  return request.get<{ total: number; items: Record<string, any>[] }>(
+  return request.get<PageResult<Record<string, unknown>>>(
     `${BASE}/export`, { params }
   )
 }

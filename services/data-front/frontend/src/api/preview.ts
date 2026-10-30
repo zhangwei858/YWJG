@@ -14,10 +14,10 @@ export interface PreviewPage {
   rows: Array<Record<string, unknown>>
 }
 
-export function listPreviewTables() {
-  return request.get('/preview/tables')
+export function listPreviewTables(): Promise<PreviewTable[]> {
+  return request.get<PreviewTable[]>('/preview/tables')
 }
 
-export function previewTable(tableName: string, page: number, pageSize: number) {
-  return request.get(`/preview/${tableName}`, { params: { page, page_size: pageSize } })
+export function previewTable(tableName: string, page: number, pageSize: number): Promise<PreviewPage> {
+  return request.get<PreviewPage>(`/preview/${tableName}`, { params: { page, page_size: pageSize } })
 }

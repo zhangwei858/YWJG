@@ -2,6 +2,7 @@
  * 视图对接配置 API（含 TEMP 同名直通的元数据发现/试跑/DDL 生成）
  */
 import request from '@/utils/request'
+import type { MessageResult } from './types'
 
 export interface ViewDef {
   id: number
@@ -54,37 +55,59 @@ export interface ViewUpdatePayload {
   remark?: string
 }
 
-export function listViews(status?: string) {
-  return request.get('/views', { params: status ? { status } : {} })
+/** 元数据发现响应：同名直通生成的字段映射（message 由后端 data 透传时才有值） */
+export interface DiscoverResult {
+  fields: FieldMap[]
+  mapped: number
+  message?: string
 }
 
-export function getView(id: number) {
-  return request.get(`/views/${id}`)
+/** 试跑响应：前 20 行样例 + 每列空值率（engine/sync_runner.test_view_preview） */
+export interface PreviewRunResult {
+  rows: Array<Record<string, unknown>>
+  total: number
+  columns: string[]
+  null_rate: Record<string, number>
+  elapsed_ms: number
 }
 
-export function updateView(id: number, data: ViewUpdatePayload) {
-  return request.put(`/views/${id}`, data)
+/** DDL 生成响应 */
+export interface DdlResult {
+  ddl: string
+  message?: string
+}
+
+export function listViews(status?: string): Promise<ViewDef[]> {
+  return request.get<ViewDef[]>('/views', { params: status ? { status } : {} })
+}
+
+export function getView(id: number): Promise<ViewDetail> {
+  return request.get<ViewDetail>(`/views/${id}`)
+}
+
+export function updateView(id: number, data: ViewUpdatePayload): Promise<MessageResult> {
+  return request.put<MessageResult>(`/views/${id}`, data)
 }
 
 /** TEMP：源库元数据发现 → 同名直通生成映射 */
-export function discoverFields(id: number) {
-  return request.post(`/views/${id}/discover`)
+export function discoverFields(id: number): Promise<DiscoverResult> {
+  return request.post<DiscoverResult>(`/views/${id}/discover`)
 }
 
-export function getViewFields(id: number) {
-  return request.get(`/views/${id}/fields`)
+export function getViewFields(id: number): Promise<FieldMap[]> {
+  return request.get<FieldMap[]>(`/views/${id}/fields`)
 }
 
-export function replaceViewFields(id: number, maps: FieldMap[]) {
-  return request.post(`/views/${id}/fields`, maps)
+export function replaceViewFields(id: number, maps: FieldMap[]): Promise<MessageResult> {
+  return request.post<MessageResult>(`/views/${id}/fields`, maps)
 }
 
 /** 试跑：拉取源前 N 行 + 空值率（只读不写） */
-export function previewRun(id: number, limit = 100) {
-  return request.post(`/views/${id}/preview-run`, null, { params: { limit } })
+export function previewRun(id: number, limit = 100): Promise<PreviewRunResult> {
+  return request.post<PreviewRunResult>(`/views/${id}/preview-run`, null, { params: { limit } })
 }
 
 /** TEMP：按字段映射生成 ods 建表 DDL 草稿 */
-export function generateDdl(id: number) {
-  return request.post(`/views/${id}/generate-ddl`)
+export function generateDdl(id: number): Promise<DdlResult> {
+  return request.post<DdlResult>(`/views/${id}/generate-ddl`)
 }

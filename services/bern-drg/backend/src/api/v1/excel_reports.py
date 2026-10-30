@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 
 from ...core.dependencies import CurrentUser, require_permission
-from ...core.exceptions import success
+from ...core.exceptions import ValidationError, success
 from ...services import excel_reports_service as svc
 
 router = APIRouter(prefix="/excel-reports", tags=["病案分析报表"])
@@ -71,5 +71,5 @@ async def export_report(
     try:
         return success(await svc.export_excel_report(report_type, month_key))
     except ValueError as e:
-        from ...core.exceptions import ParamError
-        raise ParamError(str(e))
+        # 非法 report_type 返回 422（此前引用不存在的 ParamError 触发 ImportError→500）
+        raise ValidationError(str(e)) from e

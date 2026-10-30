@@ -8,8 +8,10 @@ import logging
 from typing import Any
 
 from ..core.exceptions import ConflictError, NotFoundError
+from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..database import db
 from ..schemas.medadmin import ScheduleCreate, ScheduleQuery
+from ..sql import schedules as sql
 
 logger = logging.getLogger(__name__)
 
@@ -19,46 +21,16 @@ STATUS_MAP = {1: "正常", 2: "替班", 3: "请假"}
 
 async def list_schedules(req: ScheduleQuery, org_id: int | None = None) -> dict:
     """分页查询排班。"""
-    where = "WHERE s.is_deleted = 0"
-    args: list[Any] = []
-    idx = 1
-    if org_id is not None:
-        where += f" AND (s.org_id = ${idx} OR s.org_id IS NULL)"; args.append(org_id); idx += 1
-    if req.dept_id:
-        where += f" AND s.dept_id = ${idx}"; args.append(req.dept_id); idx += 1
-    if req.physician_id:
-        where += f" AND s.physician_id = ${idx}"; args.append(req.physician_id); idx += 1
-    if req.start_date:
-        where += f" AND s.schedule_date >= ${idx}"; args.append(req.start_date); idx += 1
-    if req.end_date:
-        where += f" AND s.schedule_date <= ${idx}"; args.append(req.end_date); idx += 1
-    if req.shift_type:
-        where += f" AND s.shift_type = ${idx}"; args.append(req.shift_type); idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, dept_id=req.dept_id,
+                                        physician_id=req.physician_id,
+                                        start_date=req.start_date, end_date=req.end_date,
+                                        shift_type=req.shift_type)
 
-    total = await db.fetchval(
-        f"""
-        SELECT COUNT(*) FROM t_admin_schedule s
-        LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
-        {where}
-        """,
-        *args,
-    )
-    # 分页参数：args 已占用 $1..${idx-1}，LIMIT 绑定 ${idx}=page_size，OFFSET 绑定 ${idx+1}=offset
+    total = await db.fetchval(sql.count_sql(where), *args)
+    # 分页参数：args 已占用 $1..$n，LIMIT 绑定 $n+1=page_size，OFFSET 绑定 $n+2=offset
     offset = (req.page - 1) * req.page_size
     rows = await db.fetch(
-        f"""
-        SELECT s.id, s.physician_id, s.dept_id, s.schedule_date, s.shift_type,
-               s.status, s.substitute_id, s.remark, s.created_at,
-               p.name AS physician_name, p.physician_code,
-               d.dept_name, p2.name AS substitute_name
-        FROM t_admin_schedule s
-        LEFT JOIN t_admin_physician p ON s.physician_id = p.id AND p.is_deleted = 0
-        LEFT JOIN `public`.`department` d ON s.dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN t_admin_physician p2 ON s.substitute_id = p2.id AND p2.is_deleted = 0
-        {where}
-        ORDER BY s.schedule_date DESC, s.shift_type
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql.list_sql(where, len(args) + 1, len(args) + 2),
         *args, req.page_size, offset,
     )
     items = [_format(r) for r in rows]
@@ -74,11 +46,9 @@ async def create_schedule(req: ScheduleCreate, user_id: int, org_id: int | None 
     """
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_schedule")
-        existing = await db.fetchrow(
-            """
-            SELECT id, is_deleted FROM t_admin_schedule
-            WHERE physician_id = $1 AND schedule_date = $2 AND shift_type = $3
-            """,
+        # P3-⑨ 同口径：事务内一律用事务连接 conn，避免嵌套 db.* 告警
+        existing = await conn.fetchrow(
+            sql.SCHEDULE_CONFLICT_GET,
             req.physician_id, req.schedule_date, req.shift_type,
         )
         if existing and not existing["is_deleted"]:
@@ -86,20 +56,12 @@ async def create_schedule(req: ScheduleCreate, user_id: int, org_id: int | None 
         if existing:  # 软删行占用唯一键：复活并覆写内容
             new_id = existing["id"]
             await conn.execute(
-                """
-                UPDATE t_admin_schedule SET is_deleted = 0, dept_id = $2, status = $3,
-                    substitute_id = $4, remark = $5, updated_by = $6, updated_at = NOW()
-                WHERE id = $1
-                """,
+                sql.SCHEDULE_REVIVE_UPDATE,
                 new_id, req.dept_id, req.status, req.substitute_id, req.remark, user_id,
             )
         else:
             new_id = await conn.insert(
-                """
-                INSERT INTO t_admin_schedule (physician_id, dept_id, schedule_date, shift_type, status,
-                    substitute_id, remark, created_by, org_id)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                """,
+                sql.SCHEDULE_INSERT,
                 req.physician_id, req.dept_id, req.schedule_date, req.shift_type,
                 req.status, req.substitute_id, req.remark, user_id, org_id,
             )
@@ -109,70 +71,73 @@ async def create_schedule(req: ScheduleCreate, user_id: int, org_id: int | None 
 
 async def update_schedule(schedule_id: int, req: ScheduleCreate, user_id: int,
                           org_id: int | None = None) -> dict:
-    """更新排班（同 key 冲突检测防 500；org_id 缺失行回填 ADMIN-017）。"""
+    """更新排班（同 key 冲突检测防 500；org_id 缺失行回填 ADMIN-017）。
+
+    P2-7：不再物理 DELETE 软删行——软删行挡唯一键时按 ADMIN-011 既有复活语义，
+    把新内容写进软删行并软删原目标行（数据与审计链保留）。
+    """
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_schedule")
-        conflict = await db.fetchrow(
-            """
-            SELECT id, is_deleted FROM t_admin_schedule
-            WHERE physician_id = $1 AND schedule_date = $2 AND shift_type = $3 AND id <> $4
-            """,
+        # P1-1D：目标行归属校验（不存在 404 / 跨机构 403）
+        target = await conn.fetchrow(sql.SCHEDULE_TARGET_GET, schedule_id)
+        ensure_accessible(target, "排班", org_id)
+        if target["is_deleted"]:
+            raise NotFoundError("排班不存在")
+        conflict = await conn.fetchrow(
+            sql.SCHEDULE_CONFLICT_OTHER_GET,
             req.physician_id, req.schedule_date, req.shift_type, schedule_id,
         )
+        result_id = schedule_id
         if conflict and not conflict["is_deleted"]:
             raise ConflictError("该医师当日此班次已有排班记录")
-        if conflict:  # 软删行挡唯一键：先物理降级复活策略不可行，改为先清空目标行后更新
-            await conn.execute("DELETE FROM t_admin_schedule WHERE id = $1", conflict["id"])
-        result = await conn.execute(
-            """
-            UPDATE t_admin_schedule SET physician_id = $2, dept_id = $3, schedule_date = $4,
-                shift_type = $5, status = $6, substitute_id = $7, remark = $8,
-                updated_by = $9, updated_at = NOW(),
-                org_id = COALESCE(org_id, $10)
-            WHERE id = $1 AND is_deleted = 0
-            """,
-            schedule_id, req.physician_id, req.dept_id, req.schedule_date, req.shift_type,
-            req.status, req.substitute_id, req.remark, user_id, org_id,
-        )
-    if result == "UPDATE 0":
-        raise NotFoundError("排班不存在")
-    return {"schedule_id": schedule_id}
+        if conflict:
+            # P2-7：软删行占用唯一键——复活该行承载新内容（org 归属校验后覆写），
+            # 原"物理 DELETE"改为软删原目标行，替代删除
+            ensure_accessible(conflict, "排班", org_id)
+            await conn.execute(
+                sql.SCHEDULE_CONFLICT_REVIVE_UPDATE,
+                conflict["id"], req.physician_id, req.dept_id, req.schedule_date,
+                req.shift_type, req.status, req.substitute_id, req.remark, user_id, org_id,
+            )
+            await conn.execute(
+                sql.SCHEDULE_SOFT_DELETE_PLAIN,
+                schedule_id, user_id,
+            )
+            result_id = conflict["id"]
+        else:
+            result = await conn.execute(
+                sql.SCHEDULE_UPDATE,
+                schedule_id, req.physician_id, req.dept_id, req.schedule_date, req.shift_type,
+                req.status, req.substitute_id, req.remark, user_id, org_id, org_id,
+            )
+            if result == "UPDATE 0":
+                row = await conn.fetchrow(sql.SCHEDULE_ORG_GET, schedule_id)
+                raise_on_zero_update(row, "排班", org_id)
+    logger.info("排班更新: id=%s date=%s shift=%s operator=%s",
+                result_id, req.schedule_date, req.shift_type, user_id)
+    return {"schedule_id": result_id}
 
 
-async def delete_schedule(schedule_id: int, user_id: int) -> None:
+async def delete_schedule(schedule_id: int, user_id: int, org_id: int | None = None) -> None:
     """删除排班（软删除）。"""
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_schedule")
-        result = await conn.execute(
-            "UPDATE t_admin_schedule SET is_deleted = 1 WHERE id = $1 AND is_deleted = 0",
-            schedule_id,
-        )
+        # P1-1D：归属校验（BOLA）
+        target = await conn.fetchrow(sql.SCHEDULE_EXIST_GET, schedule_id)
+        ensure_accessible(target, "排班", org_id)
+        result = await conn.execute(sql.SCHEDULE_SOFT_DELETE, schedule_id, org_id)
     if result == "UPDATE 0":
-        raise NotFoundError("排班不存在")
+        row = await db.fetchrow(sql.SCHEDULE_ORG_GET, schedule_id)
+        raise_on_zero_update(row, "排班", org_id)
 
 
 async def my_schedule(user_id: int) -> list[dict]:
     """我的排班：通过 sys_user.physician_id 找到医师，再查排班。"""
     # 注：t_admin_physician 表无 user_id 字段，关联关系存储在 sys_user.physician_id
-    physician_id = await db.fetchval(
-        "SELECT physician_id FROM `public`.`sys_user` WHERE id = $1 AND is_deleted = 0", user_id,
-    )
+    physician_id = await db.fetchval(sql.MY_PHYSICIAN_ID_GET, user_id)
     if not physician_id:
         return []
-    rows = await db.fetch(
-        """
-        SELECT s.id, s.physician_id, s.dept_id, s.schedule_date, s.shift_type,
-               s.status, s.substitute_id, s.remark,
-               d.dept_name, p2.name AS substitute_name
-        FROM t_admin_schedule s
-        LEFT JOIN `public`.`department` d ON s.dept_id = d.id
-        LEFT JOIN t_admin_physician p2 ON s.substitute_id = p2.id
-        WHERE s.physician_id = $1 AND s.is_deleted = 0
-            AND s.schedule_date >= CURRENT_DATE
-        ORDER BY s.schedule_date ASC, s.shift_type
-        """,
-        physician_id,
-    )
+    rows = await db.fetch(sql.MY_SCHEDULE_LIST, physician_id)
     return [_format(r) for r in rows]
 
 
