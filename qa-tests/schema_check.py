@@ -119,24 +119,13 @@ TRIGGER_ONLY_KNOWN = {
 # 规范 §2.1：SQL 语句只能存在于 backend/src/sql/ 模块（与 db/migration）。
 # services/api/engine/consume 四层的字符串字面量出现内联 SQL 即 ERROR——
 # 2026-10-31 合并曾把四服务已收敛的 SQL 静默回退进服务层（当时无门禁拦截），本规则防再发。
-# 白名单 {(服务, 仓库相对路径): (说明, 整改期限)}：administration 5 个 service 文件为
-# S7 未覆盖存量（e77f76d 前即内联），登记限期收敛，到期未改即 ERROR。
+# 白名单 {(服务, 仓库相对路径): (说明, 整改期限)}：登记存量例外，到期未改即 ERROR；
+# 2026-10-31 第二批收敛完成后清单为空——六服务服务层已零内联 SQL，新命中一律直接报错。
 INLINE_SQL_RE = re.compile(
     r"(?is)\b(select\s+[\w`*.]+\s+from\s|insert\s+into\s|update\s+\S+\s+set\s"
     r"|delete\s+from\s|replace\s+into\s|call\s+\w+\s*\()")
 INLINE_SQL_LAYERS = ("services", "api", "engine", "consume")
-INLINE_SQL_WHITELIST: dict[tuple[str, str], tuple[str, str]] = {
-    ("administration", "services/administration/backend/src/services/complaint_service.py"):
-        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
-    ("administration", "services/administration/backend/src/services/credential_service.py"):
-        ("S7 未覆盖存量（cred_sql 混用），待第二批收敛进 src/sql/", "2026-12-31"),
-    ("administration", "services/administration/backend/src/services/mdt_service.py"):
-        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
-    ("administration", "services/administration/backend/src/services/notice_service.py"):
-        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
-    ("administration", "services/administration/backend/src/services/physician_service.py"):
-        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
-}
+INLINE_SQL_WHITELIST: dict[tuple[str, str], tuple[str, str]] = {}
 
 # ---------------------------------------------------------------- 扫描引擎
 RE_WRITE_LINE = re.compile(

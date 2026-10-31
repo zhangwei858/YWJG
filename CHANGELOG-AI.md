@@ -8,6 +8,19 @@
 > - "未动声明"必填：明确写出本次**没有**触碰的范围，用于收尾自查是否越界
 > - 验证证据必须真实（命令 + 实际输出结论），禁止"应该没问题"式表述
 
+## 2026-10-31 14:20 | 重构 | admin 第二批 S7 收敛收官：5 文件 24 处内联 SQL 归位 + sql/ 死常量清理（门禁白名单清零）
+- 原因：administration 5 个 service 文件为 S7 未覆盖存量（schema_check 白名单登记、整改期限 2026-12-31），第二批收敛后六服务服务层零内联 SQL，白名单清零转纯 ERROR 门禁
+- 改动：
+  - 服务层 5 文件全部 SQL 字面量清零（仅剩 "UPDATE 0" 状态串比较与注释）：complaint_service 474→322、credential_service 518→343、mdt_service 257→222、notice_service 166→156、physician_service 708→610；函数签名/返回结构/ensure_accessible/raise_on_zero_update 守卫位置与顺序/异常/日志零变化
+  - sql/ 模块 5 个：complaints.py 新建（269 行，13 SQL 单元 + 4 builder）；credentials.py 83→358（19 常量 + 8 builder，消除 cred_sql 混用）；mdt.py 83→166、physicians.py 142→313（各 +3 builder）、notices.py 134→148
+  - 死常量清理（代理复核 + 本会话二次零引用验证）：sql/mdt.py MDT_COUNT_SELECT/MDT_FILTER_STATUS/DEPT/KEYWORD、sql/notices.py NOTICE_READ_INSERT_IGNORE（旧形态）、sql/physicians.py PHYSICIAN_FILTER_×4/PHYSICIAN_LIMIT；MDT_ORDER/MDT_LIMIT/PHYSICIAN_ORDER 有 builder 消费方保留
+  - qa-tests/schema_check.py：INLINE_SQL_WHITELIST 5 条失效登记清空（文件已零命中，残留登记会掩盖这 5 个文件的未来回归）
+- 验证：
+  - 机械等价性：120 场景 / 328 条 SQL 调用 / 2892 叶子节点全等（fake db 记录器双版快照，覆盖分页筛选/org 守卫/状态机/乐观锁三分支/AES 加解密与脱敏降级/Excel 导入/规则引擎）
+  - 门禁：schema_check ERROR=0 + S7-WHITELIST=0（白名单真空、六服务服务层真实零内联 SQL）；负向拦截能力维持（机制未动）
+  - 全量：compileall/pyflakes 0 告警；admin import 冒烟 ok；pytest 单测 250 + api 29/29；e2e 76/76；13/13 服务在线
+- 未动：complaint 列表 LIMIT/OFFSET 的 % 渲染形态（原样平移，与其他模块 $n 口径差异登记为风格债）；physician 导入"工号列空行静默跳过"既有行为；packages/、db/migration、其他服务、前端
+
 ## 2026-10-31 13:40 | 功能+修复 | quota records/export 回归修复：病案读模型 V13 物化（28.3s→6.34s）
 - 原因：瘦身穿端实测发现 quota records/export 全周期 28.3s（对 10-30 基线 7.0s 明显回归，贴近 axios 30s 超时）。根因：10-31 合并退役 t_drg_mr_flat 后 quota 病案明细/导出走 drg.medical_record_fact 实时投影视图，导出 63 批每批 ~0.31s 固定重算（深页/空页同耗，与 OFFSET 无关）
 - 改动：

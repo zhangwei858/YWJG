@@ -104,28 +104,18 @@ async def mark_read(notice_id: int, user_id: int) -> dict:
         # 注意：连接池启用 CLIENT.FOUND_ROWS（SHR-009），UPDATE 的 rowcount 是匹配行数，
         # 所以复活语句必须带 is_deleted=1 条件，不能靠"值是否变化"判重。
         revived = await conn.execute(
-            """
-            UPDATE t_admin_notice_read
-            SET is_deleted = 0, read_at = NOW(3)
-            WHERE notice_id = $1 AND user_id = $2 AND is_deleted = 1
-            """,
+            sql.NOTICE_READ_REVIVE,
             notice_id, user_id,
         )
         first_read = int(revived.split()[-1]) > 0
         if not first_read:
             inserted = await conn.execute(
-                """
-                INSERT IGNORE INTO t_admin_notice_read (notice_id, user_id, is_deleted, read_at)
-                VALUES ($1, $2, 0, NOW(3))
-                """,
+                sql.NOTICE_READ_INSERT,
                 notice_id, user_id,
             )
             first_read = int(inserted.split()[-1]) > 0
         if first_read:
-            await conn.execute(
-                "UPDATE t_admin_notice SET read_count = read_count + 1 WHERE id = $1",
-                notice_id,
-            )
+            await conn.execute(sql.NOTICE_READ_COUNT_INC, notice_id)
     return {"notice_id": notice_id, "read": True}
 
 

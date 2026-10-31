@@ -14,6 +14,7 @@ from ..core.exceptions import ConflictError, ValidationError
 from ..core.ownership import ensure_accessible, raise_on_zero_update
 from ..core.security import get_aes
 from ..database import db
+from ..sql import complaints as sql
 from src.schemas.complaint import ComplaintCreate, ComplaintTransfer as TransferReq, ComplaintUpdate, ComplaintQuery
 
 logger = logging.getLogger(__name__)
@@ -40,63 +41,6 @@ STATUS_TRANSITIONS: dict[int, set[int]] = {
     2: {3},
 }
 
-# =====================================================
-# SQL 常量（COMP-02：模块级常量集中定义）
-# =====================================================
-COMPLAINT_COUNT = """
-SELECT COUNT(*)
-FROM t_admin_complaint c
-WHERE c.is_deleted = 0%(where)s
-"""
-
-COMPLAINT_LIST = """
-SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
-       c.severity_level, c.status, c.dept_id, d.dept_name,
-       c.involved_physician_id, p.name AS physician_name,
-       c.handler_id, u.real_name AS handler_name, c.created_at
-FROM t_admin_complaint c
-LEFT JOIN `public`.`department` d ON d.id = c.dept_id
-LEFT JOIN t_admin_physician p ON p.id = c.involved_physician_id
-LEFT JOIN `public`.`sys_user` u ON u.id = c.handler_id
-WHERE c.is_deleted = 0%(where)s
-ORDER BY c.created_at DESC, c.id DESC
-LIMIT %(page_size)s OFFSET %(offset)s
-"""
-
-COMPLAINT_GET = """
-SELECT c.id, c.complaint_no, c.title, c.complainant_name, c.complaint_type,
-       c.severity_level, c.status, c.dept_id, d.dept_name,
-       c.involved_physician_id, p.name AS physician_name,
-       c.handler_id, u.real_name AS handler_name,
-       c.complainant_phone_encrypted, c.patient_id_card_encrypted,
-       c.description, c.result_summary, c.assigned_at, c.resolved_at,
-       cb.real_name AS created_by_name, ub.real_name AS updated_by_name,
-       c.created_at, c.updated_at
-FROM t_admin_complaint c
-LEFT JOIN `public`.`department` d ON d.id = c.dept_id
-LEFT JOIN t_admin_physician p ON p.id = c.involved_physician_id
-LEFT JOIN `public`.`sys_user` u ON u.id = c.handler_id
-LEFT JOIN `public`.`sys_user` cb ON cb.id = c.created_by
-LEFT JOIN `public`.`sys_user` ub ON ub.id = c.updated_by
-WHERE c.id = $1 AND c.is_deleted = 0
-"""
-
-COMPLAINT_TRANSFERS = """
-SELECT t.id, t.complaint_id,
-       t.from_dept_id, fd.dept_name AS from_dept_name,
-       t.to_dept_id, td.dept_name AS to_dept_name,
-       t.to_handler_id, th.real_name AS to_handler_name,
-       t.reason, t.transferred_by, tb.real_name AS transferred_by_name,
-       t.transferred_at
-FROM t_admin_complaint_xfer t
-LEFT JOIN `public`.`department` fd ON fd.id = t.from_dept_id
-LEFT JOIN `public`.`department` td ON td.id = t.to_dept_id
-LEFT JOIN `public`.`sys_user` th ON th.id = t.to_handler_id
-LEFT JOIN `public`.`sys_user` tb ON tb.id = t.transferred_by
-WHERE t.complaint_id = $1 AND t.is_deleted = 0
-ORDER BY t.transferred_at DESC, t.id DESC
-"""
-
 
 async def _gen_complaint_no() -> str:
     """生成投诉编号：CPL+YYYYMMDD+4位流水（原子序列，防并发撞号 P1-6）。
@@ -106,9 +50,7 @@ async def _gen_complaint_no() -> str:
     """
     today = _dt.now().strftime("%Y%m%d")
     try:
-        seq = await db.fetchval(
-            "SELECT `public`.`fn_nextval`('admin.seq_complaint_no')"
-        )
+        seq = await db.fetchval(sql.COMPLAINT_GENERATE_NO)
     except Exception:
         logger.exception("投诉编号序列生成失败，退化为时间戳编号")
         return f"CPL{today}{_dt.now().strftime('%H%M%S%f')[:10]}"
@@ -127,14 +69,7 @@ async def create_complaint(req: ComplaintCreate, user_id: int,
         await db.set_user_context(conn, user_id, None, "t_admin_complaint")
         try:
             new_id = await conn.insert(
-                """
-                INSERT INTO t_admin_complaint (
-                    complaint_no, title, complainant_name, complainant_phone_encrypted,
-                    patient_id_card_encrypted, complaint_type,
-                    dept_id, involved_physician_id, severity_level,
-                    description, status, org_id, created_by
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, $11, $12)
-                """,
+                sql.COMPLAINT_INSERT,
                 complaint_no,
                 req.title,
                 req.complainant_name,
@@ -165,39 +100,13 @@ async def create_complaint(req: ComplaintCreate, user_id: int,
 
 async def list_complaints(req: ComplaintQuery, org_id: int | None = None) -> dict:
     """分页查询投诉列表。"""
-    conditions: list[str] = []
-    args: list[Any] = []
-    idx = 1
-
-    # 机构隔离（口径对齐 V4/V6 已修复模块：org_id = $n OR org_id IS NULL）
-    if org_id is not None:
-        conditions.append(f"(c.org_id = ${idx} OR c.org_id IS NULL)")
-        args.append(org_id)
-        idx += 1
-    if req.status is not None:
-        conditions.append(f"c.status = ${idx}")
-        args.append(req.status)
-        idx += 1
-    if req.complaint_type:
-        conditions.append(f"c.complaint_type = ${idx}")
-        args.append(req.complaint_type)
-        idx += 1
-    if req.dept_id is not None:
-        conditions.append(f"c.dept_id = ${idx}")
-        args.append(req.dept_id)
-        idx += 1
-
-    where_sql = (" AND " + " AND ".join(conditions)) if conditions else ""
-    count_sql = COMPLAINT_COUNT % {"where": where_sql}
-    total = await db.fetchval(count_sql, *args)
+    where_sql, args = sql.build_list_filter(org_id=org_id, status=req.status,
+                                            complaint_type=req.complaint_type,
+                                            dept_id=req.dept_id)
+    total = await db.fetchval(sql.count_sql(where_sql), *args)
 
     offset = (req.page - 1) * req.page_size
-    list_sql = COMPLAINT_LIST % {
-        "where": where_sql,
-        "page_size": req.page_size,
-        "offset": offset,
-    }
-    rows = await db.fetch(list_sql, *args)
+    rows = await db.fetch(sql.list_sql(where_sql, req.page_size, offset), *args)
 
     items = [_format_brief(r) for r in rows]
     return {
@@ -212,10 +121,10 @@ async def list_complaints(req: ComplaintQuery, org_id: int | None = None) -> dic
 async def get_complaint(complaint_id: int, org_id: int | None = None) -> dict:
     """获取投诉详情（含转办记录）。"""
     # COMPLAINT_GET 为 c.*，迁移 V7 后含 org_id 列
-    row = await db.fetchrow(COMPLAINT_GET, complaint_id)
+    row = await db.fetchrow(sql.COMPLAINT_GET, complaint_id)
     # P1-1D：按 ID 详情归属校验（不存在 404 / 跨机构 403）
     ensure_accessible(row, "投诉", org_id)
-    transfers = await db.fetch(COMPLAINT_TRANSFERS, complaint_id)
+    transfers = await db.fetch(sql.COMPLAINT_TRANSFERS, complaint_id)
     result = _format_detail(row)
     result["transfers"] = [_format_transfer(t) for t in transfers]
     return result
@@ -244,10 +153,7 @@ def _masked_sensitive(row: Any) -> dict:
 async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int,
                            org_id: int | None = None) -> dict:
     """更新投诉信息。"""
-    existing = await db.fetchrow(
-        "SELECT id, status, org_id FROM t_admin_complaint WHERE id = $1 AND is_deleted = 0",
-        complaint_id,
-    )
+    existing = await db.fetchrow(sql.COMPLAINT_GET_STATUS, complaint_id)
     # P1-1D：归属校验（不存在 404 / 跨机构 403）
     ensure_accessible(existing, "投诉", org_id)
 
@@ -260,63 +166,27 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
                 f"{STATUS_MAP.get(req.status, req.status)}"
             )
 
-    set_clauses: list[str] = ["updated_by = $1", "updated_at = NOW()"]
-    params: list[Any] = [user_id]
-    param_idx = 2
-    status_set = False  # P1-3：status 列只允许出现一次，否则 MySQL 1110 → 500
-
-    if req.title is not None:
-        set_clauses.append(f"title = ${param_idx}")
-        params.append(req.title)
-        param_idx += 1
-    if req.description is not None:
-        set_clauses.append(f"description = ${param_idx}")
-        params.append(req.description)
-        param_idx += 1
-    if req.status is not None:
-        set_clauses.append(f"status = ${param_idx}")
-        params.append(req.status)
-        param_idx += 1
-        status_set = True
-        # 结案/归档时自动记录时间
-        if req.status in (2, 3):
-            set_clauses.append("resolved_at = NOW()")
-    if req.severity_level is not None:
-        set_clauses.append(f"severity_level = ${param_idx}")
-        params.append(req.severity_level)
-        param_idx += 1
-    if req.handler_id is not None:
-        set_clauses.append(f"handler_id = ${param_idx}")
-        params.append(req.handler_id)
-        param_idx += 1
-        # 指派处理人 → 待登记转处理中；P1-3：仅当本次未显式设置 status 时追加
-        if existing["status"] == 0 and not status_set:
-            set_clauses.append("status = 1")
-            set_clauses.append("assigned_at = NOW()")
-    # P2-5：敏感字段更新走加密列
-    if req.complainant_phone is not None:
-        set_clauses.append(f"complainant_phone_encrypted = ${param_idx}")
-        params.append(get_aes().encrypt(req.complainant_phone))
-        param_idx += 1
-    if req.patient_id_card is not None:
-        set_clauses.append(f"patient_id_card_encrypted = ${param_idx}")
-        params.append(get_aes().encrypt(req.patient_id_card))
-        param_idx += 1
-
+    status_set = req.status is not None  # P1-3：status 列只允许出现一次，否则 MySQL 1110 → 500
+    update_sql, params = sql.build_update(
+        user_id=user_id,
+        title=req.title,
+        description=req.description,
+        status=req.status,
+        mark_resolved=req.status in (2, 3),
+        severity_level=req.severity_level,
+        handler_id=req.handler_id,
+        auto_assign=req.handler_id is not None and existing["status"] == 0 and not status_set,
+        complainant_phone_encrypted=(get_aes().encrypt(req.complainant_phone)
+                                     if req.complainant_phone is not None else None),
+        patient_id_card_encrypted=(get_aes().encrypt(req.patient_id_card)
+                                   if req.patient_id_card is not None else None),
+    )
     params.append(complaint_id)
-    org_idx = param_idx + 1
     params.append(org_id)
     # P1-1D：org 归属守卫；P1-5 同口径：0 行 → 重查行区分 404/403/409
-    result = await db.execute(
-        f"UPDATE t_admin_complaint SET {', '.join(set_clauses)} "
-        f"WHERE id = ${param_idx} AND is_deleted = 0 "
-        f"AND (org_id = ${org_idx} OR org_id IS NULL)",
-        *params,
-    )
+    result = await db.execute(update_sql, *params)
     if result == "UPDATE 0":
-        row = await db.fetchrow(
-            "SELECT org_id, status FROM t_admin_complaint WHERE id = $1", complaint_id,
-        )
+        row = await db.fetchrow(sql.COMPLAINT_GET_ORG_STATUS, complaint_id)
         raise_on_zero_update(row, "投诉", org_id)
     logger.info("更新投诉: id=%s operator=%s", complaint_id, user_id)
     if req.status is not None:
@@ -335,10 +205,7 @@ async def update_complaint(complaint_id: int, req: ComplaintUpdate, user_id: int
 async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int,
                              org_id: int | None = None) -> dict:
     """转办投诉。"""
-    existing = await db.fetchrow(
-        "SELECT id, status, dept_id, org_id FROM t_admin_complaint WHERE id = $1 AND is_deleted = 0",
-        complaint_id,
-    )
+    existing = await db.fetchrow(sql.COMPLAINT_GET_TRANSFER_BASE, complaint_id)
     # P1-1D：归属校验（不存在 404 / 跨机构 403）
     ensure_accessible(existing, "投诉", org_id)
     if existing["status"] not in (0, 1):
@@ -348,12 +215,7 @@ async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int,
     async with db.transaction() as conn:
         await db.set_user_context(conn, user_id, None, "t_admin_complaint")
         new_id = await conn.insert(
-            """
-            INSERT INTO t_admin_complaint_xfer (
-                complaint_id, from_dept_id, to_dept_id, to_handler_id,
-                reason, transferred_by, created_by
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-            """,
+            sql.XFER_INSERT,
             complaint_id,
             from_dept_id,
             req.to_dept_id,
@@ -366,30 +228,16 @@ async def transfer_complaint(complaint_id: int, req: TransferReq, user_id: int,
         # 待登记(0)转办后视为派单 → 处理中(1)。与 update_complaint 指派处理人的规则保持一致。
         if req.to_handler_id is not None and existing["status"] == 0:
             await conn.execute(
-                """
-                UPDATE t_admin_complaint
-                SET dept_id = $2, handler_id = $3, status = 1,
-                    assigned_at = COALESCE(assigned_at, NOW()),
-                    updated_by = $4, updated_at = NOW()
-                WHERE id = $1 AND is_deleted = 0
-                """,
+                sql.XFER_APPLY_WITH_HANDLER,
                 complaint_id, req.to_dept_id, req.to_handler_id, user_id,
             )
         else:
             await conn.execute(
-                """
-                UPDATE t_admin_complaint
-                SET dept_id = $2,
-                    handler_id = COALESCE($3, handler_id),
-                    updated_by = $4, updated_at = NOW()
-                WHERE id = $1 AND is_deleted = 0
-                """,
+                sql.XFER_APPLY_KEEP_HANDLER,
                 complaint_id, req.to_dept_id, req.to_handler_id, user_id,
             )
         # transferred_at 由库侧默认值生成，需在事务内回读
-        row = await conn.fetchrow(
-            "SELECT id, transferred_at FROM t_admin_complaint_xfer WHERE id = $1", new_id
-        )
+        row = await conn.fetchrow(sql.XFER_GET_BY_ID, new_id)
     logger.info(
         "转办投诉: id=%s from_dept=%s to_dept=%s operator=%s",
         complaint_id, from_dept_id, req.to_dept_id, user_id,

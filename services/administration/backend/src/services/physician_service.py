@@ -55,10 +55,7 @@ def _sanitize_excel_cell(value: Any) -> Any:
 async def _ensure_physician_accessible(physician_id: int, org_id: int | None,
                                        entity: str = "医师") -> None:
     """按 ID 访问医师前置校验：不存在 → 404，跨机构 → 403（P1-1D）。"""
-    row = await db.fetchrow(
-        "SELECT id, org_id FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
-        physician_id,
-    )
+    row = await db.fetchrow(sql.PHYSICIAN_GET_ACCESS, physician_id)
     ensure_accessible(row, entity, org_id)
 
 
@@ -67,46 +64,17 @@ async def _ensure_physician_accessible(physician_id: int, org_id: int | None,
 # =====================================================
 async def list_physicians(q: PhysicianListQuery, org_id: int | None = None) -> dict:
     """分页查询医师列表。"""
-    where = ""
-    args: list[Any] = []
-    idx = 1
-
-    # 机构隔离
-    if org_id is not None:
-        where += f" AND (p.org_id = ${idx} OR p.org_id IS NULL) "
-        args.append(org_id)
-        idx += 1
-
-    if q.keyword:
-        # 注意：三个 LIKE 共用同一个参数（同名占位）
-        where += f" AND (name LIKE ${idx} OR physician_code LIKE ${idx} OR practitioner_no LIKE ${idx}) "
-        args.append(f"%{q.keyword}%")
-        idx += 1
-
-    if q.dept_id is not None:
-        where += f" AND dept_id = ${idx} "
-        args.append(q.dept_id)
-        idx += 1
-    if q.title_code:
-        where += f" AND title_code = ${idx} "
-        args.append(q.title_code)
-        idx += 1
-    if q.status is not None:
-        where += f" AND p.status = ${idx} "
-        args.append(q.status)
-        idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, keyword=q.keyword,
+                                        dept_id=q.dept_id, title_code=q.title_code,
+                                        status=q.status)
 
     total = await db.fetchval(sql.PHYSICIAN_COUNT_SELECT + where, *args)
 
     offset = (q.page - 1) * q.page_size
-    list_sql = (
-        sql.PHYSICIAN_LIST_SELECT
-        + where
-        + sql.PHYSICIAN_ORDER
-        + f" LIMIT ${idx} OFFSET ${idx + 1}"
+    rows = await db.fetch(
+        sql.list_sql(where, len(args) + 1, len(args) + 2),
+        *args, q.page_size, offset,
     )
-    args.extend([q.page_size, offset])
-    rows = await db.fetch(list_sql, *args)
 
     items = [_row_to_physician_out(r) for r in rows]
     return {
@@ -187,15 +155,7 @@ async def get_physician_detail(physician_id: int, org_id: int | None = None) -> 
     ]
 
     # 今年职称变更次数（ADMIN-022：此前硬编码 0；口径与列表 SQL 一致）
-    title_change_count = await db.fetchval(
-        """
-        SELECT COUNT(*) FROM t_admin_phys_title_log
-        WHERE physician_id = $1
-          AND YEAR(created_at) = YEAR(CURRENT_DATE)
-          AND is_deleted = 0
-        """,
-        physician_id,
-    )
+    title_change_count = await db.fetchval(sql.TITLE_LOG_COUNT_YEAR, physician_id)
 
     return PhysicianDetail(
         id=row["id"],
@@ -243,9 +203,7 @@ async def create_physician(req: PhysicianCreate, operator_id: int, org_id: int |
         code = await db.fetchval(sql.PHYSICIAN_GENERATE_CODE)
 
     # 科室存在性
-    dept_exists = await db.fetchval(
-        "SELECT id FROM `public`.`department` WHERE id = $1 AND is_deleted = 0", req.dept_id
-    )
+    dept_exists = await db.fetchval(sql.DEPARTMENT_EXISTS, req.dept_id)
     if not dept_exists:
         raise ValidationError("科室不存在")
 
@@ -313,54 +271,32 @@ async def update_physician(
     # P1-1D：归属校验（不存在 404 / 跨机构 403）
     await _ensure_physician_accessible(physician_id, org_id)
 
-    fields: list[str] = []
-    args: list[Any] = []
-    idx = 1
     aes = get_aes()
+    built = sql.build_update(
+        operator_id=operator_id,
+        name=req.name,
+        gender=req.gender,
+        birth_date=req.birth_date,
+        dept_id=req.dept_id,
+        title_code=req.title_code,
+        title_name=req.title_name,
+        practice_category=req.practice_category,
+        practice_scope=req.practice_scope,
+        practice_location=req.practice_location,
+        photo_url=req.photo_url,
+        hire_date=req.hire_date,
+        phone_encrypted=aes.encrypt(req.phone) if req.phone is not None else None,
+        id_card_encrypted=aes.encrypt(req.id_card) if req.id_card is not None else None,
+    )
 
-    field_map = {
-        "name": req.name,
-        "gender": req.gender,
-        "birth_date": req.birth_date,
-        "dept_id": req.dept_id,
-        "title_code": req.title_code,
-        "title_name": req.title_name,
-        "practice_category": req.practice_category,
-        "practice_scope": req.practice_scope,
-        "practice_location": req.practice_location,
-        "photo_url": req.photo_url,
-        "hire_date": req.hire_date,
-    }
-    for fname, val in field_map.items():
-        if val is not None:
-            fields.append(f"{fname} = ${idx}")
-            args.append(val)
-            idx += 1
-    if req.phone is not None:
-        fields.append(f"phone_encrypted = ${idx}")
-        args.append(aes.encrypt(req.phone))
-        idx += 1
-    if req.id_card is not None:
-        fields.append(f"id_card_encrypted = ${idx}")
-        args.append(aes.encrypt(req.id_card))
-        idx += 1
-
-    if fields:
-        args.extend([operator_id, physician_id])
-        # P1-1D：UPDATE 追加 org 归属守卫（authoritative，防 SELECT/UPDATE 间隙越权）
-        sql_text = (
-            f"UPDATE t_admin_physician SET {', '.join(fields)}, updated_at = NOW(), "
-            f"updated_by = ${idx} WHERE id = ${idx + 1} AND is_deleted = 0 "
-            f"AND (org_id = ${idx + 2} OR org_id IS NULL)"
-        )
-        args.append(org_id)
+    if built is not None:
+        sql_text, args = built
+        args.extend([physician_id, org_id])
         async with db.transaction() as conn:
             await db.set_user_context(conn, operator_id, None, "t_admin_physician")
             result = await conn.execute(sql_text, *args)
         if result == "UPDATE 0":
-            row = await db.fetchrow(
-                "SELECT org_id FROM t_admin_physician WHERE id = $1", physician_id,
-            )
+            row = await db.fetchrow(sql.PHYSICIAN_GET_ORG, physician_id)
             raise_on_zero_update(row, "医师", org_id)
 
     return await get_physician_detail(physician_id, org_id)
@@ -375,10 +311,7 @@ async def change_physician_status(
 ) -> None:
     # 状态机校验（ADMIN-012）：此前唯一禁转（离职→在职）在存储过程内 SIGNAL 穿透成 500；
     # 先在服务层给出 422 业务提示，再调用函数执行落库。
-    row = await db.fetchrow(
-        "SELECT id, org_id, status FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
-        physician_id,
-    )
+    row = await db.fetchrow(sql.PHYSICIAN_GET_ORG_STATUS, physician_id)
     # P1-1D：归属校验（BOLA）。注：状态落库走 fn_change_physician_status 函数（V2 基线锁定），
     # 无法在函数内追加 org 守卫，以服务层前置校验为准。
     ensure_accessible(row, "医师", org_id)
@@ -422,9 +355,7 @@ async def delete_physician(physician_id: int, operator_id: int,
         sql.PHYSICIAN_SOFT_DELETE, physician_id, operator_id, org_id
     )
     if result == "UPDATE 0":
-        row = await db.fetchrow(
-            "SELECT org_id FROM t_admin_physician WHERE id = $1", physician_id,
-        )
+        row = await db.fetchrow(sql.PHYSICIAN_GET_ORG, physician_id)
         raise_on_zero_update(row, "医师", org_id)
 
 
@@ -437,10 +368,7 @@ async def create_title_change(
 ) -> int:
     """提交职称变更申请（status=0 待审核）。"""
     # 查询医师是否存在及当前职称（P1-1D：归属校验）
-    row = await db.fetchrow(
-        "SELECT id, org_id, title_code, title_name FROM t_admin_physician WHERE id = $1 AND is_deleted = 0",
-        physician_id,
-    )
+    row = await db.fetchrow(sql.PHYSICIAN_GET_TITLE, physician_id)
     ensure_accessible(row, "医师", org_id)
 
     async with db.transaction() as conn:
@@ -530,29 +458,9 @@ EXCEL_HEADERS = [
 
 async def export_physicians(q: PhysicianListQuery, org_id: int | None = None) -> bytes:
     """导出当前筛选结果到 Excel。"""
-    where = ""
-    args: list[Any] = []
-    idx = 1
-    if org_id is not None:
-        where += f" AND (p.org_id = ${idx} OR p.org_id IS NULL) "
-        args.append(org_id)
-        idx += 1
-    if q.keyword:
-        where += f" AND (name LIKE ${idx} OR physician_code LIKE ${idx} OR practitioner_no LIKE ${idx}) "
-        args.append(f"%{q.keyword}%")
-        idx += 1
-    if q.dept_id is not None:
-        where += f" AND dept_id = ${idx} "
-        args.append(q.dept_id)
-        idx += 1
-    if q.title_code:
-        where += f" AND title_code = ${idx} "
-        args.append(q.title_code)
-        idx += 1
-    if q.status is not None:
-        where += f" AND p.status = ${idx} "
-        args.append(q.status)
-        idx += 1
+    where, args = sql.build_list_filter(org_id=org_id, keyword=q.keyword,
+                                        dept_id=q.dept_id, title_code=q.title_code,
+                                        status=q.status)
 
     rows = await db.fetch(sql.PHYSICIAN_EXPORT_SELECT + where + sql.PHYSICIAN_EXPORT_LIMIT, *args)
 
@@ -647,13 +555,7 @@ async def import_physicians(
             for v in valid_rows:
                 try:
                     await conn.execute(
-                        """
-                        INSERT INTO t_admin_physician (
-                            physician_code, practitioner_no, name, gender, birth_date,
-                            dept_id, title_code, title_name, practice_scope,
-                            status, hire_date, created_by, updated_by, org_id
-                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-                        """,
+                        sql.PHYSICIAN_IMPORT_INSERT,
                         v["code"], v["practitioner_no"], v["name"], v["gender"],
                         v["birth_date"], v["dept_id"], v["title_code"], v["title_name"],
                         v["practice_scope"], 1, v["hire_date"],

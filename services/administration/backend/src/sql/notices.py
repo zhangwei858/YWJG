@@ -39,8 +39,19 @@ NOTICE_STATUS_GET = "SELECT id, status FROM t_admin_notice WHERE id = $1 AND is_
 # =====================================================
 # 已阅追踪
 # =====================================================
-# P1-2：INSERT IGNORE 命中行数才 +1，UNIQUE 约束保证幂等
-NOTICE_READ_INSERT_IGNORE = "INSERT IGNORE INTO t_admin_notice_read (notice_id, user_id) VALUES ($1, $2)"
+# 已阅记录（ADMIN-023）：软删行先复活并刷新 read_at；不存在再走完整 INSERT IGNORE。
+# 复活语句必须带 is_deleted=1 条件（连接池启用 CLIENT.FOUND_ROWS（SHR-009），
+# UPDATE 的 rowcount 是匹配行数，不能靠"值是否变化"判重）。
+NOTICE_READ_REVIVE = """
+            UPDATE t_admin_notice_read
+            SET is_deleted = 0, read_at = NOW(3)
+            WHERE notice_id = $1 AND user_id = $2 AND is_deleted = 1
+            """
+
+NOTICE_READ_INSERT = """
+                INSERT IGNORE INTO t_admin_notice_read (notice_id, user_id, is_deleted, read_at)
+                VALUES ($1, $2, 0, NOW(3))
+                """
 
 NOTICE_READ_COUNT_INC = "UPDATE t_admin_notice SET read_count = read_count + 1 WHERE id = $1"
 
