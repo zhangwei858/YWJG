@@ -30,11 +30,3 @@ class AssessmentQuery(BaseModel):
     page_size: int = Field(10, ge=1, le=500)
     physician_id: Optional[int] = None
     assessment_type: Optional[str] = None
-
-
-class AssessmentSummary(BaseModel):
-    """医师考核汇总（按周期聚合）。"""
-    physician_id: int
-    assessment_type: str
-    avg_overall_score: Optional[float] = None
-    total_records: int = 0

@@ -79,19 +79,6 @@ async def get_by_physician(physician_id: int) -> list[dict]:
     return [_format(r) for r in rows]
 
 
-async def get_summary(physician_id: int, assessment_type: str) -> dict | None:
-    """获取某医师某类考核汇总。"""
-    row = await db.fetchrow(sql_assessments.ASSESSMENT_SUMMARY, physician_id, assessment_type)
-    if not row:
-        return None
-    return {
-        "physician_id": row["physician_id"],
-        "assessment_type": row["assessment_type"],
-        "avg_overall_score": float(row["avg_overall_score"]) if row["avg_overall_score"] else None,
-        "total_records": int(row["total_records"]),
-    }
-
-
 def _format(r) -> dict:
     return {
         "id": r["id"],

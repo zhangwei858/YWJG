@@ -1,7 +1,7 @@
 """委员会管理 Pydantic 模型。"""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
@@ -16,14 +16,6 @@ class CommitteeCreate(BaseModel):
     chair_id: Optional[int] = Field(None, description="主任委员（医师）ID")
     meeting_cycle: str = Field("quarterly", max_length=32, description="monthly/quarterly/annual")
     quorum_count: int = Field(3, ge=1, description="法定人数")
-
-
-class CommitteeUpdate(BaseModel):
-    """更新委员会。"""
-    committee_name: Optional[str] = Field(None, max_length=128)
-    status: Optional[int] = Field(None, ge=0, le=1)
-    chair_id: Optional[int] = None
-    members: Optional[list[dict[str, Any]]] = None
 
 
 class CommitteeQuery(BaseModel):

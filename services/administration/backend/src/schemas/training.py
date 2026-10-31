@@ -4,8 +4,8 @@
 """
 from __future__ import annotations
 
-from datetime import date, datetime
-from typing import Any, Optional
+from datetime import date
+from typing import Optional
 
 from pydantic import BaseModel, Field
 
@@ -85,30 +85,11 @@ class QuestionUpdate(BaseModel):
 
 
 # =====================================================
-# 考试报名
-# =====================================================
-class EnrollmentCreate(BaseModel):
-    """报名考试。"""
-    course_id: int = Field(..., description="课程ID")
-    physician_id: int = Field(..., description="医师ID")
-
-
-# =====================================================
 # 考试成绩
 # =====================================================
 class ExamSubmit(BaseModel):
     """提交答卷。"""
     answers: dict[str, str] = Field(..., description="答案字典 {question_id: answer}")
-
-
-class ExamResult(BaseModel):
-    """考试结果。"""
-    exam_id: int
-    score: int
-    passed: bool
-    total_questions: int
-    correct_count: int
-    submit_time: datetime
 
 
 # =====================================================

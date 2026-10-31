@@ -43,19 +43,6 @@ WHERE a.physician_id = $1 AND a.is_deleted = 0
 ORDER BY a.created_at DESC
 """
 
-ASSESSMENT_SUMMARY = """
-SELECT
-    physician_id,
-    assessment_type,
-    AVG(overall_score) AS avg_overall_score,
-    COUNT(*) AS total_records
-FROM t_admin_phys_assess
-WHERE is_deleted = 0
-  AND physician_id = $1
-  AND assessment_type = $2
-GROUP BY physician_id, assessment_type
-"""
-
 # =====================================================
 # 写入
 # =====================================================

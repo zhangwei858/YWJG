@@ -14,7 +14,7 @@ from ywjg_common.audit_context import (
 )
 
 from ..config import get_settings
-from ..core.exceptions import AuthError, ValidationError
+from ..core.exceptions import AuthError
 from ..core.security import (
     burn_password_verify,
     create_access_token,
@@ -24,7 +24,8 @@ from ..core.security import (
 )
 from ..database import db
 from ..redis_client import redis_client
-from ..schemas.login import LoginRequest, UserInfo
+from ..schemas.login import LoginRequest
+from ..sql import auth as auth_sql
 from .user_service import build_user_info
 import time
 
@@ -111,13 +112,7 @@ async def _audit_login(success: bool, user_id: Optional[int], username: str,
     try:
         ctx = current_request_context()
         await db.execute(
-            """
-            INSERT INTO audit_log
-                (user_id, user_name, user_role, module, action, target_type, target_id,
-                 target_name, error_msg, request_url, request_method, request_ip,
-                 user_agent, result, created_at, is_deleted)
-            VALUES (COALESCE($1, 0), $2, $3, 'auth', $4, 'sys_user', $5, NULL, $6, $7, $8, $9, $10, $11, NOW(3), 0)
-            """,
+            auth_sql.AUDIT_LOGIN_INSERT,
             user_id,
             username,
             role_code,
@@ -144,21 +139,7 @@ async def login(req: LoginRequest) -> dict:
     await _ip_fail_window_check(login_ip)
 
     # 1. 查询用户
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.password_hash, u.real_name, u.status, u.is_deleted,
-               u.login_fail_count, u.locked_until, u.last_login_at, u.password_expired_at,
-               u.dept_id, u.org_id, r.role_code, r.role_name,
-               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
-        LEFT JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
-        WHERE u.username = $1
-        GROUP BY u.id, r.id
-        """,
-        req.username,
-    )
+    row = await db.fetchrow(auth_sql.LOGIN_USER_BY_USERNAME, req.username)
 
     # 2. 用户不存在/已删除：统一返回"用户名或密码错误"（避免账户枚举）。
     #    UACA-022：该分支必须先烧一次同成本 bcrypt 再返回，否则 ~1.4ms vs ~385ms
@@ -176,19 +157,10 @@ async def login(req: LoginRequest) -> dict:
     if not verify_password(req.password, row["password_hash"]):
         settings_ = settings
         await db.execute(
-            f"""
-            UPDATE sys_user
-            SET login_fail_count = @uaca_new_fail := login_fail_count + 1,
-                locked_until = IF(@uaca_new_fail >= {settings_.login_max_fail},
-                                  DATE_ADD(NOW(), INTERVAL {settings_.login_lock_minutes} MINUTE),
-                                  locked_until)
-            WHERE id = $1
-            """,
+            auth_sql.login_fail_bump_sql(settings_.login_max_fail, settings_.login_lock_minutes),
             row["id"],
         )
-        state = await db.fetchrow(
-            "SELECT login_fail_count, locked_until FROM sys_user WHERE id = $1", row["id"]
-        )
+        state = await db.fetchrow(auth_sql.LOGIN_FAIL_STATE, row["id"])
         fail_now = int(state["login_fail_count"] or 0)
         await _ip_fail_record(login_ip)
         await _audit_login(False, row["id"], row["username"], row["role_code"],
@@ -219,14 +191,7 @@ async def login(req: LoginRequest) -> dict:
         # 登录请求尚无 Bearer token，中间件取不到角色 → 用 DB 查出的 role_code 覆盖
         await db.set_user_context(conn, row["id"], row["username"], "auth",
                                   role=row["role_code"])
-        await conn.execute(
-            """
-            UPDATE sys_user
-            SET login_fail_count = 0, locked_until = NULL, last_login_at = NOW()
-            WHERE id = $1
-            """,
-            row["id"],
-        )
+        await conn.execute(auth_sql.LOGIN_SUCCESS_RESET, row["id"])
 
     # 6. 生成双令牌（携带 org_id 与令牌世代 epoch，UACA-006 吊销链）
     epoch = await _current_epoch(row["id"])
@@ -252,10 +217,7 @@ async def login(req: LoginRequest) -> dict:
     user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构名称
     if row.get("org_id"):
-        org_row = await db.fetchrow(
-            "SELECT org_name, org_level, org_type, bed_count, logo_url FROM institution WHERE id = $1 AND is_deleted = 0",
-            row["org_id"],
-        )
+        org_row = await db.fetchrow(auth_sql.ORG_INFO_BY_ID, row["org_id"])
         if org_row:
             user_info.org_id = row["org_id"]
             user_info.org_name = org_row["org_name"]
@@ -286,7 +248,7 @@ async def refresh(refresh_token: str) -> dict:
     """刷新令牌：轮换 Refresh Token（旧 token 立即作废，防重放）并签发新 Access Token。"""
     try:
         payload = decode_token(refresh_token)
-    except Exception as e:
+    except Exception:
         raise AuthError("刷新令牌无效或已过期")
 
     if payload.get("type") != "refresh":
@@ -308,15 +270,7 @@ async def refresh(refresh_token: str) -> dict:
     # 重新签发 access token
     # CM-027：角色 LEFT JOIN 带 r.is_deleted = 0（与 login `:54`、共享 guard `:138` 同口径），
     # 角色被软删后在刷新时干净拒绝，而不是签出"看似正常"的 token 让后续请求 401
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.status, u.org_id, r.role_code
-        FROM sys_user u
-        LEFT JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0
-        """,
-        int(payload["sub"]),
-    )
+    row = await db.fetchrow(auth_sql.REFRESH_USER_BY_ID, int(payload["sub"]))
     if row is None:
         raise AuthError("用户不存在")
     if row["role_code"] is None:
@@ -368,33 +322,14 @@ async def logout(refresh_token: Optional[str], access_jti: Optional[str] = None)
 
 async def get_current_user_info(user_id: int) -> dict:
     """获取当前用户完整信息。"""
-    row = await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.real_name, u.status, u.is_deleted,
-               u.dept_id, u.org_id, u.last_login_at, u.password_expired_at,
-               r.role_code, r.role_name,
-               JSON_ARRAYAGG(CASE WHEN p.perm_code IS NOT NULL THEN p.perm_code END) AS perms,
-               d.dept_name
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN department d ON u.dept_id = d.id AND d.is_deleted = 0
-        LEFT JOIN sys_role_permission rp ON rp.role_id = r.id
-        LEFT JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0
-        GROUP BY u.id, r.id, d.dept_name
-        """,
-        user_id,
-    )
+    row = await db.fetchrow(auth_sql.ME_USER_FULL, user_id)
     if row is None:
         raise AuthError("用户不存在")
 
     user_info = await build_user_info(row, [p for p in (row["perms"] or []) if p is not None])
     # 获取机构信息
     if row.get("org_id"):
-        org_row = await db.fetchrow(
-            "SELECT org_name, org_level, org_type, bed_count, logo_url FROM institution WHERE id = $1 AND is_deleted = 0",
-            row["org_id"],
-        )
+        org_row = await db.fetchrow(auth_sql.ORG_INFO_BY_ID, row["org_id"])
         if org_row:
             user_info.org_id = row["org_id"]
             user_info.org_name = org_row["org_name"]

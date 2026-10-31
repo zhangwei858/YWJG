@@ -68,17 +68,6 @@ async def touch_sync_task_status(db, *, task_id, status, message):
     )
 
 
-async def set_next_run_at(db, *, task_id: int, next_run_at):
-    """回填下次触发时间（调度器按 CronTrigger 计算；P2-2 修复 next_run_at 从不更新）。
-
-    next_run_at: naive datetime（北京时间）或 None（cron 不可解析时清空）。
-    """
-    return await db.execute(
-        "UPDATE datafront.df_sync_task SET next_run_at=$2, updated_at=now() WHERE id=$1",
-        task_id, next_run_at,
-    )
-
-
 async def enabled_sync_tasks(db):
     return await db.fetch(
         """
@@ -133,46 +122,4 @@ async def request_consume_trigger(db, task_id: int):
     return await db.execute(
         "UPDATE datafront.df_consume_task SET trigger_requested=1, updated_at=now() WHERE id=$1",
         task_id,
-    )
-
-
-# 消费服务侧（bern-drg/quota/administration 直接调用，白名单例外见 V1 头注释）
-async def claim_triggered_tasks(db, consumer_service: str):
-    """消费服务轮询：认领触发标志并清零（返回认领的任务）。
-
-    MySQL 的 UPDATE 不回读被改行：同一事务内先 SELECT...FOR UPDATE SKIP LOCKED 锁定，再按 id 清零。
-    """
-    async with db.transaction() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT id, task_code, task_name, cron_expr, depends_on_task_code
-            FROM datafront.df_consume_task
-            WHERE consumer_service=$1 AND enabled=1 AND trigger_requested=1
-            FOR UPDATE SKIP LOCKED
-            """,
-            consumer_service,
-        )
-        if rows:
-            ids = [r["id"] for r in rows]
-            ph = ", ".join(f"${i + 1}" for i in range(len(ids)))
-            await conn.execute(
-                f"UPDATE datafront.df_consume_task "
-                f"SET trigger_requested=0, updated_at=now(), version=version+1 "
-                f"WHERE id IN ({ph})",
-                *ids,
-            )
-        return rows
-
-
-async def report_consume_status(db, *, task_code: str, status, message,
-                                rows_processed, duration_ms):
-    """消费服务回写任务状态（乐观锁 version+1）。"""
-    return await db.execute(
-        """
-        UPDATE datafront.df_consume_task
-        SET last_run_at=now(), last_status=$2, last_message=$3,
-            rows_processed=$4, duration_ms=$5, version=version+1, updated_at=now()
-        WHERE task_code=$1
-        """,
-        task_code, status, (message or "")[:500], rows_processed, duration_ms,
     )

@@ -5,12 +5,15 @@
   ERROR            未加库名限定的跨库引用：MySQL 没有 search_path，裸写他域表会直接
                    报表不存在（迁移前 PG 靠 search_path 兜底，这类写法当时是能跑的）
   ERROR            已知违规清单里已过整改期限的条目（到期即硬失败，CI 变红）
+  ERROR            services/api/engine/consume 层出现内联 SQL（规范 §2.1：SQL 收敛 src/sql/；
+                   白名单登记的存量在整改期限到期后同样转 ERROR）
   WARN             不在约定文档 3.1 白名单内的新增跨 schema 只读依赖（提醒评审）
 
 用法：python3 qa-tests/schema_check.py   （存在 ERROR 时退出码 1，可接入 CI）
 """
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from datetime import date
@@ -105,11 +108,33 @@ TRIGGER_ONLY = {"audit_log"}
 # 登录失败（含账号不存在）无 sys_user 行变更，触发器无法落审计；
 # UACA-020 由 uaca-pre auth_service._audit_login 写精简 INSERT（不含全行 JSON，敏感列查询侧脱敏）
 TRIGGER_ONLY_KNOWN = {
-    # 2026-10-30 整合注：合并裁决后 uaca auth_service 恢复内联 SQL（原 S7 收敛的 sql/auth.py
-    # 成孤儿已删），直写点在 auth_service.py:114；unify_audit_context 仅补共享审计上下文取值，
-    # 直写例外保留。
-    ("uaca-pre", "services/uaca-pre/backend/src/services/auth_service.py"):
+    # 2026-10-31 S7 重收敛注：直写语句 AUDIT_LOGIN_INSERT 随重收敛移入 sql/auth.py
+    # （auth_service._audit_login 仅调用 builder），直写例外保留。
+    ("uaca-pre", "services/uaca-pre/backend/src/sql/auth.py"):
         "UACA-020 登录成功/失败精简审计写点（触发器覆盖不到账号不存在的失败登录）",
+}
+
+# ---------------------------------------------------------------- S7 门禁：服务层禁内联 SQL
+# 规范 §2.1：SQL 语句只能存在于 backend/src/sql/ 模块（与 db/migration）。
+# services/api/engine/consume 四层的字符串字面量出现内联 SQL 即 ERROR——
+# 2026-10-31 合并曾把四服务已收敛的 SQL 静默回退进服务层（当时无门禁拦截），本规则防再发。
+# 白名单 {(服务, 仓库相对路径): (说明, 整改期限)}：administration 5 个 service 文件为
+# S7 未覆盖存量（e77f76d 前即内联），登记限期收敛，到期未改即 ERROR。
+INLINE_SQL_RE = re.compile(
+    r"(?is)\b(select\s+[\w`*.]+\s+from\s|insert\s+into\s|update\s+\S+\s+set\s"
+    r"|delete\s+from\s|replace\s+into\s|call\s+\w+\s*\()")
+INLINE_SQL_LAYERS = ("services", "api", "engine", "consume")
+INLINE_SQL_WHITELIST: dict[tuple[str, str], tuple[str, str]] = {
+    ("administration", "services/administration/backend/src/services/complaint_service.py"):
+        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
+    ("administration", "services/administration/backend/src/services/credential_service.py"):
+        ("S7 未覆盖存量（cred_sql 混用），待第二批收敛进 src/sql/", "2026-12-31"),
+    ("administration", "services/administration/backend/src/services/mdt_service.py"):
+        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
+    ("administration", "services/administration/backend/src/services/notice_service.py"):
+        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
+    ("administration", "services/administration/backend/src/services/physician_service.py"):
+        ("S7 未覆盖存量，待第二批收敛进 src/sql/", "2026-12-31"),
 }
 
 # ---------------------------------------------------------------- 扫描引擎
@@ -258,6 +283,36 @@ def main() -> int:
             if obj not in ALLOWED_CROSS_READS.get(svc, set()):
                 warns.append(f"[WARN] {svc} -> {obj} : 新增跨库读取，未在约定 3.1 白名单（需评审）")
 
+    # S7 门禁：服务层禁内联 SQL（services/api/engine/consume 四层，AST 字符串字面量级）
+    s7_whitelist: list[str] = []
+    for svc in SERVICES:
+        base = ROOT / "services" / svc / "backend" / "src"
+        for layer in INLINE_SQL_LAYERS:
+            for f in sorted(p for p in (base / layer).rglob("*.py") if "__pycache__" not in p.parts):
+                try:
+                    tree = ast.parse(f.read_text(encoding="utf-8", errors="ignore"))
+                except SyntaxError:
+                    errors.append(f"[ERROR] {svc} : 语法错误，无法做内联 SQL 检查 @ {f.relative_to(ROOT)}")
+                    continue
+                locs = [n.lineno for n in ast.walk(tree)
+                        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                        and INLINE_SQL_RE.search(n.value)]
+                if not locs:
+                    continue
+                rel = str(f.relative_to(ROOT)).replace("\\", "/")
+                loc = f"{rel}:{min(locs)}"
+                entry = INLINE_SQL_WHITELIST.get((svc, rel))
+                if entry is None:
+                    errors.append(f"[ERROR] {svc} -> 服务层内联 SQL（规范 §2.1：SQL 收敛 src/sql/）"
+                                  f"共 {len(locs)} 处 @ {loc}")
+                elif date.today() > date.fromisoformat(entry[1]):
+                    errors.append(f"[ERROR] {svc} -> 服务层内联 SQL 白名单已到期（{entry[1]}）"
+                                  f"共 {len(locs)} 处 @ {loc} — {entry[0]}")
+                else:
+                    s7_whitelist.append(
+                        f"[S7-WHITELIST] {svc} : 服务层内联 SQL 存量（{len(locs)} 处）"
+                        f"@ {loc} — {entry[0]}（整改期限 {entry[1]}）")
+
     print("=" * 78)
     print("Schema 所有权检查（依据 docs/数据库Schema所有权与变更约定.md）")
     print("=" * 78)
@@ -265,14 +320,17 @@ def main() -> int:
         print(msg)
     for msg in knowns:
         print(msg)
+    for msg in s7_whitelist:
+        print(msg)
     for msg in warns:
         print(msg)
     print("-" * 78)
-    print(f"结果：ERROR={len(errors)}  KNOWN-VIOLATION={len(knowns)}  WARN={len(warns)}")
+    print(f"结果：ERROR={len(errors)}  KNOWN-VIOLATION={len(knowns)}  "
+          f"S7-WHITELIST={len(s7_whitelist)}  WARN={len(warns)}")
     if errors:
         print("退出码 1：存在未登记或已到期的违规写路径")
         return 1
-    print("退出码 0：无违规写路径（KNOWN 清单未过期项见上）")
+    print("退出码 0：无违规写路径（KNOWN/S7 白清单未过期项见上）")
     return 0
 
 

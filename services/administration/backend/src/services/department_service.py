@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from ..core.exceptions import ConflictError, NotFoundError, ValidationError
 from ..database import db
 from ..schemas.department import (
     DepartmentCreate,
     DepartmentOut,
-    DepartmentTreeNode,
     DepartmentUpdate,
 )
 from ..sql import departments as sql

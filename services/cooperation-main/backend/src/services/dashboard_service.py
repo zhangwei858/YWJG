@@ -358,7 +358,7 @@ async def global_search(req: GlobalSearchQuery) -> dict:
                 "title": r["title_code"] or "",
                 "dept_name": r["dept_name"] or "",
                 "status": r["status"],
-                "link": f"/physicians",
+                "link": "/physicians",
             }
             for r in rows
         ]

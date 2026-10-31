@@ -27,6 +27,7 @@ from pymysql.err import IntegrityError
 from ..core.exceptions import ConflictError
 from ..database import db
 from ..sql import batches as batch_sql
+from ..sql import imports as import_sql
 from ..sql import tasks as task_sql
 from ..sql import views as view_sql
 from . import sync_runner as runner
@@ -201,28 +202,15 @@ async def _claim_record(view: dict, filename: str, file_hash: str,
     只把 `status='imported'` 当既成事实拒绝；被拒过的同哈希文件复用原行重跑，
     避免撞 `UNIQUE(view_def_id,file_hash)`（DF-015 的"失败文件永不可重试"）。
     """
-    existing = await db.fetchrow(
-        "SELECT id, status, batch_id FROM datafront.df_import_file"
-        " WHERE view_def_id=$1 AND file_hash=$2",
-        view["id"], file_hash,
-    )
+    existing = await import_sql.get_import_file_by_hash(db, view["id"], file_hash)
     if existing is not None and existing["status"] == "imported":
         return int(existing["id"]), existing
     if existing is not None:
-        await db.execute(
-            "UPDATE datafront.df_import_file "
-            "SET file_name=$2, status='parsing', error_msg=NULL, batch_id=NULL WHERE id=$1",
-            existing["id"], filename,
-        )
+        await import_sql.reset_import_file(db, existing["id"], filename)
         return int(existing["id"]), None
     try:
-        new_id = await db.insert(
-            """
-            INSERT INTO datafront.df_import_file (view_def_id, file_name, file_hash, uploader_id, status)
-            VALUES ($1,$2,$3,$4,'parsing')
-            """,
-            view["id"], filename, file_hash, uploader_id,
-        )
+        new_id = await import_sql.insert_import_file(
+            db, view["id"], filename, file_hash, uploader_id)
     except IntegrityError as exc:  # 并发：另一笔刚插入同哈希 → 409，不冒 500（DF-015）
         raise ConflictError("同名文件的导入正在进行中，请等待本次跑批结束后再查看结果") from exc
     return int(new_id), None
@@ -273,10 +261,7 @@ async def import_file(view: dict, filename: str, content: bytes, uploader_id: in
             written = await runner.write_chunked(conn, plan, clean, batch_id, view["view_code"])
 
         duration = int((time.monotonic() - started) * 1000)
-        await db.execute(
-            "UPDATE datafront.df_import_file SET status='imported', batch_id=$2, error_msg=NULL WHERE id=$1",
-            import_id, batch_id,
-        )
+        await import_sql.finish_import_file(db, import_id, batch_id)
         await batch_sql.finish_batch(
             db, batch_id=batch_id, status="success", rows_scanned=len(records),
             rows_upserted=written, rows_revoked=0, duration_ms=duration, error_summary=None,
@@ -299,10 +284,7 @@ async def _reject(import_id: int, batch_id: int, records: list, msg: str,
                   started: float, st: dict | None) -> dict:
     """整批拒绝：状态、批次、任务状态三处一致（DF-022 要求失败路径也回填 batch_id）。"""
     duration = int((time.monotonic() - started) * 1000)
-    await db.execute(
-        "UPDATE datafront.df_import_file SET status='rejected', batch_id=$2, error_msg=$3 WHERE id=$1",
-        import_id, batch_id, msg[:2000],
-    )
+    await import_sql.reject_import_file(db, import_id, batch_id, msg[:2000])
     await batch_sql.finish_batch(
         db, batch_id=batch_id, status="failed", rows_scanned=len(records),
         rows_upserted=0, rows_revoked=0, duration_ms=duration, error_summary=msg[:2000],

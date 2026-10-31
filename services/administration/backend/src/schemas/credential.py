@@ -1,24 +1,9 @@
 """资质授权 schemas。"""
 from __future__ import annotations
 
-from datetime import date
 from typing import Optional
 
 from pydantic import BaseModel, Field
-
-
-class CredentialTypeOut(BaseModel):
-    id: int
-    type_code: str
-    type_name: str
-    parent_code: Optional[str] = None
-    required_title: Optional[str] = None
-    need_training: int
-    training_doc: Optional[str] = None
-    validity_years: int
-    auto_expire: int
-    sort_order: int
-    is_active: int
 
 
 class CredentialTypeCreate(BaseModel):

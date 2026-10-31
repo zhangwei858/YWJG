@@ -62,8 +62,6 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    # P3（2026-10-28 审核）：生产环境关闭交互式文档与 OpenAPI schema，避免接口面暴露
-    is_production = settings.app_env == "production"
     app = FastAPI(
         title=settings.app_name,
         version=get_app_version(),

@@ -5,6 +5,7 @@
   HIS 数据字典就是大写），目标表/列名走 `PG_IDENT_RE`（ods 表建表就是小写）
 - 标识符过白名单后用反引号拼接；值全部走 $n 占位符，由 ywjg_common.sqlbind 渲染成字面量后发送
 - 水位只在批次成功后推进；推进的是 (水位, 唯一键) 复合游标（DF-002）
+- 动态语句文本收敛在 ``sql/sync`` builder（S7）；本模块保留白名单校验与执行编排
 """
 from __future__ import annotations
 
@@ -16,7 +17,9 @@ import time
 from ..database import db
 from ..sql import batches as batch_sql
 from ..sql import connections as conn_sql
+from ..sql import sync as sync_sql
 from ..sql import tasks as task_sql
+from ..sql.sync import bt as _bt
 from ..sql import views as view_sql
 from . import source_adapter as adapter
 from .value_ops import (apply_transform, cast_value, coerce_to_column, dump_value,
@@ -26,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 PG_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 SRC_IDENT_RE = adapter.IDENT_RE
+
 
 # 敏感字段加密列（transform_type=encrypt 时由引擎加密写入）
 from ywjg_common.security import get_aes
@@ -50,10 +54,6 @@ def _src_safe(col: str, field: str = "源字段") -> str:
     if not col or not SRC_IDENT_RE.match(col):
         raise SyncError(f"非法{field}名: {col!r}")
     return col
-
-
-def _bt(col: str) -> str:
-    return f"`{col}`"
 
 
 def _rowcount(status: str) -> int:
@@ -149,30 +149,14 @@ def row_values(plan: dict, row: dict, batch_id: int, source_system: str,
 def multi_upsert_sql(table: str, cols: list[str], n_rows: int) -> str:
     """多值 INSERT ... ON DUPLICATE KEY UPDATE（DF-032：逐条往返 → 一条语句写一批）。
 
-    冲突更新列不排除唯一键成员：命中 ON DUPLICATE 的行，其键列取值与既有行必然相等，
-    `键=键` 是空操作；把"哪个列是键"从写入路径里彻底拿掉，就不再需要
-    把配置里的**源端** uniq_field 当目标列用（DF-001 的大小写错配根因）。
-
-    行值引用用 MySQL 8.0.19+ 的 `AS ywjg_new` 别名形态，不用已废弃的 `VALUES(col)`
-    （后者每次跑批都刷一条 deprecation warning，且官方声明后续版本会移除）。
-
-    表名与列名在这里再过一次白名单：调用方拿到的计划本身是安全的，但 SQL 拼接函数
-    是标识符进 SQL 的最后一道门，不该依赖上游一定校验过。
+    语句文本由 ``sql/sync.multi_upsert_sql`` 构建；表名与列名在这里再过一次白名单：
+    调用方拿到的计划本身是安全的，但本函数是标识符进 SQL 的最后一道门，
+    不该依赖上游一定校验过（校验顺序与收敛前一致：行数 → 列 → 表）。
     """
     if n_rows < 1:
         raise SyncError("多值 INSERT 至少一行")
-    cols = [_pg_safe(c) for c in cols]
-    width = len(cols)
-    groups = []
-    for k in range(n_rows):
-        groups.append("(" + ", ".join(f"${i}" for i in range(k * width + 1, (k + 1) * width + 1)) + ")")
-    update_cols = [c for c in cols if c != "org_id"]
-    return (
-        f"INSERT INTO datafront.{_pg_safe(table)} ({', '.join(_bt(c) for c in cols)}) "
-        f"VALUES {', '.join(groups)} AS ywjg_new "
-        "ON DUPLICATE KEY UPDATE "
-        + ", ".join(f"{_bt(c)}=ywjg_new.{_bt(c)}" for c in update_cols)
-    )
+    safe_cols = [_pg_safe(c) for c in cols]
+    return sync_sql.multi_upsert_sql(_pg_safe(table), safe_cols, n_rows)
 
 
 async def write_chunked(conn, plan: dict, rows: list[dict], batch_id: int,
@@ -346,8 +330,7 @@ async def _revoke_absent(task: dict, batch_id: int) -> int:
     """
     table = _pg_safe(task["target_table"])
     status = await db.execute(
-        f"UPDATE datafront.{_bt(table)} SET is_revoked=1 "
-        "WHERE org_id=1 AND source_system=$1 AND sync_batch_id<>$2 AND is_revoked=0",
+        sync_sql.revoke_absent_sql(table),
         task["view_code"], batch_id,
     )
     return _rowcount(status)
@@ -375,11 +358,7 @@ async def _run_group_refresh(task: dict, ctx: dict, batch_id: int) -> tuple[int,
     async with adapter.open_session(ctx["cfg"]) as src:
         while True:
             rel_rows = await db.fetch(
-                f"SELECT DISTINCT {rel_col} AS rel FROM datafront.ods_ba "
-                "WHERE DATE(synced_at) = CURDATE() "
-                f"AND {rel_col} IS NOT NULL "
-                f"AND ({rel_col} > $1 OR $1 IS NULL) "
-                "ORDER BY rel LIMIT " + str(chunk),
+                sync_sql.group_relations_sql(rel_col, chunk),
                 last_rel,
             )
             if not rel_rows:
@@ -391,10 +370,9 @@ async def _run_group_refresh(task: dict, ctx: dict, batch_id: int) -> tuple[int,
             scanned += len(rows)
             async with db.transaction() as conn:
                 # 整组替换：删清单内旧明细再插入
-                ph = ", ".join(f"${i}" for i in range(1, len(rel_list) + 1))
                 status = await conn.execute(
-                    f"DELETE FROM datafront.{_bt(table)} "
-                    f"WHERE org_id=1 AND {_bt(detail_rel)} IN ({ph})", *rel_list)
+                    sync_sql.delete_group_details_sql(table, detail_rel, len(rel_list)),
+                    *rel_list)
                 revoked += _rowcount(status)
                 inserted += await write_chunked(conn, grp_plan, rows, batch_id,
                                                  task["view_code"], upsert=False)
@@ -403,13 +381,9 @@ async def _run_group_refresh(task: dict, ctx: dict, batch_id: int) -> tuple[int,
 
 
 def insert_sql(table: str, cols: list[str], n_rows: int) -> str:
-    cols = [_pg_safe(c) for c in cols]
-    groups = []
-    width = len(cols)
-    for k in range(n_rows):
-        groups.append("(" + ", ".join(f"${i}" for i in range(k * width + 1, (k + 1) * width + 1)) + ")")
-    return (f"INSERT INTO datafront.{_pg_safe(table)} ({', '.join(_bt(c) for c in cols)}) "
-            f"VALUES {', '.join(groups)}")
+    """多值纯 INSERT（整组刷新"先删后插"路径用）；语句文本由 ``sql/sync.insert_plain_sql`` 构建。"""
+    safe_cols = [_pg_safe(c) for c in cols]
+    return sync_sql.insert_plain_sql(_pg_safe(table), safe_cols, n_rows)
 
 
 async def run_sync_task(task: dict, trigger_type: str = "cron",

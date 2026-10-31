@@ -14,7 +14,7 @@ import asyncio
 import logging
 import secrets
 import time
-from typing import Any, Awaitable, Coroutine, Optional
+from typing import Any, Coroutine, Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -198,7 +198,6 @@ async def reload_jobs() -> tuple[int, list[dict[str, str]]]:
     返回 (注册数, 失败清单)；改前返回 len(tasks)——cron 非法被 warning 跳过的任务
     也算"已重载成功"，界面显示 N 个任务在跑而实际少几个（DF-007）。
     """
-    global _scheduler
     if _scheduler is None:
         return 0, []
     for job in list(_scheduler.get_jobs()):
@@ -262,7 +261,3 @@ async def stop_scheduler() -> None:
         _scheduler.shutdown(wait=False)
         _scheduler = None
         logger.info("调度器已停止")
-
-
-def scheduler_app_name() -> str:
-    return get_settings().app_name

@@ -19,14 +19,9 @@ logger = logging.getLogger(__name__)
 class RuleResult:
     """规则执行结果。"""
 
-    def __init__(self, passed: bool, message: str = "", hits: list[dict] | None = None):
+    def __init__(self, passed: bool, message: str = ""):
         self.passed = passed
         self.message = message
-        self.hits = hits or []
-
-    @property
-    def is_reject(self) -> bool:
-        return not self.passed
 
 
 async def evaluate_rule_group(
@@ -47,7 +42,6 @@ async def evaluate_rule_group(
     if not rules:
         return RuleResult(passed=True)  # 无规则则放行
 
-    hits: list[dict] = []
     for rule_row in rules:
         # rule_config 是 JSON 列，连接层已自动解码为 dict
         config = rule_row["rule_config"]
@@ -56,22 +50,16 @@ async def evaluate_rule_group(
 
         result = _evaluate_rule(config, context)
         if result:
-            hits.append({
-                "rule_id": rule_row["rule_id"],
-                "rule_name": rule_row["rule_name"],
-                "action": result["action"],
-                "message": result["message"],
-            })
             # REJECT 类型立即短路
             if result["action"] == "REJECT":
                 logger.warning(
                     "规则拦截: rule=%s physician=%s message=%s",
                     rule_row["rule_id"], context.get("physician_id"), result["message"],
                 )
-                return RuleResult(passed=False, message=result["message"], hits=hits)
+                return RuleResult(passed=False, message=result["message"])
 
     # 无 REJECT 命中，放行（WARN 仅记录，不拦截）
-    return RuleResult(passed=True, hits=hits)
+    return RuleResult(passed=True)
 
 
 def _evaluate_rule(rule_config: dict, context: dict) -> Optional[dict]:

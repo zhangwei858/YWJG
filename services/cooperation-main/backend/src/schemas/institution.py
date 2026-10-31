@@ -31,12 +31,3 @@ class InstitutionUpdate(BaseModel):
     address: Optional[str] = Field(None, max_length=256)
     logo_url: Optional[str] = Field(None, max_length=256)
     status: Optional[int] = Field(None, ge=0, le=1)
-
-
-class InstitutionInfo(InstitutionBase):
-    id: int
-    user_count: int = 0
-    created_at: str
-    updated_at: str
-
-    model_config = {"from_attributes": True}

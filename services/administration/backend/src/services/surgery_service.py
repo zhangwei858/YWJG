@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
 
 from ..core.exceptions import NotFoundError, ValidationError
 from ..core.ownership import ensure_accessible, raise_on_zero_update

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import NotFoundError, ConflictError, ValidationError, PermissionError_, success
 from ...database import db
+from ...sql import roles as role_sql
 
 router = APIRouter(prefix="/roles")
 
@@ -45,16 +46,7 @@ class RoleUpdate(BaseModel):
 async def list_roles(
     user: CurrentUser = Depends(require_permission("system:role:manage")),
 ):
-    rows = await db.fetch(
-        """
-        SELECT r.id, r.role_code, r.role_name, r.description, r.is_system,
-               r.level, r.created_at,
-               (SELECT COUNT(*) FROM sys_user u WHERE u.role_id = r.id AND u.is_deleted = 0) AS user_count
-        FROM sys_role r
-        WHERE r.is_deleted = 0
-        ORDER BY r.level DESC, r.id
-        """
-    )
+    rows = await db.fetch(role_sql.ROLE_LIST)
     return success([
         {
             "id": r["id"],
@@ -75,14 +67,7 @@ async def list_all_permissions(
     user: CurrentUser = Depends(require_permission("system:role:manage")),
 ):
     """全量权限清单（UACA-004/025：角色权限穿梭框数据源）。"""
-    rows = await db.fetch(
-        """
-        SELECT id, perm_code, perm_name, module
-        FROM sys_permission
-        WHERE is_deleted = 0
-        ORDER BY module, sort_order, id
-        """
-    )
+    rows = await db.fetch(role_sql.PERMISSION_ALL)
     return success([
         {"id": r["id"], "perm_code": r["perm_code"], "perm_name": r["perm_name"], "module": r["module"]}
         for r in rows
@@ -99,9 +84,7 @@ async def create_role(
     if req.role_code == "admin":
         raise ConflictError("admin 为系统保留角色代码")
     # UACA-005：sys_role.role_code 唯一索引不含 is_deleted，软删除角色仍占位
-    existing = await db.fetchrow(
-        "SELECT id, is_deleted FROM sys_role WHERE role_code = $1", req.role_code
-    )
+    existing = await db.fetchrow(role_sql.ROLE_CODE_TAKEN, req.role_code)
     if existing:
         if existing["is_deleted"]:
             raise ConflictError(
@@ -112,10 +95,7 @@ async def create_role(
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role")
         role_id = await conn.insert(
-            """
-            INSERT INTO sys_role (role_code, role_name, description, level, is_system)
-            VALUES ($1, $2, $3, $4, 0)
-            """,
+            role_sql.ROLE_INSERT,
             req.role_code, req.role_name.strip(), req.description, req.level,
         )
     return success({"id": role_id}, "角色创建成功")
@@ -126,26 +106,11 @@ async def get_role(
     role_id: int,
     user: CurrentUser = Depends(require_permission("system:role:manage")),
 ):
-    row = await db.fetchrow(
-        """
-        SELECT r.id, r.role_code, r.role_name, r.description, r.is_system, r.level
-        FROM sys_role r WHERE r.id = $1 AND r.is_deleted = 0
-        """,
-        role_id,
-    )
+    row = await db.fetchrow(role_sql.ROLE_BY_ID, role_id)
     if row is None:
         raise NotFoundError("角色不存在")
 
-    perms = await db.fetch(
-        """
-        SELECT p.id, p.perm_code, p.perm_name, p.module
-        FROM sys_role_permission rp
-        JOIN sys_permission p ON rp.perm_id = p.id AND p.is_deleted = 0
-        WHERE rp.role_id = $1
-        ORDER BY p.module, p.sort_order
-        """,
-        role_id,
-    )
+    perms = await db.fetch(role_sql.ROLE_PERMS, role_id)
     return success({
         "id": row["id"],
         "role_code": row["role_code"],
@@ -166,9 +131,7 @@ async def update_role(
     req: RoleUpdate,
     user: CurrentUser = Depends(require_permission("system:role:manage")),
 ):
-    row = await db.fetchrow(
-        "SELECT id, is_system FROM sys_role WHERE id = $1 AND is_deleted = 0", role_id
-    )
+    row = await db.fetchrow(role_sql.ROLE_ID_SYSTEM, role_id)
     if row is None:
         raise NotFoundError("角色不存在")
     if row["is_system"] == 1:
@@ -177,14 +140,7 @@ async def update_role(
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role")
         await conn.execute(
-            """
-            UPDATE sys_role
-            SET role_name = COALESCE($2, role_name),
-                description = COALESCE($3, description),
-                level = COALESCE($4, level),
-                updated_at = NOW()
-            WHERE id = $1 AND is_deleted = 0
-            """,
+            role_sql.ROLE_UPDATE,
             role_id, req.role_name, req.description, req.level,
         )
     return success(None, "角色已更新")
@@ -201,28 +157,20 @@ async def delete_role(
     sys_user 登录查询 INNER JOIN sys_role ON r.is_deleted=0，
     删掉正在被引用的角色会让这些账号瞬间无法登录。
     """
-    row = await db.fetchrow(
-        "SELECT id, role_code, is_system FROM sys_role WHERE id = $1 AND is_deleted = 0",
-        role_id,
-    )
+    row = await db.fetchrow(role_sql.ROLE_ID_CODE_SYSTEM, role_id)
     if row is None:
         raise NotFoundError("角色不存在")
     if row["is_system"] == 1:
         raise ValidationError("系统内置角色不可删除")
 
-    bound = await db.fetchval(
-        "SELECT COUNT(*) FROM sys_user WHERE role_id = $1 AND is_deleted = 0", role_id
-    )
+    bound = await db.fetchval(role_sql.ROLE_USER_COUNT, role_id)
     if bound:
         raise ValidationError(f"该角色仍有 {bound} 个在用账号，请先调整账号角色后再删除")
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role")
-        await conn.execute(
-            "UPDATE sys_role SET is_deleted = 1, updated_at = NOW() WHERE id = $1",
-            role_id,
-        )
-        await conn.execute("DELETE FROM sys_role_permission WHERE role_id = $1", role_id)
+        await conn.execute(role_sql.ROLE_SOFT_DELETE, role_id)
+        await conn.execute(role_sql.ROLE_PERM_DELETE, role_id)
     return success(None, "角色已删除")
 
 
@@ -232,9 +180,7 @@ async def update_permissions(
     perm_codes: list[str],
     user: CurrentUser = Depends(require_permission("system:role:manage")),
 ):
-    role = await db.fetchrow(
-        "SELECT id, is_system FROM sys_role WHERE id = $1 AND is_deleted = 0", role_id
-    )
+    role = await db.fetchrow(role_sql.ROLE_ID_SYSTEM, role_id)
     if not role:
         raise NotFoundError("角色不存在")
 
@@ -253,9 +199,7 @@ async def update_permissions(
 
     if perm_codes:
         # UACA-009：非法权限码直接拒绝（不再静默 INSERT 0 行清空角色）
-        rows = await db.fetch(
-            "SELECT perm_code FROM sys_permission WHERE is_deleted = 0",
-        )
+        rows = await db.fetch(role_sql.PERMISSION_ALL_CODES)
         known = {r["perm_code"] for r in rows}
         unknown = [c for c in perm_codes if c not in known]
         if unknown:
@@ -271,15 +215,11 @@ async def update_permissions(
 
     async with db.transaction() as conn:
         await db.set_user_context(conn, user.user_id, user.username, "sys_role_permission")
-        await conn.execute("DELETE FROM sys_role_permission WHERE role_id = $1", role_id)
+        await conn.execute(role_sql.ROLE_PERM_DELETE, role_id)
         if perm_codes:
             # 先 INSERT 再校验影响行数：数量不符即回滚（事务保护）
             status = await conn.execute(
-                """
-                INSERT IGNORE INTO sys_role_permission (role_id, perm_id)
-                SELECT $1, p.id FROM sys_permission p
-                WHERE JSON_CONTAINS($2, JSON_QUOTE(p.perm_code)) AND p.is_deleted = 0
-                """,
+                role_sql.ROLE_PERM_INSERT_IGNORE,
                 role_id, perm_codes,
             )
             inserted = int(status.rsplit(" ", 1)[-1]) if status.rsplit(" ", 1)[-1].isdigit() else 0

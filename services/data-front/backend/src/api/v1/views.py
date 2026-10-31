@@ -19,7 +19,7 @@ from ...core.exceptions import NotFoundError, ValidationError, success
 from ...database import db
 from ...engine import source_adapter as adapter
 from ...engine.sync_runner import PG_IDENT_RE, test_view_preview
-from ...engine.value_ops import SUPPORTED_TRANSFORMS, ValueOpError, validate_transform
+from ...engine.value_ops import ValueOpError, validate_transform
 from ...sql import connections as conn_sql
 from ...sql import views as view_sql
 from ywjg_common.security import get_aes
@@ -356,7 +356,7 @@ async def generate_ddl(
 
     lines = [
         f"-- TEMP 自动生成（同名直通）：视图 {v['view_code']} → {v['target_table']}",
-        f"-- 生成后请落成 V{{n+1}}__xxx.sql 走 Migration Runner，禁止直接在库上执行",
+        "-- 生成后请落成 V{n+1}__xxx.sql 走 Migration Runner，禁止直接在库上执行",
         f"CREATE TABLE IF NOT EXISTS datafront.{v['target_table']} (",
         "  `_id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,",
         "  `org_id` BIGINT NOT NULL DEFAULT 1,",

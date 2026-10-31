@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
 
 from ..core.exceptions import ConflictError, NotFoundError, ValidationError
 from ..database import db

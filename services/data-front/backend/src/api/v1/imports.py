@@ -7,7 +7,6 @@ from ...core.dependencies import CurrentUser, require_permission
 from ...core.exceptions import NotFoundError, ValidationError, success
 from ...database import db
 from ...engine.file_importer import import_file
-from ...sql import views as view_sql
 
 router = APIRouter(prefix="/imports", tags=["文件导入"])
 

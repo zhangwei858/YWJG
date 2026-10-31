@@ -23,16 +23,3 @@ class DictItemUpdate(BaseModel):
     sort_order: Optional[int] = Field(None, ge=0)
     remark: Optional[str] = Field(None, max_length=256)
     is_active: Optional[int] = Field(None, ge=0, le=1)
-
-
-class DictItemOut(BaseModel):
-    id: int
-    dict_code: str
-    dict_value: str
-    dict_label: str
-    parent_code: Optional[str]
-    sort_order: int
-    is_active: int
-    remark: Optional[str]
-    created_at: Optional[str]
-    updated_at: Optional[str]

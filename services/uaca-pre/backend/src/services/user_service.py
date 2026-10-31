@@ -24,7 +24,7 @@ from ..database import db
 from ..redis_client import redis_client
 from ..schemas.login import UserInfo
 from ..schemas.user import UserCreate, UserOut, UserUpdate
-from ywjg_common.sqlbind import LIKE_ESCAPE_SQL, like_contains
+from ..sql import user as sql_user
 
 logger = logging.getLogger(__name__)
 
@@ -170,16 +170,11 @@ async def _assert_role_level_allowed(operator, target_role_id: int, action: str,
     """非 admin 操作者只能授予/改派严格低于自身角色级别的角色，且永不可授 admin。"""
     if operator.is_admin:
         return
-    target = await db.fetchrow(
-        "SELECT id, role_code, role_name, level FROM sys_role WHERE id = $1 AND is_deleted = 0",
-        target_role_id,
-    )
+    target = await db.fetchrow(sql_user.ROLE_BY_ID_FULL, target_role_id)
     if target is None:  # 存在性校验由 _validate_role_and_dept 负责，此处兜底
         raise ValidationError("角色不存在")
     operator_role = await db.fetchrow(
-        "SELECT level, role_code FROM sys_role WHERE id = $1 AND is_deleted = 0",
-        getattr(operator, "role_id", None),
-    )
+        sql_user.ROLE_LEVEL_BY_ID, getattr(operator, "role_id", None))
     operator_level = int(operator_role["level"]) if operator_role else 0
     target_level = int(target["level"] or 0)
     if target["role_code"] == "admin" or target_level >= operator_level:
@@ -196,41 +191,16 @@ async def _assert_role_level_allowed(operator, target_role_id: int, action: str,
 
 async def _fetch_user_row(user_id: int) -> Optional[Any]:
     """原始行（不做机构过滤，供写操作先取归属再判定）。"""
-    return await db.fetchrow(
-        """
-        SELECT u.id, u.username, u.real_name, u.role_id, u.dept_id, u.org_id,
-               u.status, u.is_deleted, u.email, u.phone_encrypted,
-               u.last_login_at, u.password_expired_at, u.created_at,
-               r.role_code, r.role_name, d.dept_name
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN department d ON u.dept_id = d.id AND d.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0
-        """,
-        user_id,
-    )
+    return await db.fetchrow(sql_user.USER_FULL_ROW, user_id)
 
 
 async def _count_active_admins() -> int:
-    return await db.fetchval(
-        """
-        SELECT COUNT(*) FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.role_code = 'admin' AND r.is_deleted = 0
-        WHERE u.is_deleted = 0 AND u.status = 1
-        """
-    )
+    return await db.fetchval(sql_user.ACTIVE_ADMIN_COUNT)
 
 
 async def _assert_not_last_admin(user_id: int, action: str) -> None:
     """UACA-029：降权/禁用/删除目标是启用的 admin 账号时，至少要保留一个。"""
-    row = await db.fetchrow(
-        """
-        SELECT 1 FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.role_code = 'admin' AND r.is_deleted = 0
-        WHERE u.id = $1 AND u.is_deleted = 0 AND u.status = 1
-        """,
-        user_id,
-    )
+    row = await db.fetchrow(sql_user.ACTIVE_ADMIN_EXISTS, user_id)
     if row and await _count_active_admins() <= 1:
         raise ValidationError(f"系统至少需保留一名启用的管理员账号，无法{action}")
 
@@ -244,51 +214,17 @@ async def list_users(
     view_org_id: Optional[int] = None,
 ) -> dict:
     """用户分页列表（UACA-002：按当前用户机构过滤）。"""
-    where = ["u.is_deleted = 0"]
-    args: list[Any] = []
-    idx = 1
-    if view_org_id is not None:
-        # 本机构 + 无机构归属的全局账号；跨机构账号不可见
-        where.append(f"(u.org_id = ${idx} OR u.org_id IS NULL)")
-        args.append(view_org_id)
-        idx += 1
-    if keyword:
-        # CM-023 同类：转义关键词里的 %/_，避免 "keyword=%" 变成全表返回
-        where.append(
-            f"(u.username LIKE ${idx}{LIKE_ESCAPE_SQL} OR u.real_name LIKE ${idx}{LIKE_ESCAPE_SQL})"
-        )
-        args.append(like_contains(keyword))
-        idx += 1
-    if role_id:
-        where.append(f"u.role_id = ${idx}")
-        args.append(role_id)
-        idx += 1
-    if status is not None:
-        where.append(f"u.status = ${idx}")
-        args.append(status)
-        idx += 1
-
-    where_sql = " AND ".join(where)
+    where_sql, args, idx = sql_user.list_users_where(
+        view_org_id=view_org_id, keyword=keyword, role_id=role_id, status=status)
     total = await db.fetchval(
-        f"SELECT COUNT(*) FROM sys_user u JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0 WHERE {where_sql}",
+        sql_user.USER_LIST_COUNT.format(where_sql=where_sql),
         *args,
     )
 
     offset = (page - 1) * page_size
     args.extend([page_size, offset])
     rows = await db.fetch(
-        f"""
-        SELECT u.id, u.username, u.real_name, u.role_id, u.dept_id,
-               u.email, u.phone_encrypted, u.status, u.last_login_at,
-               u.password_expired_at, u.created_at,
-               r.role_code, r.role_name, d.dept_name
-        FROM sys_user u
-        JOIN sys_role r ON u.role_id = r.id AND r.is_deleted = 0
-        LEFT JOIN department d ON u.dept_id = d.id AND d.is_deleted = 0
-        WHERE {where_sql}
-        ORDER BY u.id
-        LIMIT ${idx} OFFSET ${idx + 1}
-        """,
+        sql_user.USER_LIST_PAGE.format(where_sql=where_sql, limit_idx=idx, offset_idx=idx + 1),
         *args,
     )
     items = [_row_to_user_out(r, decrypt=True) for r in rows]
@@ -306,17 +242,13 @@ async def get_user(user_id: int, view_org_id: Optional[int] = None) -> UserOut:
 
 async def _validate_role_and_dept(role_id: int, dept_id: Optional[int]) -> None:
     """UACA-003/UACA-032：关联字段存在性校验（0 视为非法）。"""
-    role_exists = await db.fetchval(
-        "SELECT id FROM sys_role WHERE id = $1 AND is_deleted = 0", role_id
-    )
+    role_exists = await db.fetchval(sql_user.ROLE_ID_EXISTS, role_id)
     if not role_exists:
         raise ValidationError("角色不存在")
     if dept_id is not None:
         if dept_id <= 0:
             raise ValidationError("科室不存在")
-        dept_exists = await db.fetchval(
-            "SELECT id FROM department WHERE id = $1 AND is_deleted = 0", dept_id
-        )
+        dept_exists = await db.fetchval(sql_user.DEPT_ID_EXISTS, dept_id)
         if not dept_exists:
             raise ValidationError("科室不存在")
 
@@ -327,10 +259,7 @@ async def create_user(req: UserCreate, operator) -> UserOut:
     # UACA-005：库侧 uk_sys_user_username_active 只建在 username 上（不含 is_deleted），
     # 软删除行永久占位。查重必须与库约束同口径，否则同名重建会穿过应用层查重、
     # 撞 1062 冒成 500
-    existing = await db.fetchrow(
-        "SELECT id, is_deleted FROM sys_user WHERE username = $1",
-        req.username,
-    )
+    existing = await db.fetchrow(sql_user.USERNAME_TAKEN, req.username)
     if existing:
         if existing["is_deleted"]:
             raise ConflictError(
@@ -345,9 +274,7 @@ async def create_user(req: UserCreate, operator) -> UserOut:
     org_id = req.org_id if req.org_id is not None else getattr(operator, "org_id", None)
     # 显式传入 org_id 时校验机构存在（UACA-028）；继承操作人 org 只透传不阻断
     if req.org_id is not None:
-        org_exists = await db.fetchval(
-            "SELECT id FROM institution WHERE id = $1 AND is_deleted = 0", req.org_id
-        )
+        org_exists = await db.fetchval(sql_user.ORG_ID_EXISTS, req.org_id)
         if not org_exists:
             raise ValidationError("机构不存在")
     # UACA-002：非超管只能在本机构内建号
@@ -362,14 +289,7 @@ async def create_user(req: UserCreate, operator) -> UserOut:
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
         new_id = await conn.insert(
-            """
-            INSERT INTO sys_user (
-                username, password_hash, real_name, phone_encrypted, email,
-                id_card_encrypted, role_id, physician_id, dept_id, org_id, status,
-                password_expired_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1,
-                      DATE_ADD(NOW(), INTERVAL 90 DAY))
-            """,
+            sql_user.USER_INSERT,
             req.username, password_hash, req.real_name, phone_enc, req.email,
             id_card_enc, req.role_id, req.physician_id, req.dept_id, org_id,
         )
@@ -447,10 +367,8 @@ async def update_user(user_id: int, req: UserUpdate, operator) -> UserOut:
 
     args.append(operator.user_id)
     args.append(user_id)
-    sql = (
-        f"UPDATE sys_user SET {', '.join(fields)}, updated_at = NOW(), updated_by = ${idx} "
-        f"WHERE id = ${idx + 1} AND is_deleted = 0"
-    )
+    sql = sql_user.USER_UPDATE_DYNAMIC.format(
+        fields=", ".join(fields), updated_by_idx=idx, id_idx=idx + 1)
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
         result = await conn.execute(sql, *args)
@@ -468,10 +386,7 @@ async def change_password(user_id: int, old_password: str, new_password: str, op
     if user_id != operator.user_id:
         raise PermissionError_("只能修改自己的密码（他人密码请由管理员重置）")
     validate_password(new_password, username=operator.username, old_password=old_password)
-    row = await db.fetchrow(
-        "SELECT password_hash FROM sys_user WHERE id = $1 AND is_deleted = 0",
-        user_id,
-    )
+    row = await db.fetchrow(sql_user.PASSWORD_HASH_BY_ID, user_id)
     if not row:
         raise NotFoundError("用户不存在")
     if not verify_password(old_password, row["password_hash"]):
@@ -480,13 +395,7 @@ async def change_password(user_id: int, old_password: str, new_password: str, op
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
         await conn.execute(
-            """
-            UPDATE sys_user SET password_hash = $1,
-                   password_expired_at = DATE_ADD(NOW(), INTERVAL 90 DAY),
-                   login_fail_count = 0, locked_until = NULL,
-                   updated_at = NOW(), updated_by = $2
-            WHERE id = $3 AND is_deleted = 0
-            """,
+            sql_user.PASSWORD_CHANGE_UPDATE,
             new_hash, operator.user_id, user_id,
         )
     # 改密后吊销该用户全部已签发 token（世代 bump；access 侧由 epoch 声明拦截）
@@ -505,13 +414,7 @@ async def reset_password(user_id: int, new_password: str, operator) -> UserOut:
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
         result = await conn.execute(
-            """
-            UPDATE sys_user SET password_hash = $1,
-                   login_fail_count = 0, locked_until = NULL,
-                   password_expired_at = DATE_ADD(NOW(), INTERVAL 90 DAY),
-                   updated_at = NOW(), updated_by = $2
-            WHERE id = $3 AND is_deleted = 0
-            """,
+            sql_user.PASSWORD_RESET_UPDATE,
             new_hash, operator.user_id, user_id,
         )
     if result == "UPDATE 0":
@@ -537,10 +440,7 @@ async def change_user_status(user_id: int, status: int, operator) -> None:
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
         result = await conn.execute(
-            """
-            UPDATE sys_user SET status = $2, updated_at = NOW(), updated_by = $3
-            WHERE id = $1 AND is_deleted = 0
-            """,
+            sql_user.USER_STATUS_UPDATE,
             user_id, status, operator.user_id,
         )
     if result == "UPDATE 0":
@@ -560,10 +460,7 @@ async def delete_user(user_id: int, operator) -> None:
     async with db.transaction() as conn:
         await db.set_user_context(conn, operator.user_id, operator.username, "sys_user")
         result = await conn.execute(
-            """
-            UPDATE sys_user SET is_deleted = 1, updated_at = NOW(), updated_by = $2
-            WHERE id = $1 AND is_deleted = 0
-            """,
+            sql_user.USER_SOFT_DELETE,
             user_id, operator.user_id,
         )
     if result == "UPDATE 0":

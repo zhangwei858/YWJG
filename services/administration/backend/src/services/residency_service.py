@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from ..core.exceptions import ValidationError
 from ..core.ownership import ensure_accessible, raise_on_zero_update

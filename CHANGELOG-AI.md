@@ -8,6 +8,30 @@
 > - "未动声明"必填：明确写出本次**没有**触碰的范围，用于收尾自查是否越界
 > - 验证证据必须真实（命令 + 实际输出结论），禁止"应该没问题"式表述
 
+## 2026-10-31 12:20 | 清理 | 代码瘦身批次2：死代码全量删除 + 依赖清理（零引用逐项复核）
+- 原因：合并缝合产生新孤儿（探查代理全仓交叉引用扫描 ~381 行高置信项）；依赖存在零引用残留；顺带清理 administration 既有未用 import 长尾（pyflakes 全量扫出）
+- 改动：
+  - 后端死代码：quota `_build_filters`（缝合孤儿，随批次1收敛一并移除）；administration assessment_service.get_summary + ASSESSMENT_SUMMARY 常量、AssessmentSummary/CommitteeUpdate/CredentialTypeOut/EnrollmentCreate/ExamResult、rule_engine RuleResult.is_reject + hits 输出链（构造返回但全仓无读取方）；cooperation InstitutionInfo；data-front sql/tasks.py claim_triggered_tasks/report_consume_status、sql/views.py update_view_fields/_VIEW_SET_COLUMNS/insert_ddl_history、scheduler scheduler_app_name、sql/tasks.py 重复定义 set_next_run_at（第二定义遮蔽第一，删被遮蔽版）；uaca DictItemOut；bern medical_analytics_service 死符号 _calc_period_stats/_cost_indicator_value/COST_CONTROL_INDICATORS/MEDICAL_SERVICE_INDICATORS + sql 层连带 fetch_period_stats_base/mvi（唯一调用方即死符号）
+  - 前端死文件 13 个：bern components/chart/ChartCard.vue、bern/quota/uaca utils/chart.ts（同模板三拷贝均零引用）、admin api/institution.ts、5 服务 utils/encrypt.ts wrapper + packages/shared/src/utils/encrypt.ts（预留接口零消费，同进退）、coop utils/format.ts
+  - 孤儿 import/变量 ~25 处：administration 13 文件（schemas 4 文件 + services 9 文件含既有长尾）、df scheduler Awaitable/global 冗余/imports.py view_sql/views.py SUPPORTED_TRANSFORMS、uaca main.py is_production/auth_service 3 处、quota services/__init__ 冗余 re-export、2 处 f-string 无占位符
+  - 依赖：bern-drg/cooperation-main/quota/uaca-pre requirements.txt 删 python-multipart（全仓无 UploadFile/Form/File；administration 与 data-front 有真实上传端点保留）；administration/bern-drg/cooperation-main/quota/uaca-pre 前端 package.json 删直接声明 dayjs（0 处直接 import，经 @ywjg/shared 间接消费且 shared/data-front 仍声明，workspaces 提升不受影响）
+- 验证：compileall 六服务 0 错；pyflakes 六服务全量仅剩 5 处带 noqa: F401 的有意副作用注入（login.py×4/coop main.py 审计 configure 注入，逐一核实非死代码）；administration/cooperation/data-front/uaca/quota import src.main 冒烟全过；六前端 build:local（vue-tsc 含内）全绿；pytest 单测 250 通过
+- 未动：packages/shared 其余模块（request/sso/auth/router/user/institution/format/export 全有消费方）、ywjg_common（探查证实无孤儿）、bern cooperation 的同名在用组件/工具、data-front python-multipart 与 dayjs（在用）、全部业务行为（删除项均为零引用符号/文件）
+
+## 2026-10-31 12:00 | 重构 | 代码瘦身批次1：S7 SQL 重收敛（合并回退全量归位，机械等价验证 541/541 全等）
+- 原因：10d1dc7 合并裁决"业务逻辑以远程为权威"，但远程未做 S7，四服务约 2100 行内联 SQL 重新散落服务层（违反规范 §2.1），我方 11 个 sql/ 模块被当孤儿删除；直接恢复 e77f76d 会丢远程 20+ 项审计修复与合并重放补丁，故以 HEAD 为基线重收敛。属代码瘦身战役批次 1（3 并行代理）
+- 改动：
+  - quota：medical_analytics_service 2235→1359 行、metrics_service 576→443、record_qc_service 421→266（SQL 字面量清零）→ 新建 sql/medical_analytics.py(1297)/metrics.py(254)/record_qc.py(264)，动态条件 builder 化（overview_where/records_where/alerts_base_where/p90_sql 等）
+  - bern-drg：medical_analytics_service 909→463、excel_reports_service 570→244 → 新建 sql/medical_analytics.py(685)/excel_reports.py(428)（48 指标 UNION ALL builder 等）
+  - uaca-pre：user_service 570→467、auth_service 409→344、dict_service 147→116、api/v1/roles.py 288→228 → 新建 sql/{user,auth,dict,roles}.py
+  - data-front：engine/file_importer 314→296、source_adapter 316→228、sync_runner 481→455 → 新建 sql/{imports,source_query,sync}.py；source_adapter 经 __all__ 保持 sa.page_sql/sample_sql/IDENT_RE/AdapterError re-export 契约；df 的 sql/auth.py 不恢复（远程 V-4 认证已无 SQL）
+  - qa-tests/schema_check.py：TRIGGER_ONLY_KNOWN 登记路径随平移更新 auth_service.py:114 → sql/auth.py:12（AUDIT_LOGIN_INSERT 语句逐字节原样）
+  - 修复保真：QUOTA-002/004/006/007/008/009/012/018/021/023/025/026/033 与 _p90_sql/_guokao_*/_cost_indicator_value、P1-1/P1-5、BERNDRG-003~029 与 P2-1 脱敏、UACA-005/022/023/P0C/P0D/P2D/P2E/P3H、DF-001~032 全部原样保留（逐一 grep 标记数只增不减）
+- 验证：
+  - 机械等价性（fake db 记录器双版快照 diff，最终执行 SQL 逐字节一致）：quota 95 组合/187 条全等 + 13 个异常路径一致；bern 33 组合/60 条全等；uaca 53 场景/180 条全等；df db 95 + 源驱动 19 条全等；0 处参数重排。过程中修正平移偏差 5 类（LIMIT ${2} 渲染、SQL 内嵌注释被移出、模板缩进等）
+  - 全量门禁：compileall 六服务 0 错；pyflakes 改动文件 0 告警（uaca auth_service 3 处为 HEAD 既有）；六后端 start-dev.sh 启动 13/13 ✓（import src.main 全过）；schema_check ERROR=0
+- 未动：packages/、各服务 db/migration、deploy/、docker、start-*.sh、env.conf*、nginx/、CHANGELOG 既有条目、其余服务 sql/ 既有模块（anomalies/quality/consume 等）、consume/ 层（实测 0 内联 SQL）、前端全部
+
 ## 2026-10-31 02:30 | 合并 | 整合远程 audit-2026-1022 波（261 条）与本地修复波：114 冲突裁决 + 迁移重编号 + 跨环境排障
 - 原因：推送时发现远程已被另一轮审计修复（fix/audit-2026-1022，PR #7，261 条，B1~B9 + A0 审计上下文统一 + drg_mv 物化 + df keyset）覆盖更新，两波在同一批服务上做了同类修复，需双向整合保住双方成果
 - 改动：
