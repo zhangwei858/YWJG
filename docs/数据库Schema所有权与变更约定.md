@@ -106,7 +106,7 @@ CI 变红（不再有"永久 KNOWN"）。
 | cooperation-main → public | `audit_log`, `sys_config` | 审计日志查询页；sys_config 随 V-2 下线 |
 | quota → drg | `t_drg_mr`, `t_drg_cn_catalog`, `t_drg_dept_dict`, `t_drg_perf_ind`, `t_drg_single_disease`, `t_drg_surgery_catalog`（6 张） | 质控指标计算引用 DRG 明细 |
 | quota → drg | `medical_record_fact`, `t_drg_cn_drg`, `t_drg_cn_drg_weight`, `t_drg_cn_mdc`, `t_drg_group`, `t_drg_hqms_single_disease`, `v_drg_mr_wide`（7 张） | 医疗数据分析页（`medical_analytics_service`） |
-| quota → drg | `t_drg_mr_flat`（1 张） | 医疗数据分析页 P1-2 读路径切换：病案报表改读 bern-drg 物化平表（**物化读模型，随 drg_case_batch 跑批末尾 `sp_refresh_mr_flat` 全量刷新**，V8 建 bern-drg 基线）；`medical_record_fact`/`v_drg_mr_wide` 旧条目保留（视图仍在，供其他潜在消费方兼容） |
+| quota → drg | `mv_medical_record_fact`（1 张） | 病案读路径物化（V13，替代 10-31 合并退役的 `t_drg_mr_flat` 方案）：病案明细/导出改读 bern-drg 物化表（**物化读模型，随 drg_case_batch 跑批末尾 `sp_refresh_mv_medical_record_fact` 全量刷新**）；实时口径保留于 `medical_record_fact_src`，对外视图 `medical_record_fact` 改读物化表 |
 | quota → admin | `t_admin_physician` | 科室删除前校验、医师计数列 |
 | uaca-pre → admin | `t_admin_physician` | 科室删除前医师计数 |
 | bern-drg → quota | `t_quota_qc_data`, `t_quota_qc_ind`（2 张） | DRG 分析引用质控结果 |

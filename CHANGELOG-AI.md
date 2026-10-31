@@ -8,6 +8,22 @@
 > - "未动声明"必填：明确写出本次**没有**触碰的范围，用于收尾自查是否越界
 > - 验证证据必须真实（命令 + 实际输出结论），禁止"应该没问题"式表述
 
+## 2026-10-31 13:40 | 功能+修复 | quota records/export 回归修复：病案读模型 V13 物化（28.3s→6.34s）
+- 原因：瘦身穿端实测发现 quota records/export 全周期 28.3s（对 10-30 基线 7.0s 明显回归，贴近 axios 30s 超时）。根因：10-31 合并退役 t_drg_mr_flat 后 quota 病案明细/导出走 drg.medical_record_fact 实时投影视图，导出 63 批每批 ~0.31s 固定重算（深页/空页同耗，与 OFFSET 无关）
+- 改动：
+  - services/bern-drg/backend/db/migration/V13__materialize_medical_record_fact.sql（新增）：照 V6 mv_drg_mr_wide 同款模式——原视图体保留为 medical_record_fact_src（SELECT 体逐字取自 2026-10-31 库内 SHOW CREATE VIEW 活定义，含日期双格式兼容/regexp_like 守卫），CTAS 物化 mv_medical_record_fact（23 列，CTAS 即首次物化）+ PK(id)/month/dept/discharge 索引；对外视图 medical_record_fact 改读物化表（bern 同库读零改动透明提速）；sp_refresh_mv_medical_record_fact 事务内全量重建 + ANALYZE；USE drg 契约、无 DATABASE()
+  - services/bern-drg/backend/src/consume/runners.py：批末挂钩 _refresh_mr_wide_mv 扩为双刷新（sp_refresh_mv_drg_mr_wide + sp_refresh_mv_medical_record_fact），失败上抛标 failed 语义不变，批次信息带双耗时
+  - services/quota/backend/src/sql/medical_analytics.py：27 处 `drg`.`medical_record_fact` → `drg`.`mv_medical_record_fact`（quota 侧引用全量集中此模块），模块头口径说明同步
+  - qa-tests/schema_check.py：ALLOWED_CROSS_READS quota 集合登记 drg.mv_medical_record_fact，删除已退役 t_drg_mr_flat 死登记（合并已删表，全仓零引用复核）
+  - docs/数据库Schema所有权与变更约定.md 3.1：同步上述跨库读条目变更
+- 验证：
+  - 迁移应用：bern-drg 启动 runner "已应用 V13（8 条语句，1068ms）"，版本 13 登记
+  - **数值一致性机械证明**：mv_medical_record_fact = 62,454 行；`SELECT * FROM medical_record_fact_src EXCEPT SELECT * FROM mv_medical_record_fact` 与反向 EXCEPT 均 **0 行**（双向对称差为空 = 逐列全等）
+  - **端点逐字节对照**：quota records/export 全周期 6.34s/6.36s（修复前 28.3s，flat 时代基线 7.0s——4.5× 提速），响应体 18,820,403B 与切换前逐字节同长、两次运行 md5 稳定；bern medical-safety 全周期 0.69s / 55,158B 与切换前同长；quota records 首页 0.02s
+  - 批末挂钩实测：真实调用 run_drg_case_batch（水位到尾增量 0 行）——mv_drg_mr_wide 刷新 11.74s + mv_medical_record_fact 刷新 3.06s 串联执行，批次信息完整
+  - schema_check ERROR=0（新登记生效）；compileall/pyflakes 改动文件 0 告警
+- 未动：v_drg_mr_wide/mv_drg_mr_wide 本体与刷新过程、medical_record_fact 视图对外语义（改读物化表后列名/列序/列类型不变）、t_drg_mr 写侧链路、quota 前端、其余服务、start-*.sh、env.conf；部署顺序约束已写入迁移头注释（quota 需在 bern 应用 V13 后重启）
+
 ## 2026-10-31 12:50 | 功能+验证 | 代码瘦身批次3+4：资产出库归档 + S7 防回退门禁 + 全量集成验证
 - 原因：一次性脚本与历史资产占仓库体积与维护注意力；S7 回退的根因之一是门禁无"服务层禁内联 SQL"约束（合并回退无人拦截）；收尾需全量集成验证与性能回归实测
 - 改动：

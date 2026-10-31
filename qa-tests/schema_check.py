@@ -68,8 +68,9 @@ ALLOWED_CROSS_READS = {
         "drg.medical_record_fact", "drg.t_drg_cn_drg", "drg.t_drg_cn_drg_weight",
         "drg.t_drg_cn_mdc", "drg.t_drg_group", "drg.t_drg_hqms_single_disease",
         "drg.v_drg_mr_wide",
-        # P1-2：病案报表读路径切换到 drg 物化平表（随 drg_case_batch 刷新；已核实 quota medical_analytics 直读）
-        "drg.t_drg_mr_flat",
+        # V13：病案读路径物化（medical_record_fact 改读物化表，随 drg_case_batch 批末
+        # sp_refresh_mv_medical_record_fact 刷新；t_drg_mr_flat 方案已随 10-31 合并退役）
+        "drg.mv_medical_record_fact",
         "admin.t_admin_physician",  # 科室医师计数/在职校验
     },
     "bern-drg": {"quota.t_quota_qc_data", "quota.t_quota_qc_ind"},

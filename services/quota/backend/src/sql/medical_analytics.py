@@ -1,8 +1,9 @@
 """运营决策中心原生 SQL（S7 重收敛：自 services/medical_analytics_service.py 搬入）。
 
 口径说明：
-- 病案读模型 `drg`.`medical_record_fact`；宽表兼容视图 `drg`.`v_drg_mr_wide`
-  供费用控制 / HQMS 报表取费用分项列。
+- 病案读模型 `drg`.`mv_medical_record_fact`（V13 物化表，实时口径见
+  `drg`.`medical_record_fact_src`，批末由 bern-drg runners 刷新）；宽表兼容视图
+  `drg`.`v_drg_mr_wide` 供费用控制 / HQMS 报表取费用分项列。
 - 跨库表一律 `` `库名`.`表名` `` 全限定（MySQL 无 search_path）。
 - 参数一律 $n 编号占位符（由 ywjg_common.sqlbind 渲染为 MySQL 字面量）；
   动态条件经本模块 builder 函数拼接静态片段并参数化，排序/告警类型走白名单，
@@ -148,7 +149,7 @@ def p90_sql(where: str = "") -> str:
     rn = 0.9*(n-1)+1 处相邻两名的均值。"""
     return ("(SELECT AVG(t.total_cost) FROM ("
             "SELECT total_cost, ROW_NUMBER() OVER (ORDER BY total_cost) AS rn, "
-            f"COUNT(*) OVER () AS n FROM `drg`.`medical_record_fact` WHERE total_cost IS NOT NULL{where}) t "
+            f"COUNT(*) OVER () AS n FROM `drg`.`mv_medical_record_fact` WHERE total_cost IS NOT NULL{where}) t "
             "WHERE t.rn IN (FLOOR(0.9 * (t.n - 1) + 1), CEIL(0.9 * (t.n - 1) + 1)))")
 
 
@@ -291,7 +292,7 @@ def overview_sql(where: str) -> str:
                    los_days, total_cost, has_surgery, surgery_level,
                    is_death, is_noncompliant, dx_name,
                    surgery_name, surgery_code
-            FROM `drg`.`medical_record_fact` f
+            FROM `drg`.`mv_medical_record_fact` f
             WHERE 1 = 1 {where}
         ),
         mvi AS (
@@ -327,7 +328,7 @@ def gender_age_sql(where: str) -> str:
         FROM (
             SELECT gender,
                    CASE WHEN age REGEXP '^[0-9]+(\\\\.[0-9]+)?$' THEN age ELSE NULL END AS age_num
-            FROM `drg`.`medical_record_fact`
+            FROM `drg`.`mv_medical_record_fact`
             WHERE 1 = 1 {where}
         ) a
         WHERE a.age_num IS NOT NULL
@@ -353,7 +354,7 @@ def filters_dept_sql(where: str) -> str:
     """筛选字典：科室列表（含出院量）。"""
     return f"""
         SELECT d.dept_code, d.dept_name, COUNT(*) AS discharges
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         JOIN `drg`.`t_drg_dept_dict` d ON d.dept_code = f.dept_code AND d.is_deleted = 0
         WHERE 1 = 1 {where}
         GROUP BY d.dept_code, d.dept_name
@@ -364,7 +365,7 @@ def filters_dept_sql(where: str) -> str:
 def filters_month_sql(where: str) -> str:
     """筛选字典：月份列表。"""
     return f"""
-        SELECT DISTINCT month_key FROM `drg`.`medical_record_fact`
+        SELECT DISTINCT month_key FROM `drg`.`mv_medical_record_fact`
         WHERE 1 = 1 {where}
         ORDER BY month_key
         """
@@ -399,7 +400,7 @@ def disease_groups_total_sql(where: str) -> str:
     """病组总数（子查询去重统计）。"""
     return f"""
         SELECT COUNT(*) FROM (
-            SELECT 1 FROM `drg`.`medical_record_fact` f
+            SELECT 1 FROM `drg`.`mv_medical_record_fact` f
             WHERE f.dx_code IS NOT NULL AND f.dx_name IS NOT NULL AND f.dx_name <> '-'
             {where}
             GROUP BY f.dx_code, f.dx_name
@@ -419,7 +420,7 @@ def disease_groups_list_sql(where: str, n_args: int, sort_col: str, order_dir: s
             COALESCE(SUM(CASE WHEN f.is_death THEN 1 ELSE 0 END), 0) AS death_count,
             COALESCE(SUM(CASE WHEN f.has_surgery THEN 1 ELSE 0 END), 0) AS surgery_count,
             COUNT(DISTINCT f.dept_code) AS dept_count
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE f.dx_code IS NOT NULL AND f.dx_name IS NOT NULL AND f.dx_name <> '-'
         {where}
         GROUP BY f.dx_code, f.dx_name
@@ -509,7 +510,7 @@ def dept_stats_mvi_sql(mvi_where: str) -> str:
     """微创手术数（按科室）——用 EXISTS 标量子查询：直接 JOIN 会让 COUNT(*) 翻倍。"""
     return f"""
         SELECT f.dept_code, COUNT(*) AS minimal
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE (EXISTS (
             SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
             WHERE s.procedure_name = f.surgery_name
@@ -570,7 +571,7 @@ def guokao_kpi_sql(where: str) -> str:
             COALESCE(SUM(CASE WHEN surgery_level = '4' THEN 1 ELSE 0 END), 0) AS level4,
             COALESCE(SUM(CASE WHEN day_surgery = '1' THEN 1 ELSE 0 END), 0) AS day_surgery,
             ROUND(AVG(los_days), 1) AS avg_los
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE 1=1 {where}
         """
 
@@ -579,7 +580,7 @@ def guokao_mvi_sql(where: str) -> str:
     """国考微创手术数（使用 EXISTS 避免行膨胀）。"""
     return f"""
         SELECT COUNT(*) AS minimal
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE 1=1 {where}
           AND (EXISTS (
             SELECT 1 FROM `drg`.`t_drg_surgery_catalog` s
@@ -605,7 +606,7 @@ def guokao_low_risk_query(where: str, args: list[str]) -> tuple[str, list[Any]]:
         SELECT
             COALESCE(SUM(CASE WHEN dx_name REGEXP {low_risk_ph} THEN 1 ELSE 0 END), 0) AS low_risk_total,
             COALESCE(SUM(CASE WHEN is_death AND dx_name REGEXP {low_risk_ph} THEN 1 ELSE 0 END), 0) AS low_risk_deaths
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE 1=1 {where}
         """
     return sql, low_risk_args
@@ -617,7 +618,7 @@ def guokao_single_disease_sql(where: str) -> str:
         SELECT
             COUNT(*) AS total_sd,
             COALESCE(SUM(CASE WHEN is_death THEN 1 ELSE 0 END), 0) AS sd_deaths
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE 1=1 {where}
           AND {_SD_HIT}
         """
@@ -627,7 +628,7 @@ def guokao_monthly_agg_sql() -> str:
     """国考指标月度趋势（月度趋势与科室分布共用 _GUOKAO_AGG_COLUMNS）。"""
     return f"""
             SELECT month_key AS grp, {_GUOKAO_AGG_COLUMNS}
-            FROM `drg`.`medical_record_fact` f
+            FROM `drg`.`mv_medical_record_fact` f
             GROUP BY month_key
             ORDER BY month_key
             """
@@ -637,7 +638,7 @@ def guokao_dept_agg_sql() -> str:
     """国考指标科室分布。"""
     return f"""
             SELECT dept_code AS grp_code, dept_name AS grp_name, {_GUOKAO_AGG_COLUMNS}
-            FROM `drg`.`medical_record_fact` f
+            FROM `drg`.`mv_medical_record_fact` f
             GROUP BY dept_code, dept_name
             """
 
@@ -717,7 +718,7 @@ def records_where(
 
 def records_count_sql(where: str) -> str:
     """病案明细总数。"""
-    return f"SELECT COUNT(*) FROM `drg`.`medical_record_fact` WHERE 1=1 {where}"
+    return f"SELECT COUNT(*) FROM `drg`.`mv_medical_record_fact` WHERE 1=1 {where}"
 
 
 def records_list_sql(where: str, idx: int, sort_col: str, order_dir: str) -> str:
@@ -727,7 +728,7 @@ def records_list_sql(where: str, idx: int, sort_col: str, order_dir: str) -> str
                surgery_name, surgery_level, los_days, total_cost, self_pay,
                discharge_way, discharge_date, gender, age, pay_way, admission_way,
                record_quality
-        FROM `drg`.`medical_record_fact`
+        FROM `drg`.`mv_medical_record_fact`
         WHERE 1=1 {where}
         ORDER BY {sort_col} {order_dir}, id {order_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -770,7 +771,7 @@ def quality_summary_sql(where: str) -> str:
             COALESCE(SUM(CASE WHEN record_quality = '乙' THEN 1 ELSE 0 END), 0) AS quality_yi,
             COALESCE(SUM(CASE WHEN record_quality = '丙' THEN 1 ELSE 0 END), 0) AS quality_bing,
             COALESCE(SUM(CASE WHEN record_quality IS NULL OR record_quality = '' THEN 1 ELSE 0 END), 0) AS quality_unrated
-        FROM `drg`.`medical_record_fact`
+        FROM `drg`.`mv_medical_record_fact`
         WHERE 1=1 {where}
         """
 
@@ -843,7 +844,7 @@ def alert_predicate_clause(
 
 def alerts_count_sql(where: str) -> str:
     """异常病例总数。"""
-    return f"SELECT COUNT(*) AS cnt FROM `drg`.`medical_record_fact` WHERE {where}"
+    return f"SELECT COUNT(*) AS cnt FROM `drg`.`mv_medical_record_fact` WHERE {where}"
 
 
 def alerts_list_sql(where: str, idx: int) -> str:
@@ -852,7 +853,7 @@ def alerts_list_sql(where: str, idx: int) -> str:
         SELECT id, id AS patient_no, dept_name, dx_name, los_days, total_cost,
                discharge_way, discharge_date, gender, age,
                is_death, is_noncompliant
-        FROM `drg`.`medical_record_fact`
+        FROM `drg`.`mv_medical_record_fact`
         WHERE {where}
         ORDER BY discharge_date DESC
         LIMIT ${idx} OFFSET ${idx + 1}
@@ -878,7 +879,7 @@ def quality_trends_sql() -> str:
                COALESCE(SUM(CASE WHEN $1 IS NOT NULL AND total_cost IS NOT NULL AND total_cost > $1
                                  THEN 1 ELSE 0 END), 0) AS high_cost,
                COALESCE(SUM(CASE WHEN is_death OR is_noncompliant THEN 1 ELSE 0 END), 0) AS replan
-        FROM `drg`.`medical_record_fact`
+        FROM `drg`.`mv_medical_record_fact`
         GROUP BY month_key
         ORDER BY month_key DESC
         LIMIT $2
@@ -953,7 +954,7 @@ def single_diseases_agg_sql(where_clauses: list[str], having: str) -> str:
                        COUNT(los_days) AS los_cnt, SUM(los_days) AS los_sum,
                        COUNT(total_cost) AS cost_cnt, SUM(total_cost) AS cost_sum,
                        SUM(CASE WHEN is_death THEN 1 ELSE 0 END) AS death_cnt
-                FROM `drg`.`medical_record_fact`
+                FROM `drg`.`mv_medical_record_fact`
                 WHERE dx_name IS NOT NULL
                 GROUP BY dx_name
             ) dx ON dx.dx_name LIKE CONCAT('%', TRIM(jt.kw), '%')
@@ -1004,7 +1005,7 @@ def single_disease_monthly_sql() -> str:
                ROUND(AVG(f.los_days), 1) AS avg_los,
                ROUND(AVG(f.total_cost), 0) AS avg_cost,
                COALESCE(SUM(CASE WHEN f.is_death THEN 1 ELSE 0 END), 0) AS death_count
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE {_sd_keywords_hit_sql()}
         GROUP BY f.month_key
         ORDER BY f.month_key
@@ -1015,7 +1016,7 @@ def single_disease_dept_sql() -> str:
     """单病种科室分布（Top 10）。"""
     return f"""
         SELECT dept_code, dept_name, COUNT(*) AS case_count
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE {_sd_keywords_hit_sql()}
         GROUP BY dept_code, dept_name
         ORDER BY case_count DESC
@@ -1027,7 +1028,7 @@ def single_disease_top_sql() -> str:
     """单病种最新病例 Top 20。"""
     return f"""
         SELECT id, dept_name, los_days, total_cost, is_death
-        FROM `drg`.`medical_record_fact` f
+        FROM `drg`.`mv_medical_record_fact` f
         WHERE {_sd_keywords_hit_sql()}
         ORDER BY discharge_date DESC
         LIMIT 20
@@ -1107,7 +1108,7 @@ def medical_records_join_where(where_clauses: list[str]) -> str:
 
 def medical_records_count_sql(where: str) -> str:
     """病案明细 v2 总数。"""
-    return f"SELECT COUNT(*) AS cnt FROM `drg`.`medical_record_fact` WHERE {where}"
+    return f"SELECT COUNT(*) AS cnt FROM `drg`.`mv_medical_record_fact` WHERE {where}"
 
 
 def medical_records_list_sql(where: str, idx: int, sort_col: str, order_dir: str) -> str:
@@ -1116,7 +1117,7 @@ def medical_records_list_sql(where: str, idx: int, sort_col: str, order_dir: str
         SELECT id, id AS patient_no, dept_name, dx_code, dx_name,
                surgery_name, surgery_level, los_days, total_cost, self_pay,
                discharge_way, discharge_date, gender, age, pay_way, admission_way, record_quality
-        FROM `drg`.`medical_record_fact`
+        FROM `drg`.`mv_medical_record_fact`
         WHERE {where}
         ORDER BY {sort_col} {order_dir}, id {order_dir}
         LIMIT ${idx} OFFSET ${idx + 1}
