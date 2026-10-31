@@ -96,6 +96,7 @@ tests/
 
 # 归档文件（不提交到 git）
 .archive/
+归档文件/
 
 # Playwright browsers (large binaries, install locally)
 qa-tests/.playwright-browsers/

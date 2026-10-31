@@ -8,6 +8,17 @@
 > - "未动声明"必填：明确写出本次**没有**触碰的范围，用于收尾自查是否越界
 > - 验证证据必须真实（命令 + 实际输出结论），禁止"应该没问题"式表述
 
+## 2026-10-31 12:50 | 功能+验证 | 代码瘦身批次3+4：资产出库归档 + S7 防回退门禁 + 全量集成验证
+- 原因：一次性脚本与历史资产占仓库体积与维护注意力；S7 回退的根因之一是门禁无"服务层禁内联 SQL"约束（合并回退无人拦截）；收尾需全量集成验证与性能回归实测
+- 改动：
+  - 资产出库 47 文件（拷贝留底至本地 归档文件/，git rm 出库；归档文件/ 已加入 .gitignore）：qa-tests 一次性脚本 18 个（e2e/deep_scan、diag_*×6、verify_*×9 共 16 件 + api/diag_security_extra、api/data_census，1805 行；删前核实 run_e2e.py 零引用）；tools 7 件（PG→MySQL 迁移转换器 ddl_convert/gen_triggers/view_convert/regen、已跑完的德宏导入器 import_dhrm_boards/import_dhrm_settlement、verify_boards_data.mjs）+ tools/mysql-migration/archive/ PG 时代归档整体；根 reports/ 2 个历史扫描 JSON（目录保留，仍为 test_get_endpoints 运行时产物目录）；根 package.json 删 devDependency mysql2（唯一消费者随归档出库）
+  - 防回退门禁（qa-tests/schema_check.py）：新增"服务层禁内联 SQL"规则——AST 字符串字面量级扫描 services/api/engine/consume 四层，命中即 ERROR；白名单登记 administration 5 个 service 文件 S7 未覆盖存量（24 处，整改期限 2026-12-31，到期未收敛即 ERROR，沿用 KNOWN_VIOLATIONS 期限机制）；门禁代码与批次1 schema_check 路径修复同文件耦合，随批次1+2 提交入库，本条登记上线
+- 验证：
+  - 门禁：正向 ERROR=0（存量 5 文件登记 S7-WHITELIST=5）；负向探针文件实测可拦截（注入内联 SELECT → ERROR=1，删除后恢复 0）
+  - 集成：start-dev.sh 全量启动 13/13 ✓；pytest 单测 250 通过 + api 29/29（QA_USER/QA_PASS 注入）；e2e 76/76 页通过；六前端 build:local（vue-tsc）全绿；schema_check ERROR=0
+  - 性能实测（62k 病案）：bern medical-safety 全周期 0.25~0.30s（基线 0.73s，达标）；**quota records/export 全周期 28.3s——对 10-30 基线 7.0s 明显回归**。根因坐实：10-31 合并读模型切换退役 t_drg_mr_flat 后，quota 病案明细/导出走 drg.medical_record_fact 实时投影视图（v_drg_mr_wide→814 列物化表上每行 STR_TO_DATE/CAST+字典 JOIN），导出 63 批 × 每批 ~0.31s 固定重算（深页/空页同耗，实测坐实与 OFFSET 无关）；属合并引入回归，与本次瘦身改动无关（S7 为逐字节等价搬移）。修复建议：照远程 mv_drg_mr_wide 同款模式物化 mv_medical_record_fact（27 列）+ sp_refresh + runners.py 批末刷新挂钩 + quota 病案读路径切换 + schema_check 跨库读登记，数值一致性按 62,454 行逐列核对
+- 未动：tools CI 活跃 5 件（apply_baselines/verify_baselines/audit_partitions/check_service_sql/sweep_read_paths）与 gen_schema_doc.py、运维脚本 seed_dept_dict_from_mr/seed_drg_catalogs/import_test_data、qa-tests 常驻回归资产 26 件与扫描矩阵 6 件、全部业务代码行为、db/migration、env.conf、start-*.sh
+
 ## 2026-10-31 12:20 | 清理 | 代码瘦身批次2：死代码全量删除 + 依赖清理（零引用逐项复核）
 - 原因：合并缝合产生新孤儿（探查代理全仓交叉引用扫描 ~381 行高置信项）；依赖存在零引用残留；顺带清理 administration 既有未用 import 长尾（pyflakes 全量扫出）
 - 改动：

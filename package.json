@@ -16,8 +16,5 @@
     "build:drg": "npm run build --workspace services/bern-drg/frontend",
     "build:datafront": "npm run build --workspace services/data-front/frontend",
     "build:local": "npm run build:local --workspaces --if-present"
-  },
-  "devDependencies": {
-    "mysql2": "^3.24.6"
   }
 }
