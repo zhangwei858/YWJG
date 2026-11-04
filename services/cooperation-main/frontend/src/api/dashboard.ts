@@ -134,6 +134,10 @@ export interface LeaderKPI {
   total_physicians: number
   credential_compliance_rate: number
   supervision_pass_rate: number
+  record_grade_a_rate: number
+  surgery_check_rate: number
+  metric_pass_rate: number
+  unreasonable_drug_rate: number
 }
 
 export interface CredentialAlerts {

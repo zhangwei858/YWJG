@@ -187,3 +187,82 @@ async def fetch_dept_summary(req: QualityDeptSummaryQuery) -> list[dict]:
     return await _db.fetch(
         DEPT_SUMMARY_SQL.format(where=where), *args,
     )
+
+
+# ============================================================
+# 医政过程指标自动取数（数据源归位 administration，2026-11-04）
+# 质量看板汇总不再依赖手工填报：7 项指标按科室（dept_id=0 为全院）实时计算，
+# 口径与 administration 业务状态机一致；手术安全核查无对应业务数据源，仍保留手工。
+# 跨库读契约见 docs/数据库Schema所有权与变更约定.md 3.1。
+# ============================================================
+AUTO_ADMIN_METRICS_SQL = """
+SELECT 'SV_DONE' AS indicator_code, IFNULL(x.dept_id, 0) AS dept_id, d.dept_name, x.value
+FROM (
+    SELECT s.dept_id, ROUND(SUM(s.result IS NOT NULL) / NULLIF(COUNT(*), 0) * 100, 2) AS value
+    FROM `admin`.`t_admin_superv_rec` s
+    WHERE s.is_deleted = 0
+    GROUP BY s.dept_id WITH ROLLUP
+) x LEFT JOIN `public`.`department` d ON d.id = x.dept_id AND d.is_deleted = 0
+UNION ALL
+SELECT 'SV_FIX', IFNULL(x.dept_id, 0), d.dept_name, x.value
+FROM (
+    SELECT s.dept_id,
+           ROUND(SUM(s.status = 3) / NULLIF(SUM(s.status IN (2, 3)), 0) * 100, 2) AS value
+    FROM `admin`.`t_admin_superv_rec` s
+    WHERE s.is_deleted = 0
+    GROUP BY s.dept_id WITH ROLLUP
+) x LEFT JOIN `public`.`department` d ON d.id = x.dept_id AND d.is_deleted = 0
+UNION ALL
+SELECT 'INC_FIX', IFNULL(x.dept_id, 0), d.dept_name, x.value
+FROM (
+    SELECT i.dept_id,
+           ROUND(SUM(i.status IN (3, 4)) / NULLIF(COUNT(*), 0) * 100, 2) AS value
+    FROM `admin`.`t_admin_incident` i
+    WHERE i.is_deleted = 0
+    GROUP BY i.dept_id WITH ROLLUP
+) x LEFT JOIN `public`.`department` d ON d.id = x.dept_id AND d.is_deleted = 0
+UNION ALL
+SELECT 'CRED_VALID', IFNULL(x.dept_id, 0), d.dept_name, x.value
+FROM (
+    SELECT p.dept_id,
+           ROUND(SUM(c.status = 1 AND (c.expiry_date IS NULL OR c.expiry_date >= CURDATE()))
+                 / NULLIF(SUM(c.status IN (1, 2)), 0) * 100, 2) AS value
+    FROM `admin`.`t_admin_credential` c
+    JOIN `admin`.`t_admin_physician` p ON p.id = c.physician_id AND p.is_deleted = 0
+    WHERE c.is_deleted = 0
+    GROUP BY p.dept_id WITH ROLLUP
+) x LEFT JOIN `public`.`department` d ON d.id = x.dept_id AND d.is_deleted = 0
+UNION ALL
+SELECT 'CRED_EXP', IFNULL(x.dept_id, 0), d.dept_name, x.value
+FROM (
+    SELECT p.dept_id, SUM(c.status = 2) AS value
+    FROM `admin`.`t_admin_credential` c
+    JOIN `admin`.`t_admin_physician` p ON p.id = c.physician_id AND p.is_deleted = 0
+    WHERE c.is_deleted = 0
+    GROUP BY p.dept_id WITH ROLLUP
+) x LEFT JOIN `public`.`department` d ON d.id = x.dept_id AND d.is_deleted = 0
+UNION ALL
+SELECT 'CONSULT_TIME', IFNULL(x.dept_id, 0), d.dept_name, x.value
+FROM (
+    SELECT k.apply_dept_id AS dept_id,
+           ROUND(SUM(k.status = 3 AND k.consulted_at <= k.required_time)
+                 / NULLIF(SUM(k.status = 3), 0) * 100, 2) AS value
+    FROM `admin`.`t_admin_consult` k
+    WHERE k.is_deleted = 0
+    GROUP BY k.apply_dept_id WITH ROLLUP
+) x LEFT JOIN `public`.`department` d ON d.id = x.dept_id AND d.is_deleted = 0
+UNION ALL
+SELECT 'CONSULT_DONE', IFNULL(x.dept_id, 0), d.dept_name, x.value
+FROM (
+    SELECT k.apply_dept_id AS dept_id,
+           ROUND(SUM(k.status = 3) / NULLIF(SUM(k.status <> 4), 0) * 100, 2) AS value
+    FROM `admin`.`t_admin_consult` k
+    WHERE k.is_deleted = 0
+    GROUP BY k.apply_dept_id WITH ROLLUP
+) x LEFT JOIN `public`.`department` d ON d.id = x.dept_id AND d.is_deleted = 0
+"""
+
+
+async def fetch_admin_metrics() -> list[dict]:
+    """医政过程指标自动取数（按科室 + 全院汇总行）。"""
+    return await _db.fetch(AUTO_ADMIN_METRICS_SQL)

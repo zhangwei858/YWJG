@@ -37,7 +37,6 @@ PH_ASSESSMENT_INDICATORS = [
     {"dim": "运营效率", "code": "E-08", "name": "出院患者平均住院日", "unit": "天", "target": "≤9", "dir": "越低越好", "monitor": False, "weight": 1},
     {"dim": "运营效率", "code": "E-09", "name": "每名执业医师日均担负诊疗人次", "unit": "人次", "target": "≤10", "dir": "适中", "monitor": False, "weight": 1},
     # 持续发展 (8项, 4项国家监测)
-    {"dim": "持续发展", "code": "F-01", "name": "专科能力（CMI）", "unit": "值", "target": "≥1.0", "dir": "越高越好", "monitor": True, "weight": 2},
     {"dim": "持续发展", "code": "F-02", "name": "手术患者术后住院期间死亡率", "unit": "%", "target": "≤0.5", "dir": "越低越好", "monitor": False, "weight": 1},
     {"dim": "持续发展", "code": "F-03", "name": "住院医师首次医师资格考试通过率", "unit": "%", "target": "≥80", "dir": "越高越好", "monitor": False, "weight": 1},
     {"dim": "持续发展", "code": "F-04", "name": "医院承担培养医学人才工作成效", "unit": "分", "target": "≥80", "dir": "越高越好", "monitor": False, "weight": 1},
@@ -74,7 +73,18 @@ async def seed_ph_assessment() -> int:
         logger.info("[seed] 非开发环境跳过绩效考核模拟种子数据（app_env=%s）", app_env)
         return 0
 
-    # 检查是否已有数据
+    lock = await db.fetchval("SELECT GET_LOCK('ywjg.seed.ph_assessment', 10)")
+    if int(lock or 0) != 1:
+        logger.warning("[seed] 未取得播种锁，跳过本次绩效考核种子")
+        return 0
+    try:
+        return await _seed_ph_locked()
+    finally:
+        await db.execute("SELECT RELEASE_LOCK('ywjg.seed.ph_assessment')")
+
+
+async def _seed_ph_locked() -> int:
+    # 持锁后复查：双实例同时启动时 count 检查与插入之间无锁会各播一遍（曾产生 76 行）
     count = await db.fetchval(sql.PH_IND_COUNT)
     if count and int(count) > 0:
         logger.info("[seed] ph_assessment 数据已存在，跳过")

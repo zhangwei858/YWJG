@@ -223,6 +223,62 @@ LEADER_CREDENTIAL_ALERTS = """
         WHERE c.status = 1 AND c.is_deleted = 0 AND c.expiry_date IS NOT NULL{cwhere}
         """
 
+# 病历甲级率（quota 病案首页质控记录；甲级/全部）
+LEADER_RECORD_GRADE_A = """
+        SELECT
+            COALESCE(SUM(CASE WHEN h.status = '甲级' THEN 1 ELSE 0 END), 0) AS grade_a,
+            COUNT(*) AS total
+        FROM `quota`.`t_quota_home_qc` h
+        WHERE h.is_deleted = 0{owhere}
+        """
+
+# 手术安全核查率（quota 质控填报最新期 SURG_CHECK 各科均值）
+LEADER_SURGERY_CHECK_RATE = """
+        SELECT ROUND(AVG(q.value), 2) AS rate
+        FROM `quota`.`t_quota_qc_data` q
+        WHERE q.indicator_code = 'SURG_CHECK' AND q.is_deleted = 0
+          AND q.period_start = (
+              SELECT MAX(period_start) FROM `quota`.`t_quota_qc_data`
+              WHERE indicator_code = 'SURG_CHECK' AND is_deleted = 0
+          ){qwhere}
+        """
+
+# 指标达标率（最新报告期：实际值按指标方向对比科室年度目标阈值）
+LEADER_METRIC_PASS_RATE = """
+        SELECT
+            COALESCE(SUM(CASE
+                WHEN m.direction = '越高越好' AND d.actual_value >= t.passing_threshold THEN 1
+                WHEN m.direction = '越低越好' AND d.actual_value <= t.passing_threshold THEN 1
+                WHEN m.direction = '适中'
+                     AND ABS(d.actual_value - t.target_value)
+                         <= ABS(t.target_value - t.passing_threshold) THEN 1
+                ELSE 0 END), 0) AS passed,
+            COUNT(*) AS judged
+        FROM `quota`.`t_quota_metric_data` d
+        JOIN `quota`.`t_quota_metric` m ON m.id = d.metric_id AND m.is_deleted = 0
+        JOIN `quota`.`t_quota_metric_tgt` t
+          ON t.metric_id = d.metric_id AND t.report_dept_id = d.report_dept_id
+         AND t.target_year = CAST(LEFT(d.report_period, 4) AS UNSIGNED)
+         AND t.is_deleted = 0
+        WHERE d.is_deleted = 0
+          AND d.actual_value IS NOT NULL AND t.passing_threshold IS NOT NULL
+          AND d.report_period = (
+              SELECT MAX(report_period) FROM `quota`.`t_quota_metric_data` WHERE is_deleted = 0
+          )
+        """
+
+# 不合理用药率（合理用药统计最新月：不合理例数/审核例数）
+LEADER_DRUG_UNREASONABLE = """
+        SELECT
+            COALESCE(SUM(du.unreasonable_count), 0) AS unreasonable,
+            COALESCE(SUM(du.audit_count), 0) AS audited
+        FROM `admin`.`t_admin_drug_usage` du
+        WHERE du.is_deleted = 0
+          AND du.record_month = (
+              SELECT MAX(record_month) FROM `admin`.`t_admin_drug_usage` WHERE is_deleted = 0
+          ){duwhere}
+        """
+
 LEADER_INCIDENT_TREND = """
         SELECT
             CAST(DATE_FORMAT(occur_time, '%Y-%m-01') AS DATE) AS month,

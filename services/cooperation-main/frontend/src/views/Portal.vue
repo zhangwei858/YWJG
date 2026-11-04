@@ -200,21 +200,28 @@ const TICK_OPTS: Intl.DateTimeFormatOptions = {
 function tick() { currentTime.value = new Date().toLocaleString('zh-CN', TICK_OPTS) }
 
 // ===== KPI 数据 =====
-const kpiValue = ref({ credential_compliance_rate: 0, supervision_pass_rate: 0 })
+const kpiValue = ref({
+  credential_compliance_rate: 0,
+  supervision_pass_rate: 0,
+  record_grade_a_rate: 0,
+  surgery_check_rate: 0,
+  metric_pass_rate: 0,
+  unreasonable_drug_rate: 0,
+})
 const credentialAlerts = ref({ urgent: 0, warning: 0, notice: 0 })
 
 const kpis = computed(() => [
   { label:'资质合规率', value: kpiValue.value.credential_compliance_rate ?? null, fmt: 1, unit:'%', icon:DocumentChecked,
     accentClass:'accent-blue', iconBg:'rgba(59,130,246,.08)', iconColor:'#3b82f6' },
-  { label:'病历甲级率', value: null, unit:'%', icon:Check,
+  { label:'病历甲级率', value: kpiValue.value.record_grade_a_rate ?? null, unit:'%', icon:Check,
     accentClass:'accent-green', iconBg:'rgba(16,185,129,.08)', iconColor:'#10b981' },
-  { label:'手术安全核查率', value: null, unit:'%', icon:Check,
+  { label:'手术安全核查率', value: kpiValue.value.surgery_check_rate ?? null, unit:'%', icon:Check,
     accentClass:'accent-amber', iconBg:'rgba(245,158,11,.08)', iconColor:'#f59e0b' },
-  { label:'指标达标率', value: null, unit:'%', icon:TrendCharts,
+  { label:'指标达标率', value: kpiValue.value.metric_pass_rate ?? null, unit:'%', icon:TrendCharts,
     accentClass:'accent-purple', iconBg:'rgba(139,92,246,.08)', iconColor:'#8b5cf6' },
   { label:'待处理预警', value: credentialAlerts.value.urgent + credentialAlerts.value.warning, unit:'条', icon:Warning,
     accentClass:'accent-red', iconBg:'rgba(239,68,68,.08)', iconColor:'#ef4444' },
-  { label:'不合理用药率', value: null, unit:'%', icon:DataAnalysis,
+  { label:'不合理用药率', value: kpiValue.value.unreasonable_drug_rate ?? null, unit:'%', icon:DataAnalysis,
     accentClass:'accent-cyan', iconBg:'rgba(6,182,212,.08)', iconColor:'#06b6d4' },
 ])
 
@@ -261,7 +268,7 @@ const APP_URLS: Record<string, string> = {
 interface Svc { key:string; title:string; description:string; icon:any; grad:string; url:string; actions:string[] }
 const services: Svc[] = [
   { key:'bern-drg',      title:'DRG综合运行分析', description:'分组查询、病组分析与病案报表',     icon:DataAnalysis,  grad:'linear-gradient(135deg,#3b82f6,#60a5fa)', url:APP_URLS['bern-drg'], actions:['质量看板','入组统计','病组分析','入组推理','病案报表'] },
-  { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:APP_URLS['medical-quality'], actions:['三级查房','合理用药','MDT会诊','不良事件','预警记录'] },
+  { key:'medical-quality', title:'医疗质控与安全预警', description:'医疗事件监控、合规监管与风险防范', icon:Warning, grad:'linear-gradient(135deg,#ef4444,#f87171)', url:APP_URLS['medical-quality'], actions:['三级查房','合理用药','不良事件','预警记录'] },
   { key:'medical-admin',   title:'医务综合与人员管理', description:'人员档案、资质考核与日常院务办公', icon:Management, grad:'linear-gradient(135deg,#0ea5e9,#38bdf8)', url:APP_URLS['medical-admin'], actions:['医师档案','资质授权','医师考核','培训课程','排班管理'] },
   { key:'quota-analytics', title:'宏观决策与绩效评审', description:'运营决策分析、医疗服务分析与绩效评审', icon:TrendCharts, grad:'linear-gradient(135deg,#6366f1,#818cf8)', url:APP_URLS['quota-analytics'], actions:['监测总览','医疗服务分析','HQMS单病种','国考指标','评审概览'] },
   { key:'quota-qc',       title:'医疗质控与指标运维', description:'病案审查、缺陷分析与指标体系配置', icon:Reading,    grad:'linear-gradient(135deg,#10b981,#34d399)', url:APP_URLS['quota-qc'], actions:['病案首页质控','病历内涵质控','指标配置','指标看板'] },
@@ -439,7 +446,14 @@ async function loadDashboard() {
     ])
     // 拦截器已解包 response.data.data，这里拿到的直接是业务数据
     const d = dashRes || {}
-    kpiValue.value = d.kpi || { credential_compliance_rate: 0, supervision_pass_rate: 0 }
+    kpiValue.value = d.kpi || {
+      credential_compliance_rate: 0,
+      supervision_pass_rate: 0,
+      record_grade_a_rate: 0,
+      surgery_check_rate: 0,
+      metric_pass_rate: 0,
+      unreasonable_drug_rate: 0,
+    }
     credentialAlerts.value = d.credential_alerts || { urgent: 0, warning: 0, notice: 0 }
     
     // 不良事件趋势图

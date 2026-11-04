@@ -17,7 +17,6 @@ from ..sql.medical_analytics import (
     ALERT_TYPE_WHITELIST,
     DEPT_STATS_SORTS,
     DISEASE_GROUP_SORTS,
-    LOW_RISK_KEYWORDS,
     RECORDS_SORTS,
     SINGLE_DISEASE_SORTS,
 )
@@ -341,7 +340,7 @@ COMPUTABLE_INDICATORS: dict[str, str] = {
     "PF006": "level4_rate",       # 出院患者四级手术比例
     "PF024": "day_surgery_rate",  # 日间手术比例
     "PF026": "avg_los",           # 平均住院日
-    "PF014": "low_risk_death_rate",  # 低风险组死亡率（近似）
+    "PF014": "low_risk_death_rate",  # 低风险组死亡率（risk_level=1 病组口径）
     "PF010": "single_disease_rate",  # 单病种质量控制（近似）
 }
 
@@ -566,20 +565,14 @@ async def get_guokao_detail(indicator_code: str) -> dict:
         # 月度趋势与科室分布共用 _GUOKAO_AGG_COLUMNS + _guokao_value：
         # 原实现给 monthly 单独抄了一份方法链（只有 4 个方法），PF010/PF014 不在里面
         # → 详情里 value 恒 None；科室分布则 COUNT(*) 全量病例，不带指标口径。
-        monthly_rows = await db.fetch(
-            ma_sql.guokao_monthly_agg_sql(),
-            LOW_RISK_KEYWORDS,
-        )
+        monthly_rows = await db.fetch(ma_sql.guokao_monthly_agg_sql())
         for r in monthly_rows:
             result["monthly"].append({
                 "month": r["grp"],
                 "value": _guokao_value(method, _guokao_counts(r)),
             })
 
-        dept_rows = await db.fetch(
-            ma_sql.guokao_dept_agg_sql(),
-            LOW_RISK_KEYWORDS,
-        )
+        dept_rows = await db.fetch(ma_sql.guokao_dept_agg_sql())
         # top10 按"该指标口径的分母"降序（病例量），与改前的 ORDER BY cnt DESC 同族。
         # 排的是聚合后的少量分组，不参与分页，不会有 total 与页错位的风险。
         denom_key = _GUOKAO_DENOMINATOR[method]

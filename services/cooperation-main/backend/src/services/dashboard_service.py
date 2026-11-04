@@ -430,6 +430,45 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
         if pass_rate_row and pass_rate_row["total"] > 0 else 0.0
     )
 
+    # 病历甲级率（quota 首页质控）
+    rhwhere, rhargs = _org_where("h", org_id, 1)
+    record_row = await db.fetchrow(
+        dash_sql.LEADER_RECORD_GRADE_A.format(owhere=rhwhere),
+        *rhargs,
+    )
+    record_grade_a_rate = (
+        round(float(record_row["grade_a"]) / float(record_row["total"]) * 100, 2)
+        if record_row and record_row["total"] > 0 else 0.0
+    )
+
+    # 手术安全核查率（quota 质控填报最新期各科均值）
+    qwhere, qargs = _org_where("q", org_id, 1)
+    surgery_row = await db.fetchrow(
+        dash_sql.LEADER_SURGERY_CHECK_RATE.format(qwhere=qwhere),
+        *qargs,
+    )
+    surgery_check_rate = (
+        float(surgery_row["rate"]) if surgery_row and surgery_row["rate"] is not None else 0.0
+    )
+
+    # 指标达标率（最新报告期按指标方向对比年度目标阈值）
+    metric_row = await db.fetchrow(dash_sql.LEADER_METRIC_PASS_RATE)
+    metric_pass_rate = (
+        round(float(metric_row["passed"]) / float(metric_row["judged"]) * 100, 2)
+        if metric_row and metric_row["judged"] > 0 else 0.0
+    )
+
+    # 不合理用药率（合理用药统计最新月）
+    duwhere, duargs = _org_where("du", org_id, 1)
+    drug_row = await db.fetchrow(
+        dash_sql.LEADER_DRUG_UNREASONABLE.format(duwhere=duwhere),
+        *duargs,
+    )
+    unreasonable_drug_rate = (
+        round(float(drug_row["unreasonable"]) / float(drug_row["audited"]) * 100, 2)
+        if drug_row and drug_row["audited"] > 0 else 0.0
+    )
+
     # 资质到期预警分级
     credential_alerts = await db.fetchrow(
         dash_sql.LEADER_CREDENTIAL_ALERTS.format(cwhere=cwhere),
@@ -489,6 +528,10 @@ async def get_leader_dashboard(org_id: int | None = None) -> dict:
             "total_physicians": total_physicians or 0,
             "credential_compliance_rate": compliance_rate,
             "supervision_pass_rate": supervision_pass_rate,
+            "record_grade_a_rate": record_grade_a_rate,
+            "surgery_check_rate": surgery_check_rate,
+            "metric_pass_rate": metric_pass_rate,
+            "unreasonable_drug_rate": unreasonable_drug_rate,
         },
         "credential_alerts": {
             "urgent": credential_alerts["urgent"] if credential_alerts else 0,

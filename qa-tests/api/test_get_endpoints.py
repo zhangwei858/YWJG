@@ -25,7 +25,6 @@ PATH_SUBS = {
     "{notice_id}": "1",
     "{survey_id}": "1",
     "{complaint_id}": "1",
-    "{mdt_id}": "1",
     "{metric_id}": "1",
     "{chapter_id}": "1",
     "{section_id}": "1",

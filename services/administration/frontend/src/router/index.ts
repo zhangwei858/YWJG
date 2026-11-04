@@ -19,8 +19,6 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: 'ward-rounds', name: 'WardRounds', component: () => import('@/views/WardRounds.vue'), meta: { title: '三级查房', perm: 'ward_round:read' } },
       { path: 'drug-usage', name: 'DrugUsage', component: () => import('@/views/DrugUsage.vue'), meta: { title: '合理用药', perm: 'drug_usage:read' } },
-      { path: 'mdt', name: 'MdtList', component: () => import('@/views/MdtList.vue'), meta: { title: 'MDT会诊', perm: 'mdt:read' } },
-      { path: 'mdt/apply', name: 'MdtApply', component: () => import('@/views/MdtApply.vue'), meta: { title: '申请MDT', hidden: true, perm: 'mdt:create' } },
       { path: 'new-tech', name: 'NewTechList', component: () => import('@/views/NewTechList.vue'), meta: { title: '新技术准入', perm: 'new_tech:read' } },
       { path: 'new-tech/apply', name: 'NewTechApply', component: () => import('@/views/NewTechApply.vue'), meta: { title: '申请新技术', hidden: true, perm: 'new_tech:create' } },
       { path: 'incidents', name: 'IncidentList', component: () => import('@/views/IncidentList.vue'), meta: { title: '不良事件', perm: 'incident:read' } },

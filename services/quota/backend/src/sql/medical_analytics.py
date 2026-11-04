@@ -18,9 +18,16 @@ from typing import Any, Optional
 # 口径常量
 # ============================================================
 
-# 低风险(近似)死亡率口径：按低风险病种关键词近似匹配
-# （本期无独立低风险病种字典，第5期可接入官方低风险病种清单精化）
-LOW_RISK_KEYWORDS = "阑尾炎|剖宫产|正常分娩|白内障|疝|鞘膜积液|包皮环切|扁桃体"
+# 低风险组判定：病例所属病组 risk_level=1（与 bern-drg 质量报表同口径）。
+# 关联键：t_drg_main.record_id=病例 id，病组按 (drg_code, analysis_period) 对齐出院月份；
+# 真库全期核对（2025-09~2026-10）与 t_drg_group 汇总口径逐月完全一致。
+def low_risk_case_predicate(alias: str = "f") -> str:
+    return (
+        "EXISTS (SELECT 1 FROM `drg`.`t_drg_main` lrm "
+        "JOIN `drg`.`t_drg_group` lrg ON lrg.drg_code = lrm.drg_code "
+        f"AND lrg.analysis_period = {alias}.month_key AND lrg.risk_level = 1 AND lrg.is_deleted = 0 "
+        f"WHERE lrm.record_id = {alias}.id)"
+    )
 
 # ============================================================
 # 视图迁移：原 MEDICAL_RECORD_FACT / DEPT_MONTHLY_STATS / DISEASE_GROUP_STATS
@@ -197,8 +204,8 @@ _GUOKAO_AGG_COLUMNS = f"""
                 WHERE s.procedure_code = f.surgery_code
                   AND s.is_minimally_invasive = 1 AND s.is_deleted = 0
             )) THEN 1 ELSE 0 END), 0) AS minimal,
-            COALESCE(SUM(CASE WHEN f.dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_total,
-            COALESCE(SUM(CASE WHEN f.is_death AND f.dx_name REGEXP $1 THEN 1 ELSE 0 END), 0) AS low_risk_deaths,
+            COALESCE(SUM(CASE WHEN {low_risk_case_predicate('f')} THEN 1 ELSE 0 END), 0) AS low_risk_total,
+            COALESCE(SUM(CASE WHEN f.is_death AND {low_risk_case_predicate('f')} THEN 1 ELSE 0 END), 0) AS low_risk_deaths,
             COALESCE(SUM(CASE WHEN {_SD_HIT} THEN 1 ELSE 0 END), 0) AS sd_total,
             COALESCE(SUM(CASE WHEN {_SD_HIT} AND f.is_death THEN 1 ELSE 0 END), 0) AS sd_deaths
 """
@@ -275,8 +282,8 @@ def overview_sql(where: str) -> str:
                 COALESCE(SUM(CASE WHEN m.is_minimal > 0 THEN 1 ELSE 0 END), 0) AS minimal,
                 COALESCE(SUM(CASE WHEN is_death THEN 1 ELSE 0 END), 0) AS deaths,
                 COALESCE(SUM(CASE WHEN is_noncompliant THEN 1 ELSE 0 END), 0) AS noncompliant,
-                COALESCE(SUM(CASE WHEN dx_name REGEXP '{LOW_RISK_KEYWORDS}' THEN 1 ELSE 0 END), 0) AS low_risk_total,
-                COALESCE(SUM(CASE WHEN is_death AND dx_name REGEXP '{LOW_RISK_KEYWORDS}' THEN 1 ELSE 0 END), 0) AS low_risk_deaths
+                COALESCE(SUM(CASE WHEN {low_risk_case_predicate('f')} THEN 1 ELSE 0 END), 0) AS low_risk_total,
+                COALESCE(SUM(CASE WHEN is_death AND {low_risk_case_predicate('f')} THEN 1 ELSE 0 END), 0) AS low_risk_deaths
             FROM filtered f
             LEFT JOIN mvi m ON m.id = f.id"""
     dims = ("month_key", "pay_way", "admission_way")
@@ -595,21 +602,15 @@ def guokao_mvi_sql(where: str) -> str:
 
 
 def guokao_low_risk_query(where: str, args: list[str]) -> tuple[str, list[Any]]:
-    """低风险死亡率（近似）计数查询。
-
-    正则必须自己占一个编号：与 month_key 共用 $1 时 sqlbind 不会报错（实参全被引用，
-    SHR-032 只对未用实参告警），表现是静默按 `month_key='<正则>'` 过滤出 0 行 → PF014 恒 0。
-    """
-    low_risk_args = [*args, LOW_RISK_KEYWORDS]
-    low_risk_ph = f"${len(low_risk_args)}"
+    """低风险死亡率计数（risk_level=1 病组口径，与 bern-drg 质量报表一致）。"""
     sql = f"""
         SELECT
-            COALESCE(SUM(CASE WHEN dx_name REGEXP {low_risk_ph} THEN 1 ELSE 0 END), 0) AS low_risk_total,
-            COALESCE(SUM(CASE WHEN is_death AND dx_name REGEXP {low_risk_ph} THEN 1 ELSE 0 END), 0) AS low_risk_deaths
+            COALESCE(SUM(CASE WHEN {low_risk_case_predicate('f')} THEN 1 ELSE 0 END), 0) AS low_risk_total,
+            COALESCE(SUM(CASE WHEN f.is_death AND {low_risk_case_predicate('f')} THEN 1 ELSE 0 END), 0) AS low_risk_deaths
         FROM `drg`.`mv_medical_record_fact` f
         WHERE 1=1 {where}
         """
-    return sql, low_risk_args
+    return sql, list(args)
 
 
 def guokao_single_disease_sql(where: str) -> str:

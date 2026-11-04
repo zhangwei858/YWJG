@@ -6,8 +6,11 @@ QualityTrendResult / QualityDeptSummary 契约（与 quota 服务同源），
 SQL 见 ../sql/quality.py。
 """
 from __future__ import annotations
+import calendar
 import logging
+from datetime import date
 from typing import Any
+from ..core.exceptions import ValidationError
 from ..schemas.quality import (
     QualityDataCreate,
     QualityIndicatorQuery,
@@ -18,6 +21,13 @@ from ..schemas.quality import (
 from ..sql import quality as sql
 
 logger = logging.getLogger(__name__)
+
+# 医政过程指标自动取数（数据源归位 administration）：禁止手工录入，汇总以实时计算为准
+AUTO_ADMIN_CODES = frozenset({
+    "SV_DONE", "SV_FIX", "INC_FIX",
+    "CRED_VALID", "CRED_EXP",
+    "CONSULT_TIME", "CONSULT_DONE",
+})
 
 
 async def list_indicators(req: QualityIndicatorQuery) -> list[dict]:
@@ -62,6 +72,8 @@ async def create_data(req: QualityDataCreate, user_id: int | None = None) -> dic
     - 唯一键 (indicator_code, dept_id, period_start) 冲突时按新值覆盖（幂等录入）
     - created_by 记录录入人，审计触发器留痕
     """
+    if req.indicator_code in AUTO_ADMIN_CODES:
+        raise ValidationError("该指标由医政业务数据自动计算，不支持手工录入")
     dept_id = req.dept_id if req.dept_id is not None else 0
     row = await sql.create_data(req, user_id=user_id)
     logger.info(
@@ -105,6 +117,7 @@ async def get_dept_summary(req: QualityDeptSummaryQuery) -> dict:
         }
         for r in rows
     ]
+    await _overlay_admin_metrics(items, req)
     return {"items": items, "total": len(items)}
 
 
@@ -123,3 +136,52 @@ def _eval_status(value: Any, low: Any, high: Any) -> str:
     if high is not None and v > float(high):
         return "warning"
     return "normal"
+
+
+async def _overlay_admin_metrics(items: list[dict], req: QualityDeptSummaryQuery) -> None:
+    """用医政业务数据实时值覆盖看板汇总（数据源归位 administration）。
+
+    覆盖范围：7 项自动指标（督导/不良事件/资质/会诊）；手术安全核查无业务数据源保留手工。
+    """
+    auto_rows = await sql.fetch_admin_metrics()
+    today = date.today()
+    period_start = today.replace(day=1)
+    period_end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    by_key = {(it["indicator_code"], int(it["dept_id"] or 0)): it for it in items}
+    meta_by_code: dict[str, dict] = {}
+    for it in items:
+        meta_by_code.setdefault(it["indicator_code"], it)
+    dept_names: dict[int, str] = {}
+    for r in auto_rows:
+        dept_id = int(r["dept_id"] or 0)
+        if r["dept_name"]:
+            dept_names[dept_id] = r["dept_name"]
+    for r in auto_rows:
+        code = r["indicator_code"]
+        dept_id = int(r["dept_id"] or 0)
+        if req.indicator_code and code != req.indicator_code:
+            continue
+        if req.dept_id and dept_id != req.dept_id:
+            continue
+        value = _as_float(r["value"])
+        it = by_key.get((code, dept_id))
+        if it is not None:
+            it["value"] = value
+            it["period_start"] = period_start.isoformat()
+            it["period_end"] = period_end.isoformat()
+            it["status"] = _eval_status(value, it["threshold_low"], it["threshold_high"])
+            continue
+        base = meta_by_code.get(code)
+        if base is None:
+            continue
+        new_item = {
+            **base,
+            "dept_id": dept_id or None,
+            "dept_name": dept_names.get(dept_id) or "全院",
+            "period_start": period_start.isoformat(),
+            "period_end": period_end.isoformat(),
+            "value": value,
+        }
+        new_item["status"] = _eval_status(value, new_item["threshold_low"], new_item["threshold_high"])
+        items.append(new_item)
+        by_key[(code, dept_id)] = new_item

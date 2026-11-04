@@ -58,8 +58,12 @@ ALLOWED_CROSS_READS = {
         "admin.t_admin_physician", "admin.t_admin_credential", "admin.t_admin_cred_type",
         "admin.t_admin_incident", "admin.t_admin_policy", "admin.t_admin_superv_plan",
         "admin.t_admin_superv_rec",
+        "admin.t_admin_drug_usage",   # 院领导驾驶舱：不合理用药率（最新月审核/不合理例数）
         "public.audit_log",    # 审计日志查询页（audit_service 只读）
         "public.sys_config",   # 配置查询页只读（写路径 V-2 已下线，写走 uaca-pre）
+        # 院领导驾驶舱 4 指标（2026-11-04）：病历甲级率/手术安全核查率/指标达标率
+        "quota.t_quota_home_qc", "quota.t_quota_qc_data",
+        "quota.t_quota_metric", "quota.t_quota_metric_data", "quota.t_quota_metric_tgt",
     },
     "quota": {
         "drg.t_drg_mr", "drg.t_drg_cn_catalog", "drg.t_drg_dept_dict", "drg.t_drg_perf_ind",
@@ -68,12 +72,20 @@ ALLOWED_CROSS_READS = {
         "drg.medical_record_fact", "drg.t_drg_cn_drg", "drg.t_drg_cn_drg_weight",
         "drg.t_drg_cn_mdc", "drg.t_drg_group", "drg.t_drg_hqms_single_disease",
         "drg.v_drg_mr_wide",
+        # 低风险组口径统一（2026-11-04）：按病例经 t_drg_main 关联病组 risk_level，
+        # 与 bern-drg 质量报表同口径（t_drg_group 汇总口径已登记在上）
+        "drg.t_drg_main",
         # V13：病案读路径物化（medical_record_fact 改读物化表，随 drg_case_batch 批末
         # sp_refresh_mv_medical_record_fact 刷新；t_drg_mr_flat 方案已随 10-31 合并退役）
         "drg.mv_medical_record_fact",
         "admin.t_admin_physician",  # 科室医师计数/在职校验
     },
-    "bern-drg": {"quota.t_quota_qc_data", "quota.t_quota_qc_ind"},
+    "bern-drg": {
+        "quota.t_quota_qc_data", "quota.t_quota_qc_ind",
+        # 医政过程指标自动取数（2026-11-04）：质量看板 7 项指标按科室实时计算
+        "admin.t_admin_superv_rec", "admin.t_admin_incident", "admin.t_admin_credential",
+        "admin.t_admin_physician", "admin.t_admin_consult",
+    },
     "uaca-pre": {"admin.t_admin_physician"},  # 科室删除前计数医师
     # 各服务对 public 公共表的读由 PUBLIC_READABLE 覆盖
 }

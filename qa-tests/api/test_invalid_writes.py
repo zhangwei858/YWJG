@@ -55,7 +55,6 @@ class TestInvalidWrites:
     def test_no_500_on_invalid_writes(self, client):
         """汇总断言：所有无效写不允许 500（500=校验缺失，可能已被写入）。"""
         cases = [
-            ("POST", f"{ADMIN}/api/v1/admin/mdt", {}),
             ("POST", f"{ADMIN}/api/v1/admin/complaints", {"severity_level": "abc"}),
             ("POST", f"{ADMIN}/api/v1/admin/training/courses", {"duration_minutes": "abc"}),
             ("POST", f"{ADMIN}/api/v1/admin/surveys", {"questions": "not-json"}),

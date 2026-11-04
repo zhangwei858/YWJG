@@ -8,6 +8,88 @@
 > - "未动声明"必填：明确写出本次**没有**触碰的范围，用于收尾自查是否越界
 > - 验证证据必须真实（命令 + 实际输出结论），禁止"应该没问题"式表述
 
+## 2026-11-04 18:55 | 重构 | 冗余治理批次4：医政过程指标归位（质量看板 7 项自动取数 + 禁手工录入）
+- 原因：督导/不良事件/资质/会诊类指标在 quota 手工填报、业务数据在 administration，形成双份来源；按既定方案归位到业务数据源
+- 改动：
+  - bern-drg `sql/quality.py` 新增 AUTO_ADMIN_METRICS_SQL：7 项指标按科室 + 全院（ROLLUP）从 admin 业务表实时计算——督导检查完成率/问题整改率、不良事件整改完成率、资质持证有效率、资质到期未换证数、会诊及时率/会诊完成率
+  - `quality_service`：dept-summary 汇总层用实时值覆盖并补齐缺失科室行（期间=当月）；POST /quality/data 对上述 7 个指标拒绝手工录入（422）
+  - Schema 契约：bern-drg → admin 5 张表登记（schema_check + 约定文档 3.1）
+- 验证：
+  - 接口：SV_DONE=100、CRED_VALID=82.19、CONSULT_DONE=51.25、INC_FIX=40（与独立 SQL 一致），period=2026-11
+  - 拦截：POST /quality/data（SV_DONE）→ 422「该指标由医政业务数据自动计算，不支持手工录入」；测试写入行已清理
+  - E2E（Playwright，bern-drg 12 页）：0 异常；quality-dashboard 0 api/console 错误
+  - 门禁：schema_check ERROR=0 / WARN=0 / S7-WHITELIST=0；六后端 health 全 ok
+- 未动（边界判定，不强行合并）：
+  - 医疗服务/安全报表 quota vs drg 双份：面向院级监测 vs 病案/科室报表，职责不同
+  - `indicator-reports/export` 同名端点：分属两域、导出数据集不同，非重复实现
+  - DRG 四视图（查询/病组分析/入组推理/2vs3）：任务不同，保留
+  - 考核三套（医师考核/培训考试/绩效考核）：业务域不同，保留
+  - 手术安全核查率：admin 无对应业务字段，暂保留手工填报
+- 备注：质量看板历史明细/趋势仍展示手工历史值，汇总与科室排名以实时计算值为准（后续可再做趋势自动取数）
+
+## 2026-11-04 18:35 | 重构 | 冗余治理批次3：院级指标目录去重 + 考核 CMI 去重 + 门户驾驶舱 4 指标接通
+- 原因：盘点出的三类重复/空转：qc_ind 与 metric 目录重名 2 项；考核目录 D-07/F-01 同口径 CMI；门户驾驶舱 4 个指标长期"数据建设中"（数据已在别的模块统计）
+- 改动：
+  - quota V10：t_quota_qc_ind 移除与 t_quota_metric 重复的 SURG_L34/INC_CNT（目录 10→8）；重复项历史填报数据迁入 t_quota_metric_data（33 行，同科室同期间已有指标值则保留既有口径），qc_data 中 393 行重复来源数据随后删除；表注释明确 t_quota_metric 为唯一权威
+  - quota V11：删除考核目录 F-01「专科能力（CMI）」（与 D-07「DRG-CMI值」同口径）及其得分，考核指标 38→37；种子清单同步移除 F-01（新环境不再生成）
+  - 门户驾驶舱 4 指标接通（cooperation-main）：病历甲级率（quota.t_quota_home_qc 甲级/全部）；手术安全核查率（quota.t_quota_qc_data SURG_CHECK 最新期均值）；指标达标率（最新报告期按指标方向对比年度目标阈值）；不合理用药率（admin.t_admin_drug_usage 最新月不合理/审核例数）；前端 Portal.vue 与 LeaderKPI 类型接入
+  - Schema 契约：新增 cooperation-main → quota 5 张（home_qc/qc_data/metric/metric_data/metric_tgt）与 admin.t_admin_drug_usage（schema_check + 约定文档 3.1）
+- 验证：
+  - 真库：qc_ind=8、qc_data 重复项=0、迁移入库=33、ph_ind=37、F-01=0；drg 质量看板指标接口 8 项（原 10）
+  - 独立重算：指标达标率 72.77%（481 判定行）=接口值；病历甲级率 100%、手术安全核查率 100%、不合理用药率 1.67%
+  - 门户实测（浏览器）：6 个 KPI 为 87.4/100/100/72.77/661 条/1.67，4 个"数据建设中"全部消除
+  - E2E（Playwright）：cooperation-main+quota+bern-drg 共 34 页 0 异常；assessment-indicators 37 行
+  - 门禁：schema_check ERROR=0 / WARN=0 / S7-WHITELIST=0；六后端 health 全 ok；结构文档按真库重生成
+- 未动：④预警三套（admin 规则预警 / quota 异常计算预警 / 门户到期视图）经核对为不同语义与数据源，不做强行合并，保留并明确边界；科室列表三实现（quota 树+统计、admin CRUD、drg 筛选项）按服务职责保留，不强行抽象
+- 备注：qc_data 393 行中与既有指标值同科室/同期间冲突的 360 行未迁移（指标既有口径优先），迁移 33 行；门户构建补 LeaderKPI 类型（vue-tsc 拦截后修复）
+
+## 2026-11-04 17:35 | 重构 | 冗余治理批次2：国考目录统一（绩效考核目录去重 + 定义映射国考权威目录）+ 种子并发防护
+- 原因：盘点发现 quota.t_quota_ph_ind/t_quota_ph_score 各 76 行，实为 38 项指标被并发播种两遍（界面"指标详情"按 76 行展示）；且与 drg.t_drg_perf_ind（56 项国考官方目录）存在双份定义。按既定方案：国考定义以 drg 目录为唯一权威
+- 改动：
+  - quota V9：ph_ind/ph_score 去重（按 indicator_code 保留最小 id，76→38/38）；indicator_code 唯一键 `uk_ph_ind_code`（TEXT 列按前缀 32）；新增 `drg_indicator_code` 映射列并回填 19 项同名/同义国考指标；表注释收敛为"考核配置表（维度/权重/目标，定义以国考目录为准）"
+  - assessment SQL：指标列表/按维度/按 id 三处 LEFT JOIN `drg`.`t_drg_perf_ind`，名称/单位按映射取国考定义；未映射的院内扩展项保持本地定义；考核维度/权重/目标值仍由本表维护
+  - 种子并发防护（76 行根因）：seed_ph_assessment 增加 GET_LOCK 串行化 + 持锁复查 + PH_IND_INSERT `ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)` 兜底
+- 验证：
+  - 真库：ph_ind 38 行/38 唯一码；ph_score 38 行；映射回填 19 行；`uk_ph_ind_code` 索引生效（38 张 key 检查）
+  - API（真实登录 live）：/ph-assessment/overview totalIndicators=38（原 76）；指标列表 D-04→"出院患者四级手术比例"、E-08→"平均住院日"、N-01→"抗菌药物使用强度"（国考名/单位），未映射 D-03/D-07 保持原名
+  - E2E（Playwright，quota 20 页）：0 异常；assessment-indicators 表格 38 行（原 76）、api/console 0 错误；单病种双 Tab 正常
+  - 门禁：schema_check ERROR=0 / WARN=0 / S7-WHITELIST=0；六后端 health 全 ok
+  - 结构文档：数据库结构说明按真库重生成（新增 drg_indicator_code 列与表注释）
+- 未动：院级指标配置（t_quota_metric 16 项）与质控填报目录（t_quota_qc_ind 10 项）合并——批次3；D-07/F-01 CMI 目录内同口径重复；qa-tests/reports 历史报告
+- 事故记录：V9 首跑因 TEXT 列唯一键缺前缀长度报 1170（去重已执行、列未添加、版本未登记），修正为 `indicator_code(32)` 前缀唯一键后重跑通过——迁移幂等设计生效，无重复数据残留
+
+## 2026-11-04 17:05 | 重构 | 冗余治理批次1：低风险死亡率口径统一 + 孤儿质控预警清理 + 单病种入口合并
+- 原因：跨模块指标盘点（5 套目录/214 条定义）发现同一指标多口径、同一功能多入口，先处理影响数字可信度与死资产的三项
+- 改动：
+  - quota 低风险组死亡率统一为 `risk_level=1` 病组口径：新增 `low_risk_case_predicate`（t_drg_main.record_id → t_drg_group.drg_code + analysis_period 对齐出院月份），替换 overview/国考总览/月度趋势/科室分布/详情共 4 处的关键词近似（删除 LOW_RISK_KEYWORDS 常量）
+  - administration V11 删除孤儿表 `t_admin_qc_alert`（仅剩 DDL/审计触发器/2 个权限点，全仓无业务引用）；uaca V8 删除 `qc_alert:%` 权限点及角色绑定
+  - quota 前端单病种两入口合并：新增 SingleDiseaseTabs 双 Tab（院内 40 组 / HQMS 10 组），`/analytics/hqms-single-disease` 重定向 `?tab=hqms`，菜单收敛为「单病种质量」
+  - schema 契约登记 `quota → drg.t_drg_main`（schema_check 白名单 + 约定文档 3.1）；`数据库结构说明.md` 按真库重生成（admin 41→40 表）
+- 验证：
+  - 口径（真库全期）：2025-09~2026-10 共 14 个月，月度低风险病例数/死亡数与 `t_drg_group` 汇总逐月完全相等；2026-10=1568 例/0 死（旧关键词口径分母仅 94 例）
+  - 接口：PF014=0/达标；overview kpi `low_risk_death_rate=0`；PF014 详情月度 2026-09/10=0
+  - 迁移：administration=11、uaca_pre=8 已应用；`t_admin_qc_alert` 与 `qc_alert:%` 计数均 0；六后端 health 全 ok
+  - E2E（Playwright，quota 20 页）：0 异常；旧 `/analytics/hqms-single-disease` 重定向 `?tab=hqms` 且 9 行数据、新页 20 行、api/console 0 错误
+  - 门禁：schema_check ERROR=0 / WARN=0 / S7-WHITELIST=0
+- 未动：国考/评审/质量/质控四套目录合并与医政指标归位（批次2，待定目录归属）；bern-drg 质量报表口径（作为统一基准未改）；qa-tests/reports 历史报告
+- 事故记录：V10/V7 已应用迁移曾因补改注释日期触发 checksum 防篡改拦截，恢复原文后通过——已应用迁移文件禁止修改
+
+## 2026-11-04 09:50 | 功能下线 | administration MDT 会诊整体移除（前后端 + 数据表 + 权限点）
+- 原因：业务决定 MDT 会诊功能不再保留，整链路下线，不留死代码/死表/死权限
+- 改动：
+  - 后端：删 `api/v1/mdt.py`、`schemas/mdt.py`、`services/mdt_service.py`、`sql/mdt.py`；`api/v1/__init__.py` 解除 mdt 注册
+  - 迁移：新增 `administration/V10__drop_mdt.sql`（DROP `t_admin_mdt_member`/`t_admin_mdt`、DROP `public.fn_generate_mdt_no`、DELETE `public.ywjg_sequence` 的 `seq_mdt_no`）；新增 `uaca-pre/V7__drop_mdt_permissions.sql`（删 5 个 `mdt:*` 权限点及其 8 条角色绑定）
+  - 前端：删 `api/mdt.ts`、`views/MdtList.vue`、`views/MdtApply.vue`；router 移除 2 条路由；MedicalQualitySidebar 移除菜单项与索引；门户 `Portal.vue` 医疗质控卡片 actions 去掉「MDT会诊」
+  - 测试：`qa-tests/api/test_get_endpoints.py`（{mdt_id} 占位）、`test_invalid_writes.py`（POST /admin/mdt 用例）、`e2e/full_scan.py`、`run_e2e.py`（/medical-quality/mdt 路由）移除 MDT 项
+  - 文档：`服务架构全景图.md/.html` 删 MDT 管理行、会诊管理描述去 MDT；`dataResult数据对接设计方案.md` 4 处去 MDT；`数据库结构说明.md` 按真库重生成（admin 43→41 表，drg +1 视图为 V13 物化）
+- 验证：
+  - 迁移：administration=10、uaca_pre=7 已应用；真库复查 mdt 表/函数/序列/权限点/角色绑定计数均为 0；`t_admin_consult`（会诊管理，独立功能）保留
+  - 接口：GET /api/v1/admin/mdt → 404（8004 直连与 3004 代理一致）；openapi.json 零 `/api/v1/admin/mdt`；/api/v1/admin/consultations 仍 401（存在）
+  - 前端：`build:local` 重建 administration/cooperation-main 后 dist 产物 `MDT`/`/medical-quality/mdt` 引用 0；门户实测卡片按钮为 三级查房/合理用药/不良事件/预警记录
+  - 门禁：schema_check ERROR=0 / S7-WHITELIST=0（KNOWN-VIOLATION=2 为既有登记）；compileall + `import src.main` OK；六后端 /health 全 ok；六前端 200；后端日志零 ERROR
+- 未动：会诊管理（t_admin_consult / consultations.py / ConsultationList/Apply）；历史迁移 V1/V2/V8/V9/_deferred（checksum 防篡改不回写，跨服务基线仍有 seq/fn 种子，新环境由 V10 删除，若并行启动顺序导致被再次创建仅剩无害孤儿）；qa-tests/reports 历史审计报告；其他服务代码
+- 备注：本机验证为 3308 验证库；`dist/` 重建必须用 build:local（生产模式门户卡片会按网关子路径打开，本地 404）
+
 ## 2026-10-31 14:20 | 重构 | admin 第二批 S7 收敛收官：5 文件 24 处内联 SQL 归位 + sql/ 死常量清理（门禁白名单清零）
 - 原因：administration 5 个 service 文件为 S7 未覆盖存量（schema_check 白名单登记、整改期限 2026-12-31），第二批收敛后六服务服务层零内联 SQL，白名单清零转纯 ERROR 门禁
 - 改动：

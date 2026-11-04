@@ -2,26 +2,40 @@
 from __future__ import annotations
 
 # ========== 指标表 ==========
+# 定义以国考目录为准（drg.t_drg_perf_ind）：映射项的名称/单位取国考定义，
+# 本表仅贡献考核维度/权重/目标值（drg_indicator_code 由 V9 回填）。
 ASSESSMENT_INDICATOR_LIST = """
-SELECT id, dimension, indicator_code, indicator_name, unit,
-       target_value, direction, is_national_monitor, weight, sort_order
-FROM t_quota_ph_ind
-ORDER BY dimension, sort_order
+SELECT i.id, i.dimension, i.indicator_code,
+       COALESCE(p.indicator_name, i.indicator_name) AS indicator_name,
+       COALESCE(p.unit, i.unit) AS unit,
+       i.target_value, i.direction, i.is_national_monitor, i.weight, i.sort_order
+FROM t_quota_ph_ind i
+LEFT JOIN `drg`.`t_drg_perf_ind` p
+       ON p.indicator_code = i.drg_indicator_code AND p.is_deleted = 0
+ORDER BY i.dimension, i.sort_order
 """
 
 ASSESSMENT_INDICATOR_BY_DIMENSION = """
-SELECT id, dimension, indicator_code, indicator_name, unit,
-       target_value, direction, is_national_monitor, weight, sort_order
-FROM t_quota_ph_ind
-WHERE dimension = $1
-ORDER BY sort_order
+SELECT i.id, i.dimension, i.indicator_code,
+       COALESCE(p.indicator_name, i.indicator_name) AS indicator_name,
+       COALESCE(p.unit, i.unit) AS unit,
+       i.target_value, i.direction, i.is_national_monitor, i.weight, i.sort_order
+FROM t_quota_ph_ind i
+LEFT JOIN `drg`.`t_drg_perf_ind` p
+       ON p.indicator_code = i.drg_indicator_code AND p.is_deleted = 0
+WHERE i.dimension = $1
+ORDER BY i.sort_order
 """
 
 ASSESSMENT_INDICATOR_BY_ID = """
-SELECT id, dimension, indicator_code, indicator_name, unit,
-       target_value, direction, is_national_monitor, weight, sort_order
-FROM t_quota_ph_ind
-WHERE id = $1
+SELECT i.id, i.dimension, i.indicator_code,
+       COALESCE(p.indicator_name, i.indicator_name) AS indicator_name,
+       COALESCE(p.unit, i.unit) AS unit,
+       i.target_value, i.direction, i.is_national_monitor, i.weight, i.sort_order
+FROM t_quota_ph_ind i
+LEFT JOIN `drg`.`t_drg_perf_ind` p
+       ON p.indicator_code = i.drg_indicator_code AND p.is_deleted = 0
+WHERE i.id = $1
 """
 
 # ========== 成绩表（无 hospital_id，单院） ==========
@@ -102,6 +116,7 @@ PH_IND_INSERT = """
         INSERT INTO t_quota_ph_ind
             (dimension, indicator_code, indicator_name, unit, target_value, direction, is_national_monitor, weight, sort_order)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)
     """
 
 PH_SCORE_INSERT = """

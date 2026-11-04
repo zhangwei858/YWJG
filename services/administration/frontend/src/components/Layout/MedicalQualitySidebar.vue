@@ -25,7 +25,6 @@
         </template>
         <el-menu-item index="/medical-quality/ward-rounds" v-if="auth.hasPerm('ward_round:read')">三级查房</el-menu-item>
         <el-menu-item index="/medical-quality/drug-usage" v-if="auth.hasPerm('drug_usage:read')">合理用药</el-menu-item>
-        <el-menu-item index="/medical-quality/mdt" v-if="auth.hasPerm('mdt:read')">MDT会诊</el-menu-item>
         <el-menu-item index="/medical-quality/new-tech" v-if="auth.hasPerm('new_tech:read')">新技术准入</el-menu-item>
         <el-menu-item index="/medical-quality/incidents" v-if="auth.hasPerm('incident:read')">不良事件</el-menu-item>
         <el-menu-item index="/medical-quality/complaints" v-if="auth.hasPerm('t_admin_complaint:read')">医疗纠纷</el-menu-item>
@@ -63,7 +62,6 @@ const openKeys = ref<string[]>(['quality-safety', 'risk-warning'])
 const menuIndexes = [
   '/medical-quality/ward-rounds',
   '/medical-quality/drug-usage',
-  '/medical-quality/mdt',
   '/medical-quality/new-tech',
   '/medical-quality/incidents',
   '/medical-quality/complaints',

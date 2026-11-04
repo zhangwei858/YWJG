@@ -63,7 +63,7 @@ FRONTENDS = {
                    "/medical-admin/supervisions", "/medical-admin/consultations",
                    "/medical-admin/surgery-reports", "/medical-admin/core-systems",
                    "/medical-quality/ward-rounds", "/medical-quality/drug-usage",
-                   "/medical-quality/mdt", "/medical-quality/new-tech",
+                   "/medical-quality/new-tech",
                    "/medical-quality/incidents", "/medical-quality/complaints",
                    "/medical-quality/risks/rules", "/medical-quality/risks/alerts"],
     },

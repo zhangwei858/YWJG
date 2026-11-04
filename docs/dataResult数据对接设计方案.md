@@ -20,7 +20,7 @@
 | 架构复用 | 艾登规范本身就是"医院侧建视图 → 平台定时拉取"的贴源模式，与 datafront 方案天然一致；其 UPDATE_DATE 增量水位、UNIQ_FIELD 排重、RELATION_FIELD 关联三键体系可直接沿用为全库通用机制 |
 | 服务覆盖 | bern-drg（覆盖度高）、quota（覆盖度高）的原始数据需求基本全部满足；administration 部分满足（医师字典、合理用药、手术报告补全可自动，管理流程类数据本院产生）；cooperation-main、uaca-pre 不依赖临床原始数据 |
 | 绩效回传 | 《DRG:DIP绩效对接字段.docx》的 2 个接口是**第二数据源**（分组结果/点值/倍率/CMI 等来自医保 DRG/DIP 平台，HIS 里没有），单独建 2 张 ods 表承接 |
-| 自产规范 | 10 个视图中仅 3 个（手术扩展、医师资质、排班/会诊）具备"部分医院有现成系统"的对接价值；其余 7 个（不良事件、核心制度、MDT、培训考试、质量指标等）现实中 HIS 无现成数据，**本院平台自身就是数据生产系统**，只能作为"客户医院已有同类系统时的可选对接项" |
+| 自产规范 | 10 个视图中仅 3 个（手术扩展、医师资质、排班/会诊）具备"部分医院有现成系统"的对接价值；其余 7 个（不良事件、核心制度、培训考试、质量指标等）现实中 HIS 无现成数据，**本院平台自身就是数据生产系统**，只能作为"客户医院已有同类系统时的可选对接项" |
 | 主要缺口 | ①管理动作类数据（本院录入）②人事资质完整数据（需 HR）③目录字典类（官方文件导入）④医保稽核/飞检规则（医保局）⑤院感数据 ⑥秒级实时性（消息通道）——详见第十节 |
 
 各服务覆盖度评估：
@@ -292,7 +292,7 @@ datafront 为批量写入场景，**不挂**逐行审计触发器（会放大写
 | t_admin_drug_usage（合理用药） | ods_order + ods_fee_detail | SFKSS 抗生素、SFFZYY 辅助用药、SFDSY 大输液三类标志直接可用于使用率统计；DDD 强度需 DDD 字典（缺口 C-3） |
 | t_admin_surg_rep（手术报告） | ods_oper | 手术名称/编码/级别/术者/麻醉/时间自动带出，医生仅补手术经过与注意事项；如对接 OPER_HG 扩展视图可再带 ASA、出血/输血量 |
 | t_admin_qc_alert / risk_alert | 上述跑批副产物 | 阈值告警 |
-| t_admin_incident/consult/mdt/train_*/core_exec/schedule/superv_*/complaint/survey 等 | **无外部源** | 本院工作流产生（见第十节 A 类），系统自身即生产系统 |
+| t_admin_incident/consult/train_*/core_exec/schedule/superv_*/complaint/survey 等 | **无外部源** | 本院工作流产生（见第十节 A 类），系统自身即生产系统 |
 
 ### 8.4 cooperation-main / uaca-pre
 
@@ -356,7 +356,6 @@ datafront 为批量写入场景，**不挂**逐行审计触发器（会放大写
 | CMS_V_CONSULT（会诊） | B | 会诊模块在 EMR/HIS 中常有，但字段完整度低 |
 | CMS_V_INCIDENT（不良事件） | C | 多数医院无系统化上报源，本院录入为主（本院表 t_admin_incident 字段即按此视图设计，双通道：录入 or 对接） |
 | CMS_V_CORESYS（核心制度执行） | C | 无现成源；由 quota 从 ods_mr_doc 推算时限类指标，其余本院记录 |
-| CMS_V_MDT | C | 本院流程产生 |
 | CMS_V_TRAINING | C | 本院培训模块产生（或对接继续教育平台，列为远期） |
 | CMS_V_METRIC（质量指标值） | C | 指标值是计算产物，应从 quota 跑批产出而非对接 |
 
@@ -368,7 +367,7 @@ datafront 为批量写入场景，**不挂**逐行审计触发器（会放大写
 
 | # | 缺口 | 影响范围 | 处置方案 |
 |---|------|---------|---------|
-| A | 管理动作类：不良事件、核心制度执行、MDT、培训考试、投诉、满意度、督导、查房、义诊、委员会、新技术申报、规培、医德医风 | admin 42 表中的约 25 张 | **本院录入**（administration 服务即生产系统），不视为对接缺口；自产规范保留为"已有同类系统医院"的可选通道 |
+| A | 管理动作类：不良事件、核心制度执行、培训考试、投诉、满意度、督导、查房、义诊、委员会、新技术申报、规培、医德医风 | admin 42 表中的约 25 张 | **本院录入**（administration 服务即生产系统），不视为对接缺口；自产规范保留为"已有同类系统医院"的可选通道 |
 | B | 人事资质完整数据：职称序列、执业证书类型/有效期、授权记录 | t_admin_physician 全量字段、t_admin_credential | **已基本解决（V1.1）**：DICT_USER 扩展 ZC/ZCFL/ZYZS/ZYLB/ZYFW/ZYZSYXQ/ZZZT 7 字段，职称/执业证/执业范围/有效期从 HIS 医师档案自动同步；手术/抗菌药物等**授权记录**仍本院维护 |
 | C | 目录字典类（非 HIS 数据，官方文件导入）：CHS-DRG 目录（t_drg_cn_catalog）、手术目录（t_drg_surgery_catalog）、单病种（t_drg_single_disease）、HQMS 映射（t_drg_hqms_map）、ICD 医保 2.0↔临床版对照 | drg/admin | 建官方目录导入通道（文件导入 + 版本管理），列为 data-front 的第二类任务。**DDD 药典已解决（V1.1）**：CMS_V_DRUG_DDD 视图提供 DDD 值/单位/ATC/抗菌药标志 |
 | D | 医保稽核/飞检规则库、结算清单上报回执 | supervision/risk 规则 | 医保局接口或规则包采购，人工维护入 t_admin_risk_rule |

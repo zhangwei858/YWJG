@@ -102,14 +102,16 @@ CI 变红（不再有"永久 KNOWN"）。
 
 | 消费方 → 提供方 | 依赖表 | 用途 |
 |----------------|--------|------|
-| cooperation-main → admin | `t_admin_physician`, `t_admin_credential`, `t_admin_cred_type`, `t_admin_incident`, `t_admin_policy`, `t_admin_superv_plan`, `t_admin_superv_rec`（7 张） | 门户首页看板聚合 |
+| cooperation-main → admin | `t_admin_physician`, `t_admin_credential`, `t_admin_cred_type`, `t_admin_incident`, `t_admin_policy`, `t_admin_superv_plan`, `t_admin_superv_rec`, `t_admin_drug_usage`（8 张） | 门户首页看板聚合（含不合理用药率） |
 | cooperation-main → public | `audit_log`, `sys_config` | 审计日志查询页；sys_config 随 V-2 下线 |
+| cooperation-main → quota | `t_quota_home_qc`, `t_quota_qc_data`, `t_quota_metric`, `t_quota_metric_data`, `t_quota_metric_tgt`（5 张） | 院领导驾驶舱 4 指标：病历甲级率/手术安全核查率/指标达标率 |
 | quota → drg | `t_drg_mr`, `t_drg_cn_catalog`, `t_drg_dept_dict`, `t_drg_perf_ind`, `t_drg_single_disease`, `t_drg_surgery_catalog`（6 张） | 质控指标计算引用 DRG 明细 |
-| quota → drg | `medical_record_fact`, `t_drg_cn_drg`, `t_drg_cn_drg_weight`, `t_drg_cn_mdc`, `t_drg_group`, `t_drg_hqms_single_disease`, `v_drg_mr_wide`（7 张） | 医疗数据分析页（`medical_analytics_service`） |
+| quota → drg | `medical_record_fact`, `t_drg_cn_drg`, `t_drg_cn_drg_weight`, `t_drg_cn_mdc`, `t_drg_group`, `t_drg_hqms_single_disease`, `v_drg_mr_wide`, `t_drg_main`（8 张） | 医疗数据分析页（`medical_analytics_service`）；`t_drg_main` 用于低风险组口径统一（病例→病组 risk_level，与 bern-drg 报表一致） |
 | quota → drg | `mv_medical_record_fact`（1 张） | 病案读路径物化（V13，替代 10-31 合并退役的 `t_drg_mr_flat` 方案）：病案明细/导出改读 bern-drg 物化表（**物化读模型，随 drg_case_batch 跑批末尾 `sp_refresh_mv_medical_record_fact` 全量刷新**）；实时口径保留于 `medical_record_fact_src`，对外视图 `medical_record_fact` 改读物化表 |
 | quota → admin | `t_admin_physician` | 科室删除前校验、医师计数列 |
 | uaca-pre → admin | `t_admin_physician` | 科室删除前医师计数 |
 | bern-drg → quota | `t_quota_qc_data`, `t_quota_qc_ind`（2 张） | DRG 分析引用质控结果 |
+| bern-drg → admin | `t_admin_superv_rec`, `t_admin_incident`, `t_admin_credential`, `t_admin_physician`, `t_admin_consult`（5 张） | 质量看板 7 项医政过程指标自动取数（数据源归位 administration） |
 | 各服务 → public | `sys_user`, `sys_role`, `sys_permission`, `sys_role_permission`, `department`, `institution` | 登录鉴权、科室/机构名称解析 |
 
 ### 3.2 契约条款
