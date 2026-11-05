@@ -35,7 +35,10 @@ async def list_indicators(req: QualityIndicatorQuery) -> list[dict]:
 
 
 async def list_data(req: QualityDataQuery) -> list[dict]:
-    return await sql.list_data(req)
+    """查询质量指标数据明细；医政过程指标以实时计算值覆盖当月行。"""
+    rows = await sql.list_data(req)
+    await _overlay_admin_rows(rows, req)
+    return rows
 
 
 async def get_trends(req: QualityTrendQuery) -> dict:
@@ -52,15 +55,7 @@ async def get_trends(req: QualityTrendQuery) -> dict:
         "target_value": _as_float(meta["target_value"]) if meta else None,
         "threshold_low": _as_float(meta["threshold_low"]) if meta else None,
         "threshold_high": _as_float(meta["threshold_high"]) if meta else None,
-        "points": [
-            {
-                "month": r["month"],
-                "avg_value": _as_float(r["avg_value"]),
-                "max_value": _as_float(r["max_value"]),
-                "min_value": _as_float(r["min_value"]),
-            }
-            for r in rows
-        ],
+        "points": await _trend_points_with_admin(req, rows),
     }
 
 
@@ -185,3 +180,77 @@ async def _overlay_admin_metrics(items: list[dict], req: QualityDeptSummaryQuery
         new_item["status"] = _eval_status(value, new_item["threshold_low"], new_item["threshold_high"])
         items.append(new_item)
         by_key[(code, dept_id)] = new_item
+
+
+async def _overlay_admin_rows(rows: list[dict], req: QualityDataQuery) -> None:
+    """明细表：自动指标以当月实时值覆盖/补齐（与汇总口径一致）。"""
+    auto_rows = await sql.fetch_admin_metrics()
+    units = await sql.fetch_units_map()
+    today = date.today()
+    period_start = today.replace(day=1)
+    period_end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    existing = {
+        (r["indicator_code"], int(r["dept_id"] or 0), r["period_start"].isoformat()):
+            r
+        for r in rows
+        if r.get("period_start") is not None
+    }
+    for a in auto_rows:
+        code = a["indicator_code"]
+        dept_id = int(a["dept_id"] or 0)
+        if req.indicator_code and code != req.indicator_code:
+            continue
+        if req.dept_id and dept_id != req.dept_id:
+            continue
+        if req.start_date and period_start < req.start_date:
+            continue
+        if req.end_date and period_end > req.end_date:
+            continue
+        value = _as_float(a["value"])
+        row = existing.get((code, dept_id, period_start.isoformat()))
+        if row is not None:
+            row["value"] = value
+            row["period_end"] = period_end
+            continue
+        new_row = {
+            "indicator_code": code,
+            "dept_id": dept_id,
+            "period_start": period_start,
+            "period_end": period_end,
+            "value": value,
+            "unit": units.get(code, ""),
+            "dept_name": a["dept_name"] or "全院",
+        }
+        rows.append(new_row)
+        existing[(code, dept_id, period_start.isoformat())] = new_row
+    rows.sort(key=lambda r: (r["period_start"], r["indicator_code"]), reverse=True)
+
+
+async def _trend_points_with_admin(req: QualityTrendQuery, rows: list[dict]) -> list[dict]:
+    """趋势点：自动指标把当月点替换为实时计算值（全院或指定科室口径）。"""
+    points = [
+        {
+            "month": r["month"],
+            "avg_value": _as_float(r["avg_value"]),
+            "max_value": _as_float(r["max_value"]),
+            "min_value": _as_float(r["min_value"]),
+        }
+        for r in rows
+    ]
+    if req.indicator_code not in AUTO_ADMIN_CODES:
+        return points
+    auto_rows = await sql.fetch_admin_metrics()
+    target_dept = req.dept_id or 0
+    match = next(
+        (a for a in auto_rows
+         if a["indicator_code"] == req.indicator_code and int(a["dept_id"] or 0) == target_dept),
+        None,
+    )
+    if match is None or match["value"] is None:
+        return points
+    value = _as_float(match["value"])
+    month = date.today().strftime("%Y-%m")
+    points = [p for p in points if p["month"] != month]
+    points.append({"month": month, "avg_value": value, "max_value": value, "min_value": value})
+    points.sort(key=lambda p: p["month"])
+    return points

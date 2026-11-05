@@ -225,6 +225,8 @@ class Database:
     def __init__(self, default_db: Optional[str] = None):
         self._pool: Optional[aiomysql.Pool] = None
         self._default_db = default_db
+        # 查询执行接缝：测试可替换为假 Session 工厂，业务 SQL 无需真实连接池
+        self._session_factory = self._session
 
     @property
     def default_db(self) -> str:
@@ -283,27 +285,27 @@ class Database:
             await self.pool.release(conn)
 
     async def fetch(self, query: str, *args: Any) -> list[dict]:
-        async with self._session() as s:
+        async with self._session_factory() as s:
             return await s.fetch(query, *args)
 
     async def fetchrow(self, query: str, *args: Any) -> Optional[dict]:
-        async with self._session() as s:
+        async with self._session_factory() as s:
             return await s.fetchrow(query, *args)
 
     async def fetchval(self, query: str, *args: Any, column: int | str = 0) -> Any:
-        async with self._session() as s:
+        async with self._session_factory() as s:
             return await s.fetchval(query, *args, column=column)
 
     async def execute(self, query: str, *args: Any) -> str:
-        async with self._session() as s:
+        async with self._session_factory() as s:
             return await s.execute(query, *args)
 
     async def insert(self, query: str, *args: Any) -> int:
-        async with self._session() as s:
+        async with self._session_factory() as s:
             return await s.insert(query, *args)
 
     async def executemany(self, query: str, args_seq: Sequence[Sequence[Any]]) -> int:
-        async with self._session() as s:
+        async with self._session_factory() as s:
             return await s.executemany(query, args_seq)
 
     @asynccontextmanager

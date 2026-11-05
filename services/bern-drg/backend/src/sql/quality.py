@@ -266,3 +266,11 @@ FROM (
 async def fetch_admin_metrics() -> list[dict]:
     """医政过程指标自动取数（按科室 + 全院汇总行）。"""
     return await _db.fetch(AUTO_ADMIN_METRICS_SQL)
+
+
+async def fetch_units_map() -> dict[str, str]:
+    """指标编码 → 单位（展示层补齐自动取数行的单位）。"""
+    rows = await _db.fetch(
+        "SELECT indicator_code, unit FROM `quota`.`t_quota_qc_ind` WHERE is_deleted = 0"
+    )
+    return {r["indicator_code"]: (r["unit"] or "") for r in rows}

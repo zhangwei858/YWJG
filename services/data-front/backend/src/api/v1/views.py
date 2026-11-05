@@ -186,18 +186,8 @@ async def _decrypted_cfg(conn_id: int) -> dict:
     }
 
 
-@router.post("/{view_id}/discover")
-async def discover_fields(
-    view_id: int,
-    _: CurrentUser = Depends(require_permission("df:view:write")),
-):
-    """源库元数据发现 → 增量补齐同名直通映射（TEMP 方案，见文件头声明）。
-
-    DF-014 改前两件事：① 全量 replace_field_maps，人工改过的目标列/transform/pk_yn
-    被一键抹掉；② 直通时把源字段名小写当目标列，不校验该列是否真的存在于 ods 表。
-    现只补"尚未映射的源字段"，已有映射原样保留，并且整份映射集走与人工保存
-    同一套 `_validate_field_maps`（原先人工路径有校验、自动发现没有，同一张表两套口径）。
-    """
+async def _load_discover_context(view_id: int) -> tuple[dict, list[dict], list[dict], set[str]]:
+    """加载发现所需上下文：视图、源字段、已有映射、目标表真实列。"""
     v = await view_sql.get_view(db, view_id)
     if v is None:
         raise NotFoundError("视图不存在")
@@ -206,9 +196,15 @@ async def discover_fields(
     cfg = await _decrypted_cfg(v["source_conn_id"])
     fields = await asyncio.to_thread(adapter.discover, cfg, v["source_object"])
     existing = [dict(m) for m in await view_sql.list_field_maps(db, view_id)]
-    mapped_src = {m["source_field"].lower() for m in existing}
     real_cols = {r["column_name"] for r in await view_sql.table_columns(db, v["target_table"])}
+    return v, fields, existing, real_cols
 
+
+def _merge_discovered_fields(
+    v: dict, fields: list[dict], existing: list[dict], real_cols: set[str]
+) -> tuple[list[FieldMapIn], list[str], list[dict]]:
+    """只补尚未映射的源字段；已有映射原样保留，非法/不存在的目标列跳过。"""
+    mapped_src = {m["source_field"].lower() for m in existing}
     merged = [
         FieldMapIn(seq=m["seq"], source_field=m["source_field"],
                    source_type_raw=m["source_type_raw"], target_column=m["target_column"],
@@ -234,7 +230,11 @@ async def discover_fields(
         merged.append(FieldMapIn(seq=seq, source_field=f["name"], source_type_raw=f["type"],
                                  target_column=target_col))
         added.append(f["name"])
+    return merged, added, skipped
 
+
+async def _persist_discovered_maps(v: dict, view_id: int, merged: list[FieldMapIn]) -> int:
+    """校验并整份落库；草稿状态顺带推进到 mapping。"""
     await _validate_field_maps(merged, v)
     rows = [
         (m.seq, m.source_field, m.source_type_raw, m.target_column, m.target_type,
@@ -251,8 +251,26 @@ async def discover_fields(
                 watermark_field=v["watermark_field"], status="mapping",
                 remark=v["remark"],
             )
+    return len(rows)
+
+
+@router.post("/{view_id}/discover")
+async def discover_fields(
+    view_id: int,
+    _: CurrentUser = Depends(require_permission("df:view:write")),
+):
+    """源库元数据发现 → 增量补齐同名直通映射（TEMP 方案，见文件头声明）。
+
+    DF-014 改前两件事：① 全量 replace_field_maps，人工改过的目标列/transform/pk_yn
+    被一键抹掉；② 直通时把源字段名小写当目标列，不校验该列是否真的存在于 ods 表。
+    现只补"尚未映射的源字段"，已有映射原样保留，并且整份映射集走与人工保存
+    同一套 `_validate_field_maps`（原先人工路径有校验、自动发现没有，同一张表两套口径）。
+    """
+    v, fields, existing, real_cols = await _load_discover_context(view_id)
+    merged, added, skipped = _merge_discovered_fields(v, fields, existing, real_cols)
+    mapped = await _persist_discovered_maps(v, view_id, merged)
     return success(
-        data={"fields": fields, "mapped": len(rows), "added": added, "kept": len(existing),
+        data={"fields": fields, "mapped": mapped, "added": added, "kept": len(existing),
               "skipped": skipped},
         message=(f"发现 {len(fields)} 列：新增直通 {len(added)} 列、"
                  f"保留人工映射 {len(existing)} 列"
@@ -339,6 +357,65 @@ async def preview_run(
     return success(data=data)
 
 
+def _ddl_header_lines(v: dict) -> list[str]:
+    """DDL 头部：固定审计列与 ods 表基线口径。"""
+    return [
+        f"-- TEMP 自动生成（同名直通）：视图 {v['view_code']} → {v['target_table']}",
+        "-- 生成后请落成 V{n+1}__xxx.sql 走 Migration Runner，禁止直接在库上执行",
+        f"CREATE TABLE IF NOT EXISTS datafront.{v['target_table']} (",
+        "  `_id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,",
+        "  `org_id` BIGINT NOT NULL DEFAULT 1,",
+        "  `source_system` VARCHAR(64) NULL,",
+        "  `sync_batch_id` BIGINT NULL,",
+        "  `synced_at` DATETIME(3) NULL DEFAULT CURRENT_TIMESTAMP(3),",
+        "  `is_revoked` SMALLINT NOT NULL DEFAULT 0,",
+    ]
+
+
+def _ddl_columns(maps: list[dict]) -> list[tuple[str, str]]:
+    """映射列 → (目标列, MySQL 类型)；标识符与类型在生成期完成校验。"""
+    return [(_safe_ident(m["target_column"], "target_column"),
+             _to_mysql_type(m["source_type_raw"])) for m in maps]
+
+
+def _resolve_unique_key(v: dict, maps: list[dict],
+                        real_key: list[str]) -> tuple[list[str], str | None]:
+    """唯一键口径：ods 表真实唯一键 > 映射 pk_yn 标记 > uniq_field 直通列（DF-033）。"""
+    pk_cols = [m["target_column"] for m in maps if m["pk_yn"]]
+    uniq = _safe_src_ident(v["uniq_field"], "uniq_field")
+    uniq_col = None
+    if uniq:
+        by_src = {m["source_field"].lower(): m["target_column"] for m in maps}
+        uniq_col = by_src.get(uniq.lower())
+    if real_key:
+        return real_key, "ods 表现有唯一键"
+    if pk_cols:
+        return pk_cols, "字段映射中 pk_yn 标记"
+    if uniq_col:
+        return [uniq_col], "uniq_field 映射出的目标列"
+    if uniq:
+        raise ValidationError(
+            f"uniq_field={uniq!r} 未配置字段映射，无法生成唯一键（请先在映射里登记该源字段）")
+    return [], None
+
+
+def _unique_key_line(key_cols: list[str],
+                     cols: list[tuple[str, str]]) -> tuple[list[str], str | None]:
+    """渲染 UNIQUE KEY；租户列 org_id 必须打头，TEXT 列按 191 字符前缀入索引。"""
+    if not key_cols:
+        return key_cols, None
+    if "org_id" not in [c.lower() for c in key_cols]:
+        key_cols = ["org_id", *key_cols]
+    declared = {col for col, _ in cols}
+    unknown = [c for c in key_cols if c not in declared and c != "org_id"]
+    if unknown:
+        raise ValidationError(
+            f"唯一键列 {unknown} 不在本次生成的列清单里（映射与建表口径不一致，请核对）")
+    type_of = {"org_id": "BIGINT", **dict(cols)}
+    exprs = [f"`{c}`(191)" if type_of[c] == "TEXT" else f"`{c}`" for c in key_cols]
+    return key_cols, f"  UNIQUE KEY ({', '.join(exprs)})"
+
+
 @router.post("/{view_id}/generate-ddl")
 async def generate_ddl(
     view_id: int,
@@ -354,57 +431,15 @@ async def generate_ddl(
     if not maps:
         raise ValidationError("无字段映射，请先执行元数据发现")
 
-    lines = [
-        f"-- TEMP 自动生成（同名直通）：视图 {v['view_code']} → {v['target_table']}",
-        "-- 生成后请落成 V{n+1}__xxx.sql 走 Migration Runner，禁止直接在库上执行",
-        f"CREATE TABLE IF NOT EXISTS datafront.{v['target_table']} (",
-        "  `_id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,",
-        "  `org_id` BIGINT NOT NULL DEFAULT 1,",
-        "  `source_system` VARCHAR(64) NULL,",
-        "  `sync_batch_id` BIGINT NULL,",
-        "  `synced_at` DATETIME(3) NULL DEFAULT CURRENT_TIMESTAMP(3),",
-        "  `is_revoked` SMALLINT NOT NULL DEFAULT 0,",
-    ]
-    cols = [(_safe_ident(m["target_column"], "target_column"),
-             _to_mysql_type(m["source_type_raw"])) for m in maps]
-    for col, mysql_t in cols:
-        lines.append(f"  `{col}` {mysql_t} NULL,")
-    # DF-033：唯一键口径按"ods 表真实唯一键 > 映射里 pk_yn 标记 > uniq_field 直通列"取，
-    # 改前只认单一 uniq_field，与种子表（如 ods_dip_case 的 org_id,bah,jzh）永远不一致。
-    real_key = await view_sql.first_unique_key(db, v["target_table"])
-    pk_cols = [m["target_column"] for m in maps if m["pk_yn"]]
-    uniq = _safe_src_ident(v["uniq_field"], "uniq_field")
-    uniq_col = None
-    if uniq:
-        by_src = {m["source_field"].lower(): m["target_column"] for m in maps}
-        uniq_col = by_src.get(uniq.lower())
-    if real_key:
-        key_cols, key_source = real_key, "ods 表现有唯一键"
-    elif pk_cols:
-        key_cols, key_source = pk_cols, "字段映射中 pk_yn 标记"
-    elif uniq_col:
-        key_cols, key_source = [uniq_col], "uniq_field 映射出的目标列"
-    elif uniq:
-        raise ValidationError(
-            f"uniq_field={uniq!r} 未配置字段映射，无法生成唯一键（请先在映射里登记该源字段）")
-    else:
-        key_cols, key_source = [], None
+    lines = _ddl_header_lines(v)
+    cols = _ddl_columns(maps)
+    lines.extend(f"  `{col}` {mysql_t} NULL," for col, mysql_t in cols)
 
-    if key_cols:
-        # 种子 ods 表的唯一键都以租户列 org_id 打头（V1 基线口径），补齐后才能对齐
-        if "org_id" not in [c.lower() for c in key_cols]:
-            key_cols = ["org_id", *key_cols]
-        declared = {col for col, _ in cols}
-        unknown = [c for c in key_cols if c not in declared and c != "org_id"]
-        if unknown:
-            raise ValidationError(
-                f"唯一键列 {unknown} 不在本次生成的列清单里（映射与建表口径不一致，请核对）")
-        type_of = {"org_id": "BIGINT", **dict(cols)}
-        exprs = []
-        for c in key_cols:
-            # MySQL 不允许整列 TEXT 进索引：唯一键成员为 TEXT 时按 191 字符前缀建（utf8mb4 767 字节安全）
-            exprs.append(f"`{c}`(191)" if type_of[c] == "TEXT" else f"`{c}`")
-        lines.append(f"  UNIQUE KEY ({', '.join(exprs)})")
+    real_key = await view_sql.first_unique_key(db, v["target_table"])
+    key_cols, key_source = _resolve_unique_key(v, maps, real_key)
+    key_cols, unique_line = _unique_key_line(key_cols, cols)
+    if unique_line:
+        lines.append(unique_line)
     else:
         lines[-1] = lines[-1].rstrip(",")
     lines.append(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci "

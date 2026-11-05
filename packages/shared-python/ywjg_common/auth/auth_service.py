@@ -176,35 +176,39 @@ async def login(req: LoginRequest) -> dict:
     }
 
 
-async def refresh(refresh_token: str) -> dict:
-    """刷新令牌：轮换 Refresh Token（旧 token 立即作废，防重放）并签发新 Access Token。"""
-    db = dep("db")
-    redis_client = dep("redis")
-    AuthError = dep("auth_error")
+def _decode_refresh_payload(refresh_token: str, auth_error) -> dict:
     try:
         payload = decode_token(refresh_token)
-    except Exception as e:
-        raise AuthError("刷新令牌无效或已过期")
-
+    except Exception:
+        raise auth_error("刷新令牌无效或已过期")
     if payload.get("type") != "refresh":
-        raise AuthError("令牌类型错误")
+        raise auth_error("令牌类型错误")
+    return payload
 
+
+async def _consume_refresh_token(redis_client, payload: dict, auth_error) -> str:
+    """原子消费旧 RT 并返回当前 epoch；任何不一致按失效处理（SHR-003）。"""
     jti = payload.get("jti")
     # SHR-003：原子消费（GETDEL 语义）——校验+删除一步完成，
     # 同一 RT 并发刷新只有一个请求能胜出，其余一律 401（原 GET→DEL 两步存在 TOCTOU 竞态）
     stored = await redis_client.consume(f"{RT_KEY_PREFIX}{jti}")
     if stored is None:
-        raise AuthError("刷新令牌已失效，请重新登录")
+        raise auth_error("刷新令牌已失效，请重新登录")
 
     # 值格式 {user_id}:{epoch}：epoch 与当前世代不一致 = 已被改密/重置吊销
     user_id_stored, _, token_epoch = stored.partition(":")
     current_epoch = await redis_client.get(f"{EPOCH_KEY_PREFIX}{payload['sub']}") or "0"
     if str(payload["sub"]) != user_id_stored or token_epoch != current_epoch:
-        raise AuthError("刷新令牌已失效，请重新登录")
+        raise auth_error("刷新令牌已失效，请重新登录")
+    return current_epoch
 
-    # 重新签发 access token
-    # CM-027：角色 LEFT JOIN 带 r.is_deleted = 0（与 login `:54`、guard `:138` 同口径），
-    # 角色被软删后在刷新时就干净拒绝，而不是签出"看似正常"的 token 让后续请求 401
+
+async def _load_refresh_user(db, payload: dict, auth_error) -> dict:
+    """按 RT 的 sub 重查用户；角色/状态校验与 login、guard 同口径。
+
+    CM-027：角色 LEFT JOIN 带 r.is_deleted = 0；角色被软删后在刷新时就干净拒绝，
+    而不是签出"看似正常"的 token 让后续请求 401。
+    """
     row = await db.fetchrow(
         """
         SELECT u.id, u.username, u.status, u.org_id, r.role_code
@@ -215,11 +219,22 @@ async def refresh(refresh_token: str) -> dict:
         int(payload["sub"]),
     )
     if row is None:
-        raise AuthError("用户不存在")
+        raise auth_error("用户不存在")
     if row["role_code"] is None:
-        raise AuthError("角色已失效，请联系管理员")
+        raise auth_error("角色已失效，请联系管理员")
     if row["status"] != 1:
-        raise AuthError("账户已被禁用")
+        raise auth_error("账户已被禁用")
+    return row
+
+
+async def refresh(refresh_token: str) -> dict:
+    """刷新令牌：轮换 Refresh Token（旧 token 立即作废，防重放）并签发新 Access Token。"""
+    db = dep("db")
+    redis_client = dep("redis")
+    AuthError = dep("auth_error")
+    payload = _decode_refresh_payload(refresh_token, AuthError)
+    current_epoch = await _consume_refresh_token(redis_client, payload, AuthError)
+    row = await _load_refresh_user(db, payload, AuthError)
 
     # CM-006：刷新必须带上 org_id（数据隔离依据），否则刷新一次就丢机构归属；
     # epoch 与 RT 世代同源，保证改密/重置后签出的 access token 同样进入吊销链

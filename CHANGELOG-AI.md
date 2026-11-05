@@ -8,6 +8,70 @@
 > - "未动声明"必填：明确写出本次**没有**触碰的范围，用于收尾自查是否越界
 > - 验证证据必须真实（命令 + 实际输出结论），禁止"应该没问题"式表述
 
+## 2026-11-05 | 重构 | brooks-sweep（手动勾选 A 类）：refresh / 异常处理器 / check_batch 三处长函数拆分 + 独立复核
+- 原因：按“清单 → 勾选 → 逐项修复 + 262 单测 + brooks-review 复核”流程，本轮选择 A1 `refresh`、A2 `register_exception_handlers`、A3 `check_batch`；均限定在 ywjg_common / data-front，不改公开签名/返回结构，不新增测试
+- 改动：
+  - `ywjg_common/auth/auth_service.py`：`refresh` 67→31 行，抽出 `_decode_refresh_payload` / `_consume_refresh_token` / `_load_refresh_user`
+  - `ywjg_common/exceptions.py`：`register_exception_handlers` 71→6 行，四个 handler 移到模块级，改用 `add_exception_handler` 注册（注册顺序不变）
+  - `data-front/checker/__init__.py`：`check_batch` 67→22 行，抽出 `_load_batch` / `_load_view` / `_check_row_count` / `_check_unique_duplicates` / `_check_fee_three_way`
+  - brooks-review 独立复核发现 1 条 Suggestion（CM-027 与 ods_ba_index 的 WHY 注释在提取时被压缩），已补回注释
+- 验证（每处改完实跑 262 单测）：
+  - A1：pytest 250 passed / 5.86s；node 12 pass → 262/262
+  - A2：pytest 250 passed / 5.36s；node 12 pass → 262/262
+  - A3：pytest 250 passed / 5.35s；node 12 pass → 262/262
+  - 复核补注释后：pytest 250 passed / 5.35s；node 12 pass → 262/262
+  - `py_compile` 三文件通过；`git diff --check` 通过；sweep diff 3 文件 +179/−134
+- 未动：五个业务服务、迁移、前端、依赖、测试资产；未新增/修改任何测试
+
+## 2026-11-05 | 重构 | 技术债收敛（范围内前三处）：DB 查询接缝 + data-front 两个长函数拆分
+- 原因：按 brooks-debt 排序，在仅允许 ywjg_common / data-front 的约束下落地 D-10 与 D-01 两个热点；D-12（质量指标域三方拆分）与 D-09（datafront 门禁盲区）的实现分布在五个业务服务与 qa-tests 门禁，未在本次范围
+- 改动：
+  - `packages/shared-python/ywjg_common/database.py`：`Database.__init__` 增加私有 `_session_factory = self._session`；`fetch/fetchrow/fetchval/execute/insert/executemany` 六个方法改经该工厂取 Session。公共签名/返回结构不变
+  - `services/data-front/backend/src/api/v1/views.py::generate_ddl`：88→46 行，抽出 `_ddl_header_lines`、`_ddl_columns`、`_resolve_unique_key`、`_unique_key_line`
+  - `services/data-front/backend/src/api/v1/views.py::discover_fields`：71→21 行，抽出 `_load_discover_context`、`_merge_discovered_fields`、`_persist_discovered_maps`
+- 验证（每处改完实跑 262 个单测）：
+  - Fix 1：pytest 250 passed / 5.83s；node 12 pass → 262/262
+  - Fix 2：pytest 250 passed / 5.32s；node 12 pass → 262/262
+  - Fix 3：pytest 250 passed / 5.43s；node 12 pass → 262/262
+  - `py_compile` views.py 通过；diff 仅上述 2 个代码文件（+103/−66）
+- 未动：五个业务服务、迁移、前端、依赖、测试资产均未改动；未新增/修改任何测试
+
+## 2026-11-05 | 文档 | 架构审计 + 技术债评估记录入库（brooks-audit / brooks-debt）
+- 原因：按用户要求使用 brooks-audit 审计项目架构并画依赖图、使用 brooks-debt 评估技术债并给出修复优先级，记录每步扫描证据与排序依据
+- 改动：
+  - 新增 `qa-tests/reports/08-architecture-audit-2026-11-05.md`：服务级依赖图（Mermaid，按发现着色）、4 Warning + 4 Suggestion、可测性接缝评估、Conway 检查（团队未知跳过）、评分 76/100、复现命令
+  - 新增 `qa-tests/reports/09-tech-debt-2026-11-05.md`：六风险全量扫描、Pain × Spread 评分、意图分类、12 条发现、债务汇总表与 8 步修复优先级、评分 64/100
+  - 更新 `.brooks-lint-history.json`：追加 architecture（76 分，4W+4S）与 tech-debt（64 分，6W+6S）两条评分记录
+- 验证（实际执行）：
+  - `python qa-tests/schema_check.py` → ERROR=0 KNOWN-VIOLATION=2 S7-WHITELIST=0 WARN=0，退出码 0
+  - 关键新证据：`SCHEMA_OWNER` 缺 datafront，3 个服务 12 处直写 `df_consume_task`/`df_batch` 且门禁不可见；调度 SQL 3 份、科室查询 2 份逐字复制；56 个函数 >50 行、61 个参数 >5；126 个 SQL 执行函数无注入接缝
+- 未动：业务代码、迁移、前端、依赖与部署配置均未改动；仅新增上述两个报告并登记本条日志
+
+## 2026-11-05 | 文档 | 全项目代码健康度评估（Brooks-Lint Health Dashboard）记录入库
+- 原因：按 brooks-health 技能对六服务 + 前端 monorepo 做四维健康度评估（PR/架构/技术债/测试），并记录每一步扫描命令、实际执行结果与评判依据
+- 改动：
+  - 新增 `qa-tests/reports/07-code-health-2026-11-05.md`：评估过程、证据表（规模/diff/分层导入/跨库矩阵/函数复杂度/重复文件/测试地图/CI 接线）、11 条发现的 Iron Law 全文、复现命令、局限与优先级
+  - 新增 `.brooks-lint-history.json`：首条历史评分（health，90 分，7 Warning + 4 Suggestion）
+- 验证（实际执行）：
+  - `.venv/Scripts/python.exe -m pytest qa-tests/unit -q` → 250 passed, 1 warning, 5.91s
+  - `python qa-tests/schema_check.py` → ERROR=0 KNOWN-VIOLATION=2 S7-WHITELIST=0 WARN=0，退出码 0
+  - `.venv/Scripts/python.exe -m compileall -q services/*/backend/src` → 退出码 0
+  - 评分：Code Quality 89 / Architecture 93 / Tech Debt 90 / Test Quality 89 → 加权 90.45 → 90
+- 未动：业务代码、迁移、前端、依赖与部署配置均未改动；仅新增上述两个记录文件
+
+## 2026-11-04 19:20 | 重构 | 冗余治理批次5：质量看板明细/趋势接入医政指标自动口径（归位收尾）
+- 原因：批次4 只做了汇总层自动取数，明细与趋势仍显示手工历史值，同一指标两条口径
+- 改动：
+  - bern-drg `quality_service.list_data`：7 项自动指标以当月实时值覆盖/补齐明细行（期间=当月，单位取 qc_ind），与汇总/排名同一口径
+  - `get_trends`：自动指标将当月趋势点替换为实时计算值（全院 dept=0 或指定科室）
+  - `sql/quality.py` 新增 `fetch_units_map`；自动口径复用批次4的 AUTO_ADMIN_METRICS_SQL
+- 验证：
+  - 明细：GET /quality/data?indicator_code=SV_DONE 返回 2026-11 行（dept 967=100%）
+  - 趋势：CONSULT_DONE 2026-11=51.25（全院）；SV_DONE dept 967 2026-11=100
+  - E2E（Playwright，bern-drg 12 页）：0 异常；quality-dashboard 0 api/console 错误
+  - 门禁：schema_check ERROR=0 / WARN=0 / S7-WHITELIST=0
+- 未动：医疗服务/安全报表双份、indicator-reports/export 同名端点、DRG 四视图、考核三套（均判定边界保留）；手术安全核查率仍保留手工填报
+
 ## 2026-11-04 18:55 | 重构 | 冗余治理批次4：医政过程指标归位（质量看板 7 项自动取数 + 禁手工录入）
 - 原因：督导/不良事件/资质/会诊类指标在 quota 手工填报、业务数据在 administration，形成双份来源；按既定方案归位到业务数据源
 - 改动：

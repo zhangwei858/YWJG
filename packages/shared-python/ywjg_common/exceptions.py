@@ -161,74 +161,78 @@ def server_error(message: str = "服务器内部错误", code: int = 500) -> JSO
     return JSONResponse(status_code=code, content=content, headers=headers)
 
 
+async def _handle_app_exc(_: Request, exc: AppException):
+    return JSONResponse(
+        status_code=exc.http_status,
+        content={"code": exc.code, "message": exc.message, "data": exc.details},
+    )
+
+
+# 422：Pydantic/FastAPI 校验失败原本回原生 detail 数组，前端只能显示
+# [object Object]；这里收敛成契约结构并把逐字段错误放进 data.errors
+async def _handle_validation(_: Request, exc: RequestValidationError):
+    errors = [
+        {
+            "field": ".".join(str(x) for x in err.get("loc", []) if x not in ("body",)),
+            "msg": err.get("msg"),
+            "type": err.get("type"),
+        }
+        for err in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={"code": 422, "message": "参数校验失败", "data": {"errors": errors}},
+    )
+
+
+# 409：唯一索引冲突（含"软删除行仍占位"）以往冒泡成 500「服务器内部错误」，
+# 用户既看不懂也改不动；对外只给可行动的提示，真实异常进日志
+async def _handle_integrity(_: Request, exc: IntegrityError):
+    errno = _mysql_errno(exc)
+    if errno == 1062:
+        logger.warning("唯一约束冲突: %s", exc)
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": 409,
+                "message": "数据已存在，请检查编码/名称等唯一字段（已删除的历史记录仍会占用）",
+                "data": None,
+            },
+        )
+    if errno == 1451:  # 外键：子记录仍存在，不可删除
+        logger.warning("外键约束拦截删除: %s", exc)
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": 409,
+                "message": "该记录仍被其他数据引用，无法删除",
+                "data": None,
+            },
+        )
+    logger.exception(
+        "数据库完整性约束错误: errno=%s（trace_id=%s）", errno, current_trace_id() or "-"
+    )
+    return server_error()
+
+
+async def _handle_unknown(_: Request, exc: Exception):
+    settings = get_settings()
+    # 生产环境禁止 APP_DEBUG 透传内部异常/SQL 细节（CM-022）
+    debug_effective = settings.app_debug and settings.app_env != "production"
+    msg = str(exc) if debug_effective else "服务器内部错误"
+    # 兜底必须留堆栈：只记异常名等于没有现场，trace_id 让用户报障能定位到这一行
+    logger.exception(
+        "未处理异常 %s（trace_id=%s）: %s",
+        type(exc).__name__,
+        current_trace_id() or "-",
+        exc,
+    )
+    return server_error(msg)
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """注册全局异常处理器（六服务唯一入口，main.py 调用一次）。"""
-
-    @app.exception_handler(AppException)
-    async def _handle_app_exc(_: Request, exc: AppException):
-        return JSONResponse(
-            status_code=exc.http_status,
-            content={"code": exc.code, "message": exc.message, "data": exc.details},
-        )
-
-    # 422：Pydantic/FastAPI 校验失败原本回原生 detail 数组，前端只能显示
-    # [object Object]；这里收敛成契约结构并把逐字段错误放进 data.errors
-    @app.exception_handler(RequestValidationError)
-    async def _handle_validation(_: Request, exc: RequestValidationError):
-        errors = [
-            {
-                "field": ".".join(str(x) for x in err.get("loc", []) if x not in ("body",)),
-                "msg": err.get("msg"),
-                "type": err.get("type"),
-            }
-            for err in exc.errors()
-        ]
-        return JSONResponse(
-            status_code=422,
-            content={"code": 422, "message": "参数校验失败", "data": {"errors": errors}},
-        )
-
-    # 409：唯一索引冲突（含"软删除行仍占位"）以往冒泡成 500「服务器内部错误」，
-    # 用户既看不懂也改不动；对外只给可行动的提示，真实异常进日志
-    @app.exception_handler(IntegrityError)
-    async def _handle_integrity(_: Request, exc: IntegrityError):
-        errno = _mysql_errno(exc)
-        if errno == 1062:
-            logger.warning("唯一约束冲突: %s", exc)
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "code": 409,
-                    "message": "数据已存在，请检查编码/名称等唯一字段（已删除的历史记录仍会占用）",
-                    "data": None,
-                },
-            )
-        if errno == 1451:  # 外键：子记录仍存在，不可删除
-            logger.warning("外键约束拦截删除: %s", exc)
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "code": 409,
-                    "message": "该记录仍被其他数据引用，无法删除",
-                    "data": None,
-                },
-            )
-        logger.exception(
-            "数据库完整性约束错误: errno=%s（trace_id=%s）", errno, current_trace_id() or "-"
-        )
-        return server_error()
-
-    @app.exception_handler(Exception)
-    async def _handle_unknown(_: Request, exc: Exception):
-        settings = get_settings()
-        # 生产环境禁止 APP_DEBUG 透传内部异常/SQL 细节（CM-022）
-        debug_effective = settings.app_debug and settings.app_env != "production"
-        msg = str(exc) if debug_effective else "服务器内部错误"
-        # 兜底必须留堆栈：只记异常名等于没有现场，trace_id 让用户报障能定位到这一行
-        logger.exception(
-            "未处理异常 %s（trace_id=%s）: %s",
-            type(exc).__name__,
-            current_trace_id() or "-",
-            exc,
-        )
-        return server_error(msg)
+    app.add_exception_handler(AppException, _handle_app_exc)
+    app.add_exception_handler(RequestValidationError, _handle_validation)
+    app.add_exception_handler(IntegrityError, _handle_integrity)
+    app.add_exception_handler(Exception, _handle_unknown)

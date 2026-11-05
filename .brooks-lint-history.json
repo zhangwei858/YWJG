@@ -1,0 +1,35 @@
+[
+  {
+    "date": "2026-11-05",
+    "mode": "health",
+    "score": 90,
+    "findings": {
+      "critical": 0,
+      "warning": 7,
+      "suggestion": 4
+    },
+    "scope": "YWJG 全项目（6 服务后端 + 6 前端 SPA + qa-tests），branch refactor/metrics-governance-2026-1104 vs master（42 文件，+734/-1346）"
+  },
+  {
+    "date": "2026-11-05",
+    "mode": "architecture",
+    "score": 76,
+    "findings": {
+      "critical": 0,
+      "warning": 4,
+      "suggestion": 4
+    },
+    "scope": "YWJG 全项目架构审计（6 后端服务 + 6 前端 SPA + 2 共享包 + 5 域库），branch refactor/metrics-governance-2026-1104 @ 42547d5"
+  },
+  {
+    "date": "2026-11-05",
+    "mode": "tech-debt",
+    "score": 64,
+    "findings": {
+      "critical": 0,
+      "warning": 6,
+      "suggestion": 6
+    },
+    "scope": "YWJG 全项目技术债评估（六风险全量扫描 + Pain×Spread），branch refactor/metrics-governance-2026-1104 @ 42547d5"
+  }
+]

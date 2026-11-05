@@ -33,52 +33,55 @@ def _na(check_type: str, note: str) -> dict:
             "expect_value": None, "actual_value": None, "note": note}
 
 
-async def check_batch(batch_id: int) -> list[dict]:
-    """对单个 sync 批次执行可用检查，结果写 df_check_result。"""
-    batch = await db.fetchrow("SELECT * FROM datafront.df_batch WHERE id=$1", batch_id)
-    if batch is None:
-        return []
-    # 未成功的批次：本轮没有完整写入，任何"通过"都是假的（改前硬记 ok=True）
-    if batch["status"] != "success":
-        return [_na("row_count", f"批次状态为 {batch['status']}，无写入可对账")]
+async def _load_batch(batch_id: int) -> dict | None:
+    return await db.fetchrow("SELECT * FROM datafront.df_batch WHERE id=$1", batch_id)
 
-    results: list[dict] = []
-    view = await db.fetchrow(
+
+async def _load_view(batch: dict) -> dict | None:
+    if not batch["view_def_id"]:
+        return None
+    return await db.fetchrow(
         "SELECT * FROM datafront.df_view_def WHERE id=$1", batch["view_def_id"]
-    ) if batch["view_def_id"] else None
+    )
 
-    # 1) 行数一致（批次登记 vs 目标表本批计数）
-    if view:
-        actual = await db.fetchval(
-            f"SELECT count(*) FROM datafront.{view['target_table']} "
-            f"WHERE sync_batch_id=$1", batch_id,
-        ) or 0
-        expect = batch["rows_upserted"] or 0
-        ok = actual == expect
-        await _save(batch_id, "row_count", ok, str(expect), str(actual),
-                    {"note": "本批 sync_batch_id 命中行数应与批次登记写入数相等；"
-                             "少出的行数若与 uniq_dup 的重复数吻合，则是源内重复键被 upsert 折叠"})
-        results.append({"check_type": "row_count", "passed": ok,
-                        "expect_value": str(expect), "actual_value": str(actual)})
 
-        # 2) 幂等键重复
-        key_cols = await _dup_key_columns(view)
-        if key_cols:
-            dup = await db.fetchval(
-                f"SELECT count(*) FROM (SELECT 1 FROM datafront.{view['target_table']} "
-                f"GROUP BY {', '.join(f'`{c}`' for c in key_cols)} HAVING count(*)>1) d"
-            ) or 0
-            ok = dup == 0
-            await _save(batch_id, "uniq_dup", ok, "0", str(dup),
-                        {"key_columns": key_cols})
-            results.append({"check_type": "uniq_dup", "passed": ok,
-                            "expect_value": "0", "actual_value": str(dup),
-                            "note": f"按 ({', '.join(key_cols)}) 查重"})
-        else:
-            results.append(_na("uniq_dup", f"{view['target_table']} 无可用唯一键，跳过重复检测"))
+async def _check_row_count(batch_id: int, batch: dict, view: dict) -> dict:
+    """行数一致：批次登记写入数 vs 目标表本批 sync_batch_id 命中数。"""
+    actual = await db.fetchval(
+        f"SELECT count(*) FROM datafront.{view['target_table']} "
+        f"WHERE sync_batch_id=$1", batch_id,
+    ) or 0
+    expect = batch["rows_upserted"] or 0
+    ok = actual == expect
+    await _save(batch_id, "row_count", ok, str(expect), str(actual),
+                {"note": "本批 sync_batch_id 命中行数应与批次登记写入数相等；"
+                         "少出的行数若与 uniq_dup 的重复数吻合，则是源内重复键被 upsert 折叠"})
+    return {"check_type": "row_count", "passed": ok,
+            "expect_value": str(expect), "actual_value": str(actual)}
 
-    # 3) 费用三方（每日首个成功批次后跑，容忍 1 元差）
-    # 总费用 zfy 在首页索引表 ods_ba_index（ods_ba 是 211 字段基本信息表，没有费用列）
+
+async def _check_unique_duplicates(batch_id: int, view: dict) -> dict:
+    """幂等键重复：按目标列唯一键分组，重复计数必须为 0。"""
+    key_cols = await _dup_key_columns(view)
+    if not key_cols:
+        return _na("uniq_dup", f"{view['target_table']} 无可用唯一键，跳过重复检测")
+    dup = await db.fetchval(
+        f"SELECT count(*) FROM (SELECT 1 FROM datafront.{view['target_table']} "
+        f"GROUP BY {', '.join(f'`{c}`' for c in key_cols)} HAVING count(*)>1) d"
+    ) or 0
+    ok = dup == 0
+    await _save(batch_id, "uniq_dup", ok, "0", str(dup),
+                {"key_columns": key_cols})
+    return {"check_type": "uniq_dup", "passed": ok,
+            "expect_value": "0", "actual_value": str(dup),
+            "note": f"按 ({', '.join(key_cols)}) 查重"}
+
+
+async def _check_fee_three_way(batch_id: int) -> dict | None:
+    """费用三方：首页索引总费用 vs 明细合计，容忍 1 元差；缺数据时不产出结果。
+
+    总费用 zfy 在首页索引表 ods_ba_index（ods_ba 是 211 字段基本信息表，没有费用列）。
+    """
     fee = await db.fetchrow(
         """
         SELECT
@@ -89,16 +92,39 @@ async def check_batch(batch_id: int) -> list[dict]:
                                  WHERE org_id=1 ORDER BY synced_at DESC LIMIT 1)) AS detail_sum
         """
     )
-    if fee and fee["ba_zfy"] is not None and fee["detail_sum"] is not None:
-        diff = abs(float(fee["ba_zfy"]) - float(fee["detail_sum"]))
-        ok = diff <= 1.0
-        await _save(batch_id, "fee_three_way", ok, str(fee["ba_zfy"]),
-                    str(fee["detail_sum"]), {"diff": diff})
-        results.append({"check_type": "fee_three_way", "passed": ok,
-                        "expect_value": str(fee["ba_zfy"]),
-                        "actual_value": str(fee["detail_sum"]),
-                        "note": f"差额 {diff:.2f}，容忍 1 元"})
+    if not (fee and fee["ba_zfy"] is not None and fee["detail_sum"] is not None):
+        return None
+    diff = abs(float(fee["ba_zfy"]) - float(fee["detail_sum"]))
+    ok = diff <= 1.0
+    await _save(batch_id, "fee_three_way", ok, str(fee["ba_zfy"]),
+                str(fee["detail_sum"]), {"diff": diff})
+    return {"check_type": "fee_three_way", "passed": ok,
+            "expect_value": str(fee["ba_zfy"]),
+            "actual_value": str(fee["detail_sum"]),
+            "note": f"差额 {diff:.2f}，容忍 1 元"}
 
+
+async def check_batch(batch_id: int) -> list[dict]:
+    """对单个 sync 批次执行可用检查，结果写 df_check_result。"""
+    batch = await _load_batch(batch_id)
+    if batch is None:
+        return []
+    # 未成功的批次：本轮没有完整写入，任何"通过"都是假的（改前硬记 ok=True）
+    if batch["status"] != "success":
+        return [_na("row_count", f"批次状态为 {batch['status']}，无写入可对账")]
+
+    results: list[dict] = []
+    view = await _load_view(batch)
+    if view:
+        # 1) 行数一致（批次登记 vs 目标表本批计数）
+        results.append(await _check_row_count(batch_id, batch, view))
+        # 2) 幂等键重复
+        results.append(await _check_unique_duplicates(batch_id, view))
+
+    # 3) 费用三方（每日首个成功批次后跑，容忍 1 元差）
+    fee_result = await _check_fee_three_way(batch_id)
+    if fee_result is not None:
+        results.append(fee_result)
     return results
 
 
